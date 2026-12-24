@@ -29,6 +29,109 @@ from . import api, measure, outputs
 APP_ID = "au.homelab.nkfilm"
 DEFAULT_ROOT = Path.home() / "Pictures"
 
+# ---------------------------------------------------------------------------
+# Hover tips, in plain words. Keys are the visible text of a label or button;
+# _apply_tips() walks the window at the end of __init__ and only fills in a
+# tip that is not already set, so anything written where the widget is made
+# wins over this table.
+# ---------------------------------------------------------------------------
+PLAIN_TIPS = {
+    # labels
+    "Roll": "What to call this film roll. It becomes the start of every file "
+            "name, and the writer puts the notes and the roll log in a folder "
+            "of the same name.",
+    "Strip (0 auto)": "Which strip of frames on the film you are scanning. "
+                      "Leave it at 0 and the app finds the strips itself.",
+    "Target": "Which program will open the saved files.\n"
+              "negpy - our own editor: saves a matching infrared file too\n"
+              "nlp - Negative Lab Pro inside Lightroom (no infrared file)\n"
+              "dng - a Camera Raw style file for Lightroom / Photoshop\n"
+              "vuescan - plain names, for comparing against VueScan.",
+    "DPI": "How finely the scanner samples the film. 4000 dpi is full "
+           "resolution for this scanner; lower is quicker and smaller.",
+    "Samples": "How many times the scanner reads each line as the film moves "
+               "past. More samples means less electronic fizz in the result, "
+               "and a slower scan.",
+    "Measure dpi": "How carefully the quick Measure pass looks for the frame "
+                   "edges. 250 is fast and usually enough; 1000 is slower "
+                   "and picks out fainter edge lines.",
+    "Out dpi": "Size of the saved picture. 4000 keeps every pixel the scanner "
+               "captured; 3000 shrinks the saved file to three quarters on the "
+               "way out.",
+    "Compress": "How the picture is packed into the TIFF on disk.\n"
+                "Every option here is lossless - the picture is unchanged.\n"
+                "lzma - default, about 7 seconds a frame\n"
+                "jxl - JPEG XL, about 14% smaller, about 10 seconds a frame\n"
+                "deflate - plain zip-style, the most widely readable\n"
+                "zstd - similar size to deflate, faster\n"
+                "none - the bare pixels, biggest file.",
+    "Exposure": "Brightness multiplier on top of what the scanner measured. "
+                "1.00 is the scanner's own choice; 0.50 is one stop darker, "
+                "2.00 is one stop brighter.",
+    "Passes": "How many times each frame is scanned and the results averaged. "
+              "More passes means less noise and cleaner colour, and a scan "
+              "that takes that many times longer.",
+    "HDR": "Also scan a darker and a brighter copy of each frame and merge "
+           "them, so the brightest and darkest parts of the negative both "
+           "keep their detail. Slow.",
+    "WB": "White balance. auto lets the scanner set it, lock keeps the "
+          "balance it last worked out, unlock frees it again.",
+    "Film stock": "The film make and type. Only a label: it is written into "
+                  "the note beside the image and into the file's own details. "
+                  "It does not change how the scan is made.",
+    "Frames (offset in mm)": "One line for each frame the scanner found. The "
+                             "number is how far the frame sits along the "
+                             "strip, in millimetres, from where it was "
+                             "expected.",
+    "Strip": "The picture of the strip as it sits in the scanner. A box is "
+             "drawn round each frame - drag a box to move that frame's "
+             "position.",
+    "Log": "What the app has been doing, newest at the bottom.",
+    "1.0x": "How much the strip picture is magnified.",
+    "(drag a box along the strip to set its offset)":
+        "Drag a box along the strip to move that frame's position; the number "
+        "on the right is the shift in millimetres.",
+    "Zoom in - drag a box to move that frame's offset":
+        "Make the preview bigger. Drag a frame's box to move it.",
+    # buttons
+    "Status": "Ask the scanner how it is doing: switched on, film loaded, "
+              "holder in place.",
+    "Preview strip": "Take a quick, low-resolution picture of the film in the "
+                     "scanner so the app can show you where the frames are.",
+    "Load plan": "Open a plan saved by an earlier preview, so you can scan "
+                 "without previewing the strip again.",
+    "Measure": "Find the exact edges of every frame with a few quick passes, "
+               "and work out where each frame sits along the strip.",
+    "Scan strip": "Scan the frames listed on the right and save them to disk. "
+                  "Needs a preview and a measure first.",
+    "Full auto": "Do the whole job in one go: preview, measure, scan every "
+                 "frame, then eject the film.",
+    "Eject": "Send the film back to where you can take the strip out.",
+    "Stop after frame": "Let the frame being scanned finish, then stop. Frames "
+                        "already saved are skipped when you run again.",
+}
+
+# Tips for the controls themselves (the dropdown box and the number box), by
+# attribute name, used when the widget has no tip of its own.
+CONTROL_TIPS = {
+    "roll_entry": PLAIN_TIPS["Roll"],
+    "strip_spin": PLAIN_TIPS["Strip (0 auto)"],
+    "target_combo": PLAIN_TIPS["Target"],
+    "dpi_combo": PLAIN_TIPS["DPI"],
+    "measure_dpi": PLAIN_TIPS["Measure dpi"],
+    "out_dpi_combo": PLAIN_TIPS["Out dpi"],
+    "compress_combo": PLAIN_TIPS["Compress"],
+    "exposure_spin": PLAIN_TIPS["Exposure"],
+    "passes_spin": PLAIN_TIPS["Passes"],
+    "hdr_combo": PLAIN_TIPS["HDR"],
+    "wb_combo": PLAIN_TIPS["WB"],
+    "stock_entry": PLAIN_TIPS["Film stock"],
+    "status_label": "What the app is doing right now.",
+    "progress_bar": "How far through the current job the app is.",
+    "preview": "The strip as the scanner sees it.",
+}
+
+
 
 def _load_thumbnail(path):
     """Thumbnail TIFF -> PIL image, stretched to a usable 8-bit range."""
@@ -427,7 +530,8 @@ class NKFilmWindow(Gtk.Window):
         self.scanner_label = Gtk.Label()
         self.scanner_label.set_halign(Gtk.Align.END)
         self.scanner_label.set_tooltip_text(
-            "Scanner state: green = ready for commands, yellow = busy, red = off the bus")
+            "How the scanner is doing: green = ready, yellow = busy, "
+            "red = not found on the machine")
         bar.pack_end(self.scanner_label, False, False, 6)
         outer.pack_start(bar, False, False, 0)
 
@@ -458,7 +562,8 @@ class NKFilmWindow(Gtk.Window):
         self.samples_spin = Gtk.SpinButton.new_with_range(1, 16, 1)
         self.samples_spin.set_value(2)
         self.samples_spin.set_tooltip_text(
-            "samples per line (1-16): the unit averages N readings of each line in one pass")
+            "How many times the scanner reads each line as the film moves past. "
+            "More samples means less electronic fizz, and a slower scan.")
         opts.attach(self.samples_spin, 9, 0, 1, 1)
         opts.attach(Gtk.Label(label="Measure dpi"), 10, 0, 1, 1)
         self.measure_dpi = Gtk.ComboBoxText()
@@ -471,7 +576,9 @@ class NKFilmWindow(Gtk.Window):
         for d in outputs.OUT_DPIS:
             self.out_dpi_combo.append_text(str(d))
         self.out_dpi_combo.set_active(0)
-        self.out_dpi_combo.set_tooltip_text("4000 as captured, or 3000 downsampled on save")
+        self.out_dpi_combo.set_tooltip_text(
+            "Size of the saved picture. 4000 keeps every pixel the scanner captured; "
+            "3000 shrinks the saved file to three quarters on the way out.")
         opts.attach(self.out_dpi_combo, 13, 0, 1, 1)
         opts.attach(Gtk.Label(label="Compress"), 14, 0, 1, 1)
         self.compress_combo = Gtk.ComboBoxText()
@@ -480,9 +587,14 @@ class NKFilmWindow(Gtk.Window):
         self.compress_combo.set_active(
             list(outputs.COMPRESSIONS).index(outputs.DEFAULT_COMPRESS))
         self.compress_combo.set_tooltip_text(
-            "lossless TIFF compression: lzma (default, ~7 s a frame), jxl (JPEG XL lossless in the "
-            "TIFF, tag 52546, ~14% smaller than lzma, ~10 s a frame; needs imagecodecs and is "
-            "refused with the nlp target), deflate (zlib+predictor, negpy-native), zstd, none (raw)")
+            "How the picture is packed into the TIFF on disk. Everything here is lossless - "
+            "the picture itself is unchanged.\n"
+            "lzma - default, about 7 seconds a frame\n"
+            "jxl - JPEG XL, about 14% smaller, about 10 seconds a frame "
+            "(not offered with the nlp target)\n"
+            "deflate - plain zip-style, the most widely readable\n"
+            "zstd - about the same size as deflate, faster\n"
+            "none - the bare pixels, biggest file.")
         opts.attach(self.compress_combo, 15, 0, 1, 1)
         outer.pack_start(opts, False, False, 0)
 
@@ -493,20 +605,24 @@ class NKFilmWindow(Gtk.Window):
         self.exposure_spin.set_digits(2)
         self.exposure_spin.set_value(1.0)
         self.exposure_spin.set_tooltip_text(
-            "exposure multiplier on the metered value: 1.00 is the meter's own, "
-            "0.50 is one stop down")
+            "Brightness multiplier on top of what the scanner measured. 1.00 is the "
+            "scanner's own choice; 0.50 is one stop darker, 2.00 is one stop brighter.")
         adv.attach(self.exposure_spin, col + 1, 0, 1, 1)
         col += 2
         self.clip_guard_check = Gtk.CheckButton(label="Clip guard")
         self.clip_guard_check.set_active(True)
         self.clip_guard_check.set_tooltip_text(
-            "expose a frame lower when the measure pass saw it clip at sensor white")
+            "Automatically scan a frame a little darker when the quick look showed its "
+            "brightest parts were burnt out.")
         adv.attach(self.clip_guard_check, col, 0, 1, 1)
         col += 1
         adv.attach(Gtk.Label(label="Passes"), col, 0, 1, 1)
         self.passes_spin = Gtk.SpinButton.new_with_range(1, 9, 1)
         self.passes_spin.set_value(1)
-        self.passes_spin.set_tooltip_text("scan each frame N times and average (multi-pass)")
+        self.passes_spin.set_tooltip_text(
+            "How many times each frame is scanned and the results averaged. More passes "
+            "means less noise and cleaner colour, and a scan that takes that many times "
+            "longer.")
         adv.attach(self.passes_spin, col + 1, 0, 1, 1)
         col += 2
         adv.attach(Gtk.Label(label="HDR"), col, 0, 1, 1)
@@ -517,17 +633,20 @@ class NKFilmWindow(Gtk.Window):
             self.hdr_combo.append(str(stops), label)
         self.hdr_combo.set_active(0)
         self.hdr_combo.set_tooltip_text(
-            "exposure bracket: also scan darker and brighter, align and fuse")
+            "Also scan a darker and a brighter copy of each frame and merge them, so the "
+            "brightest and darkest parts of the negative both keep their detail. Slow.")
         adv.attach(self.hdr_combo, col + 1, 0, 1, 1)
         col += 2
         self.superfine_check = Gtk.CheckButton(label="Superfine")
-        self.superfine_check.set_tooltip_text("single-line CCD mode")
+        self.superfine_check.set_tooltip_text(
+            "Read each line once with a single row of the sensor instead of twice. "
+            "A little sharper, a little slower.")
         adv.attach(self.superfine_check, col, 0, 1, 1)
         col += 1
         self.overwrite_check = Gtk.CheckButton(label="Overwrite")
         self.overwrite_check.set_tooltip_text(
-            "replace an existing output file of the same name (default: refuse, "
-            "a capture is never silently replaced)")
+            "Let a new scan replace a file of the same name. Off by default: the app "
+            "stops instead of quietly overwriting a picture you already have.")
         adv.attach(self.overwrite_check, col, 0, 1, 1)
         col += 1
         adv.attach(Gtk.Label(label="WB"), col, 0, 1, 1)
@@ -535,14 +654,18 @@ class NKFilmWindow(Gtk.Window):
         for val, label in (("auto", "auto"), ("lock", "lock"), ("unlock", "unlock")):
             self.wb_combo.append(val, label)
         self.wb_combo.set_active(0)
-        self.wb_combo.set_tooltip_text("white balance: lock keeps the factory balance")
+        self.wb_combo.set_tooltip_text(
+            "White balance. auto lets the scanner set it, lock keeps the balance it "
+            "last worked out, unlock frees it again.")
         adv.attach(self.wb_combo, col + 1, 0, 1, 1)
         col += 2
         adv.attach(Gtk.Label(label="Film stock"), col, 0, 1, 1)
         self.stock_entry = Gtk.Entry()
         self.stock_entry.set_width_chars(12)
         self.stock_entry.set_text("Aerocolor 100")
-        self.stock_entry.set_tooltip_text("written to the sidecar and the XMP in the file")
+        self.stock_entry.set_tooltip_text(
+            "The film make and type. Only a label: it is written into the note beside "
+            "the image and into the file's own details. It does not change the scan.")
         adv.attach(self.stock_entry, col + 1, 0, 1, 1)
         outer.pack_start(adv, False, False, 0)
 
@@ -554,9 +677,10 @@ class NKFilmWindow(Gtk.Window):
         hdr = Gtk.Box(spacing=4)
         hdr.pack_start(Gtk.Label(label="Strip"), False, False, 0)
         self.zoom_out = Gtk.Button(label="\u2212")
-        self.zoom_out.set_tooltip_text("Zoom out")
+        self.zoom_out.set_tooltip_text("Make the strip picture smaller.")
         self.zoom_in = Gtk.Button(label="+")
-        self.zoom_in.set_tooltip_text("Zoom in - drag a box to move that frame's offset")
+        self.zoom_in.set_tooltip_text(
+            "Make the strip picture bigger. You can also drag a frame's box to move it.")
         self.zoom_label = Gtk.Label(label="1.0x")
         hdr.pack_start(self.zoom_out, False, False, 6)
         hdr.pack_start(self.zoom_label, False, False, 0)
@@ -608,6 +732,40 @@ class NKFilmWindow(Gtk.Window):
         self.btn_auto.connect("clicked", self.on_auto)
         self.btn_eject.connect("clicked", self.on_eject)
         self.btn_stop.connect("clicked", self.on_stop_after_frame)
+        self._apply_tips()
+
+
+    # ------------------------------------------------------------- hover tips
+    def _apply_tips(self):
+        """Put a plain-English hover tip on every label and button in the
+        window that has not been given one already."""
+        def walk(w):
+            if isinstance(w, Gtk.Label):
+                text = w.get_text()
+            elif isinstance(w, Gtk.Button):
+                text = w.get_label()
+            else:
+                text = None
+            if text and not w.get_tooltip_text():
+                tip = PLAIN_TIPS.get(text.strip())
+                if tip:
+                    w.set_tooltip_text(tip)
+            if isinstance(w, Gtk.Button):
+                # the button's own label is a separate widget; give it the
+                # same tip so hovering the words shows it too
+                child = w.get_child()
+                if isinstance(child, Gtk.Label) and not child.get_tooltip_text():
+                    tip = w.get_tooltip_text()
+                    if tip:
+                        child.set_tooltip_text(tip)
+            if isinstance(w, Gtk.Container):
+                for child in w.get_children():
+                    walk(child)
+        walk(self)
+        for attr, tip in CONTROL_TIPS.items():
+            w = getattr(self, attr, None)
+            if w is not None and not w.get_tooltip_text():
+                w.set_tooltip_text(tip)
 
     # ------------------------------------------------------------- helpers
     def _begin_progress(self):
