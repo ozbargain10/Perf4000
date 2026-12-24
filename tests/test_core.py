@@ -191,6 +191,22 @@ def test_parse_frames_and_offsets_are_clean_errors():
         pass
 
 
+def test_parse_frames_accepts_lists_and_ranges():
+    from nkfilm import cli
+    assert cli._parse_index_list("1") == [1]
+    assert cli._parse_index_list("1,4") == [1, 4]
+    assert cli._parse_index_list("1-2,4") == [1, 2, 4]
+    assert cli._parse_index_list("1-3") == [1, 2, 3]
+    assert cli._parse_index_list("3,1-2,2") == [1, 2, 3]   # sorted, no repeats
+    assert cli._parse_index_list("1-4,2-3") == [1, 2, 3, 4]
+    for bad in ("0", "3-2", "a-b", "1-", "-2", "x"):
+        try:
+            cli._parse_index_list(bad)
+            assert False, bad
+        except SystemExit:
+            pass
+
+
 def test_missing_file_is_a_clean_error():
     from nkfilm import cli
     assert cli.main(["check", "/nonexistent.tif"]) == 2

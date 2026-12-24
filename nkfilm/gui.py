@@ -74,8 +74,13 @@ PLAIN_TIPS = {
     "HDR": "Also scan a darker and a brighter copy of each frame and merge "
            "them, so the brightest and darkest parts of the negative both "
            "keep their detail. Slow.",
-    "WB": "White balance. auto lets the scanner set it, lock keeps the "
-          "balance it last worked out, unlock frees it again.",
+    "Frames": "Which frames to scan, as their numbers on the strip. Leave it "
+              "empty for every frame, or type one (3), a list (1,4) or a range "
+              "(1-2,4). Frames you leave out are not touched.",
+    "WB": "White balance. default is the usual choice for the film type: on "
+          "negatives each colour is metered separately, so the orange cast is "
+          "taken out frame by frame. lock keeps the three colour channels on "
+          "one shared exposure; unlock forces them apart.",
     "Film stock": "The film make and type. Only a label: it is written into "
                   "the note beside the image and into the file's own details. "
                   "It does not change how the scan is made.",
@@ -121,6 +126,7 @@ CONTROL_TIPS = {
     "measure_dpi": PLAIN_TIPS["Measure dpi"],
     "out_dpi_combo": PLAIN_TIPS["Out dpi"],
     "compress_combo": PLAIN_TIPS["Compress"],
+    "frames_entry": PLAIN_TIPS["Frames"],
     "exposure_spin": PLAIN_TIPS["Exposure"],
     "passes_spin": PLAIN_TIPS["Passes"],
     "hdr_combo": PLAIN_TIPS["HDR"],
@@ -596,6 +602,15 @@ class NKFilmWindow(Gtk.Window):
             "zstd - about the same size as deflate, faster\n"
             "none - the bare pixels, biggest file.")
         opts.attach(self.compress_combo, 15, 0, 1, 1)
+        opts.attach(Gtk.Label(label="Frames"), 16, 0, 1, 1)
+        self.frames_entry = Gtk.Entry()
+        self.frames_entry.set_width_chars(8)
+        self.frames_entry.set_placeholder_text("all")
+        self.frames_entry.set_tooltip_text(
+            "Which frames to scan, as their numbers on the strip. Leave it empty "
+            "for every frame, or type one frame (3), a list (1,4) or a range "
+            "with a dash (1-2,4). Frames you leave out are not touched.")
+        opts.attach(self.frames_entry, 17, 0, 1, 1)
         outer.pack_start(opts, False, False, 0)
 
         adv = Gtk.Grid(column_spacing=8, row_spacing=4)
@@ -651,12 +666,10 @@ class NKFilmWindow(Gtk.Window):
         col += 1
         adv.attach(Gtk.Label(label="WB"), col, 0, 1, 1)
         self.wb_combo = Gtk.ComboBoxText()
-        for val, label in (("auto", "auto"), ("lock", "lock"), ("unlock", "unlock")):
+        for val, label in (("default", "default"), ("lock", "lock"), ("unlock", "unlock")):
             self.wb_combo.append(val, label)
         self.wb_combo.set_active(0)
-        self.wb_combo.set_tooltip_text(
-            "White balance. auto lets the scanner set it, lock keeps the balance it "
-            "last worked out, unlock frees it again.")
+        self.wb_combo.set_tooltip_text(PLAIN_TIPS["WB"])
         adv.attach(self.wb_combo, col + 1, 0, 1, 1)
         col += 2
         adv.attach(Gtk.Label(label="Film stock"), col, 0, 1, 1)
@@ -1297,6 +1310,7 @@ class NKFilmWindow(Gtk.Window):
         dlg.format_secondary_text(
             f"roll {roll or '-'}  strip {strip or 'auto'}  target {target}\n"
             f"{dpi} dpi, {samples} samples, IR on, {extra}\n"
+            f"frames {self.frames_entry.get_text().strip() or 'all'}\n"
             f"output {out_dpi} dpi, {compress} compression")
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dlg.add_button("Scan", Gtk.ResponseType.OK)
@@ -1316,8 +1330,9 @@ class NKFilmWindow(Gtk.Window):
             if rc == 0:
                 self._scan_finished(text, roll, strip, offer_eject=True)
 
+        frames = self.frames_entry.get_text().strip() or None
         self._async(api.scan, self.plan_path, None, roll, strip, str(DEFAULT_ROOT),
-                    target, dpi, samples, None, False, True, None, done=done,
+                    target, dpi, samples, frames, False, True, None, done=done,
                     out_dpi=out_dpi, compress=compress, **adv)
 
     def on_auto(self, *_):
@@ -1350,7 +1365,8 @@ class NKFilmWindow(Gtk.Window):
             + (", clip guard" if adv["clip_guard"] else "")
             + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
             + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
-            + f"\noutput {out_dpi} dpi, {compress} compression\nplan {plan_path}")
+            + f"\nframes {self.frames_entry.get_text().strip() or 'all'}\n"
+            f"output {out_dpi} dpi, {compress} compression\nplan {plan_path}")
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dlg.add_button("Run", Gtk.ResponseType.OK)
         resp = dlg.run()
@@ -1370,9 +1386,10 @@ class NKFilmWindow(Gtk.Window):
                 # the auto run has already ejected the film
                 self._scan_finished(text, roll, strip, offer_eject=False)
 
+        frames = self.frames_entry.get_text().strip() or None
         self._async(api.auto, plan_path, roll, strip, str(DEFAULT_ROOT),
                     "negative", "135", target, dpi, samples, out_dpi, compress,
-                    mdpi, None, None, True, done=done,
+                    mdpi, None, None, True, done=done, frames=frames,
                     **self._advanced())
 
     # ------------------------------------------------------ scan complete

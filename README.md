@@ -69,7 +69,11 @@ up to 5 s and then fail cleanly instead of fighting over the unit.
 The GUI (`./filmgui`) does the same steps with a strip view: Preview draws the frames over
 the thumbnail, each frame has an offset spin box in millimetres (or drag a zoomed box),
 Scan runs the strip into a roll, Stop after frame halts cleanly after the current one,
-Eject hands the strip back.
+Eject hands the strip back. The **Frames** box beside Compress picks frames the way
+VueScan's frame list does: blank for all, `3` for one, `1,4` for a list, `1-2,4` for a
+range - frames left out are not touched. **WB** (white balance) is `default` (what the
+film type normally wants: separate colour metering on negatives), `lock` (channels held
+together on one exposure) or `unlock` (forced apart).
 
 ## Commands
 
@@ -110,10 +114,10 @@ Eject hands the strip back.
 | `--passes N` | 1 | scan each frame N times and average (multi-pass) |
 | `--hdr STOPS` | 0 | bracket ±STOPS EV, align and fuse (`1.0` = ±1 EV) |
 | `--superfine` | off | single-line CCD mode on a multi-line unit |
-| `--wb-lock` / `--no-wb-lock` | unit default | lock white balance |
+| `--wb-lock` / `--no-wb-lock` | per film type | hold the three colour channels on one shared exposure (`lock`); default is per film type: **off for negatives**, on for slides/positive |
 | `--ice-leakage F` | calibrated | dye→IR crosstalk for `--clean`; default is calibrated per frame |
 | `--film-stock NAME` | none | written to the sidecar and XMP |
-| `--frames 1,3` | all | subset of plan frame indices |
+| `--frames LIST` | all | which frames to scan: `1`, `1,4`, `1-2,4` (ranges are inclusive). Omitted frames are not touched |
 | `--offset MM` | per-frame | override the frame offset |
 | `--force` | off | scan even if the strip fingerprint changed |
 | `--scan-blank` | off | also scan frames flagged blank |

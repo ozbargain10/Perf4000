@@ -147,9 +147,12 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
     if allow_smear:
         argv.append("--allow-smear")
     ids = []
+    spec = None
     off = {int(k): float(v) for k, v in (offsets or {}).items()}
     if isinstance(frames, str):
-        ids = [int(x) for x in frames.split(",") if x.strip()]
+        # the CLI parses "1", "1,4", "1-2,4" itself
+        if frames.strip():
+            spec = frames.strip()
     elif frames:
         for item in frames:
             if isinstance(item, dict):
@@ -161,7 +164,9 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
                     off[int(f)] = float(item["offset_mm"])
             else:
                 ids.append(int(item))
-    if ids:
+    if spec:
+        argv += ["--frames", spec]
+    elif ids:
         argv += ["--frames", ",".join(str(i) for i in ids)]
     if off:
         argv += ["--offset", ",".join(f"{k}={v}" for k, v in sorted(off.items()))]
@@ -182,7 +187,7 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
 
 def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
          target="negpy", dpi=4000, samples=2, out_dpi=4000, compress=None,
-         measure_dpi=250, max_shift=None, device=None, eject=True,
+         measure_dpi=250, max_shift=None, device=None, eject=True, frames=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
          wb_lock=None, film_stock=None, overwrite=False, allow_smear=False):
     """The whole strip: preview, measure, scan, eject - no input in between."""
@@ -207,6 +212,11 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
             argv += ["--strip", str(strip)]
     if max_shift is not None:
         argv += ["--max-shift", str(max_shift)]
+    if isinstance(frames, str):
+        if frames.strip():
+            argv += ["--frames", frames.strip()]
+    elif frames:
+        argv += ["--frames", ",".join(str(int(x)) for x in frames)]
     if not eject:
         argv.append("--no-eject")
     if overwrite:

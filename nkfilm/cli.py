@@ -75,17 +75,33 @@ def _rect_tuple(r):
 
 
 def _parse_index_list(text, what="--frames"):
-    """"1,3,5" -> [1, 3, 5]; a bad token is a clean error, not a traceback."""
+    """"1,3,5" or "1-2,4" -> sorted frame numbers, each once.
+
+    A range is inclusive: 1-3 is 1, 2, 3.  A bad token is a clean error,
+    not a traceback."""
     out = []
     for part in str(text).split(","):
         part = part.strip()
         if not part:
             continue
+        if "-" in part[1:]:
+            lo, sep, hi = part.partition("-")
+            try:
+                a, b = int(lo), int(hi)
+            except ValueError:
+                raise SystemExit(f"{what}: not a frame number or range: {part!r}")
+            if a < 1 or b < a:
+                raise SystemExit(f"{what}: bad range: {part!r}")
+            out.extend(range(a, b + 1))
+            continue
         try:
-            out.append(int(part))
+            n = int(part)
         except ValueError:
             raise SystemExit(f"{what}: not a frame number: {part!r}")
-    return out
+        if n < 1:
+            raise SystemExit(f"{what}: frame numbers start at 1: {part!r}")
+        out.append(n)
+    return sorted(set(out))
 
 
 def _parse_offsets(text):
@@ -904,7 +920,8 @@ def cmd_auto(args):
     rc = cmd_scan(argparse.Namespace(
         plan=str(plan_path), out=None, basename="frame", roll=args.roll,
         strip=args.strip, root=args.root, dpi=args.dpi, samples=args.samples,
-        out_dpi=args.out_dpi, compress=args.compress, frames=None, offset=None,
+        out_dpi=args.out_dpi, compress=args.compress,
+        frames=getattr(args, "frames", None), offset=None,
         film=args.film, format=args.format, ir=None, clean=False,
         target=args.target, lock_ae=True, scan_blank=False, resume=True,
         exposure=args.exposure, clip_guard=args.clip_guard, passes=args.passes,
@@ -1080,7 +1097,8 @@ def build_parser():
                         "the unit scans 90 to 4000)")
     p.add_argument("--fast", action="store_true",
                    help=f"super quick pass at {MEASURE_FAST_DPI} dpi (overrides --dpi)")
-    p.add_argument("--frames", default=None, help="comma-separated frame indices")
+    p.add_argument("--frames", default=None,
+                   help="which frames to measure: 1, 1,4, 1-2,4 (default: every frame)")
     p.add_argument("--film", default=None)
     p.add_argument("--format", default=None)
     p.add_argument("--bright", type=float, default=None)
@@ -1106,7 +1124,8 @@ def build_parser():
                         "tag 52546, ~14%% smaller than lzma, read by tifffile/imagecodecs only and refused "
                         "with the nlp target; deflate = zlib+predictor, what negpy writes; zstd is slightly "
                         "smaller and faster; none = raw)")
-    p.add_argument("--frames", default=None)
+    p.add_argument("--frames", default=None,
+                   help="which frames to scan: 1, 1,4, 1-2,4 (default: every frame)")
     p.add_argument("--offset", default=None)
     p.add_argument("--film", default=None)
     p.add_argument("--format", default=None)
@@ -1130,7 +1149,9 @@ def build_parser():
     p.add_argument("--superfine", action=argparse.BooleanOptionalAction, default=False,
                    help="single-line CCD mode on a multi-line unit")
     p.add_argument("--wb-lock", action=argparse.BooleanOptionalAction, default=None,
-                   dest="wb_lock", help="lock white balance (default: the unit's per film type)")
+                   dest="wb_lock",
+                   help="hold the three colour channels on one shared exposure (lock); "
+                        "default: per film type - off for negatives, on for slides")
     p.add_argument("--ice-leakage", type=float, default=None,
                    help="dye->IR crosstalk for nlp cleaning; default is calibrated per frame")
     p.add_argument("--film-stock", default=None, help="film stock name, written to the sidecar/XMP")
@@ -1148,6 +1169,8 @@ def build_parser():
     p.set_defaults(func=cmd_eject)
 
     p = sub.add_parser("auto", help="preview, measure, scan and eject in one go")
+    p.add_argument("--frames", default=None,
+                   help="which frames to scan: 1, 1,4, 1-2,4 (default: every frame)")
     p.add_argument("--plan", required=True,
                    help="plan.json to write and read (its folder gets the "
                         "thumbnail and the scan plan)")
