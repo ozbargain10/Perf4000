@@ -121,7 +121,8 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
          dpi=4000, samples=2, frames=None, offsets=None, scan_blank=False,
          resume=True, device=None, out_dpi=4000, compress=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
-         wb_lock=None, ice_leakage=None, film_stock=None, force=False):
+         wb_lock=None, ice_leakage=None, film_stock=None, force=False,
+         overwrite=False, allow_smear=False):
     """Run a scan. `frames` may be the CLI string ("1,3"), a list of indices,
     or a list of {frame, offset_mm} objects as a client sends over HTTP."""
     compress = compress or outputs.DEFAULT_COMPRESS
@@ -141,6 +142,10 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
         argv += ["--film-stock", str(film_stock)]
     if force:
         argv.append("--force")
+    if overwrite:
+        argv.append("--overwrite")
+    if allow_smear:
+        argv.append("--allow-smear")
     ids = []
     off = {int(k): float(v) for k, v in (offsets or {}).items()}
     if isinstance(frames, str):
@@ -179,7 +184,7 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
          target="negpy", dpi=4000, samples=2, out_dpi=4000, compress=None,
          measure_dpi=250, max_shift=None, device=None, eject=True,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
-         wb_lock=None, film_stock=None):
+         wb_lock=None, film_stock=None, overwrite=False, allow_smear=False):
     """The whole strip: preview, measure, scan, eject - no input in between."""
     compress = compress or outputs.DEFAULT_COMPRESS
     argv = ["auto", "--plan", str(plan), "--film", film, "--format", fmt,
@@ -204,6 +209,10 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
         argv += ["--max-shift", str(max_shift)]
     if not eject:
         argv.append("--no-eject")
+    if overwrite:
+        argv.append("--overwrite")
+    if allow_smear:
+        argv.append("--allow-smear")
     return run_cli(argv, device)
 
 

@@ -524,6 +524,12 @@ class NKFilmWindow(Gtk.Window):
         self.superfine_check.set_tooltip_text("single-line CCD mode")
         adv.attach(self.superfine_check, col, 0, 1, 1)
         col += 1
+        self.overwrite_check = Gtk.CheckButton(label="Overwrite")
+        self.overwrite_check.set_tooltip_text(
+            "replace an existing output file of the same name (default: refuse, "
+            "a capture is never silently replaced)")
+        adv.attach(self.overwrite_check, col, 0, 1, 1)
+        col += 1
         adv.attach(Gtk.Label(label="WB"), col, 0, 1, 1)
         self.wb_combo = Gtk.ComboBoxText()
         for val, label in (("auto", "auto"), ("lock", "lock"), ("unlock", "unlock")):
@@ -1099,6 +1105,7 @@ class NKFilmWindow(Gtk.Window):
             passes=int(self.passes_spin.get_value()),
             hdr=hdr,
             superfine=bool(self.superfine_check.get_active()),
+            overwrite=bool(self.overwrite_check.get_active()),
             wb_lock=wb_lock,
             film_stock=(self.stock_entry.get_text().strip() or None),
         )
@@ -1207,7 +1214,8 @@ class NKFilmWindow(Gtk.Window):
 
         self._async(api.auto, plan_path, roll, strip, str(DEFAULT_ROOT),
                     "negative", "135", target, dpi, samples, out_dpi, compress,
-                    mdpi, None, None, True, done=done, **self._advanced())
+                    mdpi, None, None, True, done=done,
+                    **self._advanced())
 
     # ------------------------------------------------------ scan complete
     def _scan_finished(self, text, roll, strip, offer_eject=True):

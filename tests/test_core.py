@@ -593,6 +593,104 @@ def test_fake_scan_jxl_writes_and_reads_back():
     finally:
         session.nkscan = real
 
+
+def test_atomic_write_refuses_to_overwrite_and_leaves_no_temp():
+    """A second write of the same name is refused; allow_overwrite replaces it,
+    and no temp file is left beside the frame."""
+    import tempfile
+    import tifffile
+    from nkfilm import outputs
+
+    d = Path(tempfile.mkdtemp())
+    rgb = (np.random.rand(24, 32, 3) * 60000).astype(np.uint16)
+    ir = (np.random.rand(24, 32) * 60000).astype(np.uint16)
+    saved = outputs.save_outputs(d, "a", rgb, ir, 400, None, "negpy", out_dpi=400,
+                                 compress="deflate")
+    assert len(saved) == 2 and all(Path(f).exists() for f in saved)
+    assert sorted(p.name for p in d.iterdir()) == ["a.tif", "a_IR.tif"]
+    try:
+        outputs.save_outputs(d, "a", rgb, ir, 400, None, "negpy", out_dpi=400,
+                             compress="deflate")
+        raise AssertionError("expected FileExistsError")
+    except FileExistsError as exc:
+        assert "--overwrite" in str(exc)
+    # nothing half-written, the old pair is untouched
+    assert sorted(p.name for p in d.iterdir()) == ["a.tif", "a_IR.tif"]
+    rgb2 = (rgb // 2).astype(np.uint16)
+    outputs.save_outputs(d, "a", rgb2, ir, 400, None, "negpy", out_dpi=400,
+                         compress="deflate", allow_overwrite=True)
+    assert (tifffile.imread(d / "a.tif") == rgb2).all()
+    assert sorted(p.name for p in d.iterdir()) == ["a.tif", "a_IR.tif"]
+
+
+def test_sidecar_records_sha256_of_the_written_files():
+    import hashlib
+    import tempfile
+    from nkfilm import outputs
+
+    d = Path(tempfile.mkdtemp())
+    rgb = (np.random.rand(16, 24, 3) * 60000).astype(np.uint16)
+    ir = (np.random.rand(16, 24) * 60000).astype(np.uint16)
+    saved = outputs.save_outputs(d, "b", rgb, ir, 400, None, "negpy", out_dpi=400,
+                                 compress="none")
+    meta = {"stem": "b", "files": [outputs.file_record(f) for f in saved]}
+    side = outputs.write_sidecar(d, "b", meta)
+    rec = json.loads(side.read_text())
+    by_name = {r["name"]: r for r in rec["files"]}
+    assert set(by_name) == {"b.tif", "b_IR.tif"}
+    for name, r in by_name.items():
+        blob = (d / name).read_bytes()
+        assert r["sha256"] == hashlib.sha256(blob).hexdigest()
+        assert r["bytes"] == len(blob)
+
+
+def _textured_frame(rows=400, cols=300, seed=1):
+    rng = np.random.default_rng(seed)
+    base = rng.integers(0, 50000, (rows, cols // 4 + 1), dtype=np.uint16)
+    arr = np.repeat(base, 4, axis=1)[:, :cols]
+    return np.stack([arr, arr, arr], axis=-1).astype(np.uint16)
+
+
+def test_smear_check_clean_frame_is_clean():
+    from nkfilm import qc
+
+    frame = _textured_frame()
+    out = qc.assess_smear(frame, 400)
+    assert out["verdict"] == "clean", out
+
+
+def test_smear_check_repeated_tail_is_smear():
+    from nkfilm import qc
+
+    frame = _textured_frame()
+    frame[-200:] = frame[-201]          # transport stopped: last 200 rows repeat
+    out = qc.assess_smear(frame, 400)
+    assert out["verdict"] == "smear", out
+    assert out["suffix_rows"] >= 199, out
+    assert out["start_row"] == frame.shape[0] - out["suffix_rows"]
+
+
+def test_smear_check_flat_frame_is_indeterminate():
+    from nkfilm import qc
+
+    frame = np.full((400, 300, 3), 12000, dtype=np.uint16)
+    out = qc.assess_smear(frame, 400)
+    assert out["verdict"] == "indeterminate", out
+
+
+def test_focus_detail_measured_on_texture_and_indeterminate_on_flat():
+    from nkfilm import qc
+
+    sharp = qc.focus_detail(_textured_frame())
+    assert sharp["verdict"] == "measured" and sharp["score"] > 0.05, sharp
+    flat = qc.focus_detail(np.full((400, 300, 3), 1000, dtype=np.uint16))
+    assert flat["verdict"] == "indeterminate" and flat["score"] is None, flat
+    # a blurred copy scores lower than the sharp one
+    blur = _textured_frame().astype(np.float64)
+    blur[1:-1] = (blur[:-2] + blur[2:]) / 2.0
+    soft = qc.focus_detail(blur.astype(np.uint16))
+    assert soft["score"] < sharp["score"], (soft, sharp)
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

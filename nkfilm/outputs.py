@@ -1,7 +1,11 @@
 """Writing scan output: 16-bit TIFFs, converter layouts and sidecars."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -116,13 +120,88 @@ def validate_compress(target, compress):
     return None
 
 
-def save_tiff16(path, arr, dpi=None, icc=None, compress=None, meta=None):
-    """Write a uint16 array (rows, cols[, 3]) as a 48-bit / 16-bit TIFF.
+def existing_outputs(out_dir, stem, target):
+    """Files this frame would overwrite, under `target`'s layout."""
+    paths = target_paths(out_dir, stem, target)
+    return [str(p) for k, p in paths.items() if k in ("rgb", "ir") and Path(p).exists()]
 
-    compress: None/"none", "deflate" (zlib, what negpy itself writes), "zstd", "lzma"
-    or "jxl" (JPEG XL lossless, tag 52546; tifffile/imagecodecs readers only).
-    meta: optional dict; its XMP is embedded (tag 700) and a description (270).
+
+def _fsync(path):
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def atomic_files(targets):
+    """Yield {target: temp}; rename every temp onto its target on clean exit.
+
+    Temps sit beside the target (same filesystem, so os.replace is atomic).
+    A crash, a full disk or a kill leaves a temp file, never a truncated
+    master under the final name; on any error every temp is removed.
     """
+    targets = [Path(t) for t in targets]
+    temps = {}
+    try:
+        for target in targets:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.",
+                                       suffix=target.suffix or ".tmp",
+                                       dir=str(target.parent))
+            os.close(fd)
+            temps[target] = Path(tmp)
+        yield temps
+        for tmp in temps.values():
+            _fsync(tmp)
+        for target, tmp in temps.items():
+            os.replace(str(tmp), str(target))
+        for directory in {t.parent for t in targets}:
+            _fsync(directory)
+    except BaseException:
+        for tmp in temps.values():
+            try:
+                tmp.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+
+
+def sha256_file(path) -> str:
+    """Lowercase SHA-256 of a file's exact bytes."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def file_sha256(path) -> str:
+    """Alias kept for callers that ask for the frame file's digest."""
+    return sha256_file(path)
+
+
+def write_text_atomic(path, text) -> Path:
+    """Write a small text file (sidecar, manifest) through a temp and replace."""
+    path = Path(path)
+    with atomic_files([path]) as temps:
+        temps[path].write_text(text)
+    return path
+
+
+def file_record(path) -> dict:
+    """Name, exact size and SHA-256 of a written file (sidecar/manifest entry)."""
+    p = Path(path)
+    return {"name": p.name, "bytes": p.stat().st_size, "sha256": sha256_file(p)}
+
+
+def _write_tiff(path, arr, dpi=None, icc=None, compress=None, meta=None):
     import tifffile
 
     kwargs = {}
@@ -146,6 +225,20 @@ def save_tiff16(path, arr, dpi=None, icc=None, compress=None, meta=None):
         tifffile.imwrite(path, arr, **kwargs)
 
 
+def save_tiff16(path, arr, dpi=None, icc=None, compress=None, meta=None):
+    """Write a uint16 array (rows, cols[, 3]) as a 48-bit / 16-bit TIFF.
+
+    compress: None/"none", "deflate" (zlib, what negpy itself writes), "zstd", "lzma"
+    or "jxl" (JPEG XL lossless, tag 52546; tifffile/imagecodecs readers only).
+    meta: optional dict; its XMP is embedded (tag 700) and a description (270).
+    Written through a temp file and renamed into place.
+    """
+    path = Path(path)
+    with atomic_files([path]) as temps:
+        _write_tiff(temps[path], arr, dpi=dpi, icc=icc, compress=compress, meta=meta)
+    return str(path)
+
+
 # DNG tags for a 4-sample LinearRaw frame (RGB + IR), the layout negpy,
 # OpenCoolScan and openICE all read.  A DNG is TIFF underneath: the tags are
 # what make it one.
@@ -157,8 +250,8 @@ DNG_TAGS = [
 ]
 
 
-def save_dng16(path, rgb, ir, dpi=None, icc=None, compress=None, meta=None):
-    """Write one frame as a 4-sample LinearRaw DNG: RGB + the IR plane.
+def _write_dng(path, rgb, ir, dpi=None, icc=None, compress=None, meta=None):
+    """Write a 4-sample LinearRaw DNG: RGB + the IR plane.
 
     One file instead of a TIFF and an _IR.tif: negpy's loader reads a 4-sample
     LinearRaw DNG into (rgb, ir) directly (`_peek_linearraw_4ch`), as does
@@ -188,6 +281,14 @@ def save_dng16(path, rgb, ir, dpi=None, icc=None, compress=None, meta=None):
     tifffile.imwrite(path, arr, **kwargs)
 
 
+def save_dng16(path, rgb, ir, dpi=None, icc=None, compress=None, meta=None):
+    """Write one frame as a 4-sample LinearRaw DNG, atomically."""
+    path = Path(path)
+    with atomic_files([path]) as temps:
+        _write_dng(temps[path], rgb, ir, dpi=dpi, icc=icc, compress=compress, meta=meta)
+    return str(path)
+
+
 def target_paths(out_dir: Path, stem: str, target: str) -> dict:
     """Paths one frame occupies under a converter layout.
 
@@ -211,17 +312,25 @@ def target_paths(out_dir: Path, stem: str, target: str) -> dict:
 
 
 def save_outputs(out_dir: Path, stem: str, arr, ir, dpi, icc, target: str,
-                  out_dpi=None, compress=None, meta=None):
+                  out_dpi=None, compress=None, meta=None, allow_overwrite=False):
     """Write one frame's files in the layout the converter expects.
 
     out_dpi: if given and lower than the scan dpi, the frame is
     Lanczos-downsampled to it on the way out (3000 from a 4000 dpi capture).
     meta: optional dict; its XMP is embedded in the written file(s).
+    allow_overwrite: refuse by default when a file of that name already exists,
+    so a re-run cannot silently replace a capture.  Both files of a pair are
+    written to temps and renamed together; a failure leaves the old pair.
     """
     err = validate_compress(target, compress)
     if err:
         raise ValueError(f"{stem}: {err}")
     paths = target_paths(out_dir, stem, target)
+    if not allow_overwrite:
+        clash = existing_outputs(out_dir, stem, target)
+        if clash:
+            raise FileExistsError(
+                f"{stem}: {clash[0]} already exists (pass --overwrite to replace it)")
     if out_dpi and out_dpi < dpi:
         factor = out_dpi / float(dpi)
         arr = downsample(arr, factor)
@@ -232,15 +341,15 @@ def save_outputs(out_dir: Path, stem: str, arr, ir, dpi, icc, target: str,
             raise ValueError(f"{stem}: dng layout needs the IR plane but none was returned")
         save_dng16(paths["rgb"], arr, ir, dpi=dpi, icc=icc, compress=compress, meta=meta)
         return [str(paths["rgb"])]
-    save_tiff16(paths["rgb"], arr, dpi=dpi, icc=icc, compress=compress, meta=meta)
-    saved = [str(paths["rgb"])]
-    if "ir" in paths:
-        if ir is not None:
-            save_tiff16(paths["ir"], ir, dpi=dpi, compress=compress, meta=meta)
-            saved.append(str(paths["ir"]))
-        else:
-            raise ValueError(f"{stem}: negpy layout needs the IR plane but none was returned")
-    return saved
+    if "ir" in paths and ir is None:
+        raise ValueError(f"{stem}: negpy layout needs the IR plane but none was returned")
+    targets = [paths["rgb"]] + ([paths["ir"]] if "ir" in paths else [])
+    with atomic_files(targets) as temps:
+        _write_tiff(temps[paths["rgb"]], arr, dpi=dpi, icc=icc,
+                    compress=compress, meta=meta)
+        if "ir" in paths:
+            _write_tiff(temps[paths["ir"]], ir, dpi=dpi, compress=compress, meta=meta)
+    return [str(t) for t in targets]
 
 
 def write_sidecar(out_dir: Path, stem: str, meta: dict) -> Path:
@@ -248,5 +357,4 @@ def write_sidecar(out_dir: Path, stem: str, meta: dict) -> Path:
     path = Path(out_dir) / f"{stem}.json"
     record = dict(meta)
     record.setdefault("written", now_iso())
-    path.write_text(json.dumps(record, indent=2) + "\n")
-    return path
+    return write_text_atomic(path, json.dumps(record, indent=2) + "\n")

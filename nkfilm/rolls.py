@@ -55,11 +55,13 @@ def load_manifest(root, roll) -> dict:
 
 
 def save_manifest(root, manifest: dict) -> Path:
+    """Write the roll manifest through a temp file and rename it into place."""
+    from .outputs import write_text_atomic
+
     manifest["updated"] = now_iso()
     path = manifest_path(root, manifest["roll"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest, indent=2) + "\n")
-    return path
+    return write_text_atomic(path, json.dumps(manifest, indent=2) + "\n")
 
 
 def frame_stem(roll: str, strip: int, frame_num: int) -> str:

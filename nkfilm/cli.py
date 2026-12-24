@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ice, measure, outputs, progress, rolls, safety, session, writer as writer_mod
+from . import ice, measure, outputs, progress, qc, rolls, safety, session, writer as writer_mod
 
 DEFAULT_ROOT = Path.home() / "Pictures"
 DUST_FRAC = 0.25
@@ -544,7 +544,7 @@ def _capture(s, rect, args, base, film, fmt, infrared, clean, base_density,
 
 def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, film,
                   fmt, strip, off, rect, eff, used_exposures, clip, ice_info,
-                  pre_meta, results, manifest, root, todo_n):
+                  pre_meta, results, manifest, root, todo_n, smear=None, focus=None):
     """Write one scanned frame and record it.
 
     Runs on the writer thread once the capture loop has moved on, so every
@@ -552,8 +552,19 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
     """
     saved = outputs.save_outputs(out_dir, stem, arr, ir_arr, result.dpi, icc, target,
                                  out_dpi=args.out_dpi, compress=args.compress,
-                                 meta=pre_meta)
+                                 meta=pre_meta,
+                                 allow_overwrite=bool(getattr(args, "overwrite", False)))
     m = measure.measure_tiff(saved[0])
+    hashes = {Path(f).name: outputs.sha256_file(f) for f in saved}
+    files = [outputs.file_record(f) for f in saved]
+    if smear is None:
+        smear = qc.assess_smear(arr, result.dpi)
+    if focus is None:
+        focus = qc.focus_detail(arr)
+    if smear["verdict"] == "smear":
+        print(f"  transport smear: the last {smear['suffix_rows']} rows from row "
+              f"{smear['start_row']} repeat; the bottom of this frame is not an image"
+              f" (kept: --allow-smear)", file=sys.stderr)
     meta = {
         "stem": stem, "frame_index_in_strip": idx, "offset_mm": off, "rect": list(rect),
         "dpi": result.dpi, "samples": args.samples, "rows": result.rows, "cols": result.cols,
@@ -566,6 +577,7 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
                           "blue": round(clip[2], 5), "max": round(max(clip), 5),
                           "level": 0.99},
         "margins": {k: m[k] for k in ("lead_mm", "trail_mm", "note", "std", "blank")},
+        "files": files, "sha256": hashes, "smear": smear, "focus_detail": focus,
         "out_dpi": args.out_dpi or result.dpi, "compress": args.compress,
         "exposure_factor": eff, "exposures": used_exposures,
         "passes": int(getattr(args, "passes", 1) or 1),
@@ -585,6 +597,8 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
             "frame": meta["frame"], "strip": strip, "index_in_strip": idx,
             "file": Path(saved[0]).name,
             "ir_file": (Path(saved[1]).name if len(saved) > 1 else None),
+            "sha256": hashes,
+            "smear": smear["verdict"],
             "dpi": args.out_dpi or result.dpi, "offset_mm": off,
             "margins": meta["margins"],
         })
@@ -635,6 +649,25 @@ def cmd_scan(args):
         print(f"{target} target needs the IR plane", file=sys.stderr)
 
     out_dir, stems, manifest, root, strip = _resolve_naming(args, frames)
+    if not getattr(args, "overwrite", False):
+        # refuse before the scanner moves: a capture is the only copy until the
+        # backup, so an existing file is never silently replaced (overwrite)
+        clash = []
+        for i, entry in enumerate(frames):
+            idx = entry["index"]
+            if selected is not None and idx not in selected:
+                continue
+            if entry.get("blank") and not args.scan_blank:
+                continue
+            if args.roll and manifest is not None and args.resume:
+                if rolls.is_done(rolls.find_frame(manifest, int(stems[i].rsplit("_f", 1)[1])),
+                                 root, args.roll):
+                    continue
+            clash += outputs.existing_outputs(out_dir, stems[i], target)
+        if clash:
+            print(f"{len(clash)} output file(s) already exist, e.g. {clash[0]}: refusing to "
+                  f"replace a capture (--overwrite to replace it)", file=sys.stderr)
+            return 2
     out_dir.mkdir(parents=True, exist_ok=True)
 
     s = _open(args)
@@ -754,6 +787,19 @@ def cmd_scan(args):
                 print(f"  scan clip: red {clip[0] * 100:.1f}%  green {clip[1] * 100:.1f}%  "
                       f"blue {clip[2] * 100:.1f}% of the frame at sensor white", file=sys.stderr)
 
+            # Stopped-transport smear: a stall part way down a frame leaves a
+            # run of repeated rows at the tail. Measured on the captured plane,
+            # before any cleaning. Only an outright "smear" verdict refuses.
+            smear = qc.assess_smear(arr, result.dpi)
+            if smear["verdict"] == "smear":
+                print(f"frame {idx}: stopped-transport smear - the last {smear['suffix_rows']} "
+                      f"rows from row {smear['start_row']} repeat; the transport stalled "
+                      f"before the frame finished. Frame not written "
+                      f"(--allow-smear to keep it anyway)", file=sys.stderr)
+                if not getattr(args, "allow_smear", False):
+                    return 2
+            focus = qc.focus_detail(arr)
+
             ice_info = None
             if target == "nlp":
                 # NLP has no place for an IR file, so the cleaning happens
@@ -782,7 +828,7 @@ def cmd_scan(args):
             writer.submit(functools.partial(
                 _finish_frame, args, out_dir, stem, idx, arr, ir_arr, result, icc,
                 target, film, fmt, strip, off, rect, eff, used_exposures, clip,
-                ice_info, pre_meta, results, manifest, root, todo_n))
+                ice_info, pre_meta, results, manifest, root, todo_n, smear, focus))
 
         writer.close()   # flush the last frame; raises an encode failure
         if args.roll and manifest is not None:
@@ -791,7 +837,7 @@ def cmd_scan(args):
             if note is not None:
                 print(f"service reminder: {note} frames scanned since the last clean - "
                       f"clean the SA-21 slot sensors (isopropanol) and the optics")
-        (out_dir / "scan_report.json").write_text(json.dumps(results, indent=2))
+        outputs.write_text_atomic(out_dir / "scan_report.json", json.dumps(results, indent=2))
         progress.write(op="scan", phase="done", frames_total=todo_n, percent=100,
                        frames_done=len(results))
         if stopped:
@@ -864,7 +910,8 @@ def cmd_auto(args):
         exposure=args.exposure, clip_guard=args.clip_guard, passes=args.passes,
         hdr=args.hdr, superfine=args.superfine, wb_lock=args.wb_lock,
         ice_leakage=args.ice_leakage, film_stock=args.film_stock, force=False,
-        device=args.device))
+        overwrite=getattr(args, "overwrite", False),
+        allow_smear=getattr(args, "allow_smear", False), device=args.device))
     if rc != 0:
         return rc
 
@@ -1090,6 +1137,10 @@ def build_parser():
     p.add_argument("--force", action="store_true",
                    help="scan even when the strip does not match the plan's fingerprint")
     p.add_argument("--scan-blank", action="store_true", help="scan frames flagged blank")
+    p.add_argument("--overwrite", action="store_true",
+                   help="replace an existing output file of the same name (default: refuse)")
+    p.add_argument("--allow-smear", action="store_true",
+                   help="keep a frame flagged as stopped-transport smear (default: refuse)")
     p.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     p.set_defaults(func=cmd_scan)
 
@@ -1122,6 +1173,10 @@ def build_parser():
     p.add_argument("--wb-lock", action=argparse.BooleanOptionalAction, default=None, dest="wb_lock")
     p.add_argument("--ice-leakage", type=float, default=None)
     p.add_argument("--film-stock", default=None)
+    p.add_argument("--overwrite", action="store_true",
+                   help="replace existing output files of the same name (default: refuse)")
+    p.add_argument("--allow-smear", action="store_true",
+                   help="keep a frame flagged as stopped-transport smear (default: refuse)")
     p.add_argument("--no-eject", action="store_true", help="leave the strip in the scanner at the end")
     p.set_defaults(func=cmd_auto)
 

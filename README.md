@@ -1,4 +1,4 @@
-status: live — the Nikon LS-4000 scanner app (nkfilm-gui) and vuescan_frame_align.py.
+status: live – the Nikon LS-4000 scanner app (nkfilm-gui) and vuescan_frame_align.py.
 
 # nkfilm
 
@@ -7,11 +7,11 @@ Drive a Nikon Coolscan LS-4000 ED over FireWire, find the frames on a strip, sca
 
 Two front ends over one engine:
 
-- `python -m nkfilm <command>` — the CLI (all commands below).
-- `python -m nkfilm gui` or `./filmgui` — the GTK 3 desktop app (same engine through
+- `python -m nkfilm <command>` – the CLI (all commands below).
+- `python -m nkfilm gui` or `./filmgui` – the GTK 3 desktop app (same engine through
   `nkfilm.api`).
-- `./filmcli.py <command>` — alias for the CLI.
-- `./bin/nkscan` — the scanner driver CLI (`nkscan`, bundled in the venv).
+- `./filmcli.py <command>` – alias for the CLI.
+- `./bin/nkscan` – the scanner driver CLI (`nkscan`, bundled in the venv).
 
 `vuescan_frame_align.py` is a separate one-off helper: measure where a 35mm frame sits
 inside a VueScan preview TIFF, and print the VueScan `Input | Frame offset` that would
@@ -64,7 +64,7 @@ up to 5 s and then fail cleanly instead of fighting over the unit.
 ```
 
 `nkfilm progress [--json]` prints what a running preview / measure / scan is doing
-(phase, frame, percent, bytes) — the same data the GUI progress bar reads.
+(phase, frame, percent, bytes) – the same data the GUI progress bar reads.
 
 The GUI (`./filmgui`) does the same steps with a strip view: Preview draws the frames over
 the thumbnail, each frame has an offset spin box in millimetres (or drag a zoomed box),
@@ -100,8 +100,8 @@ Eject hands the strip back.
 | `--dpi` | 4000 | scan resolution |
 | `--samples` | 2 | samples per pixel, 1-16 |
 | `--out-dpi` | 4000 | 4000 as captured, or 3000 (Lanczos downsample on save; the unit has no 3000 step) |
-| `--compress` | lzma | `none`, `deflate`, `zstd`, `lzma`, `jxl` — see below |
-| `--target` | nlp | `nlp`, `negpy`, `dng` — see below |
+| `--compress` | lzma | `none`, `deflate`, `zstd`, `lzma`, `jxl` – see below |
+| `--target` | nlp | `nlp`, `negpy`, `dng` – see below |
 | `--ir` / `--no-ir` | on | scan the IR plane |
 | `--clean` / `--no-clean` | off | apply our IR dust removal (ICE) on the way out |
 | `--lock-ae` / `--no-lock-ae` | on | lock auto-exposure across the strip |
@@ -117,6 +117,8 @@ Eject hands the strip back.
 | `--offset MM` | per-frame | override the frame offset |
 | `--force` | off | scan even if the strip fingerprint changed |
 | `--scan-blank` | off | also scan frames flagged blank |
+| `--overwrite` | off | replace an existing output file of the same name; the default is to **refuse** before the scanner moves |
+| `--allow-smear` | off | keep a frame the smear check flagged as stopped-transport smear (default: refuse and do not write it) |
 | `--resume` / `--no-resume` | on | skip frames already on disk |
 
 ### Compression (`--compress`)
@@ -136,7 +138,7 @@ All lossless. The choice is per scan and can differ per target.
 - Lossless JPEG XL (`distance=0`) inside the TIFF, compression **tag 52546** (the DNG 1.7
   code; 50002 is the older GDAL value), encoder effort 7, `rowsperstrip=256`
   (at the 7-row default JXL loses ~2.4%).
-- **Who can read it:** `tifffile` / `imagecodecs` readers — which is NegPy's loader, so
+- **Who can read it:** `tifffile` / `imagecodecs` readers – which is NegPy's loader, so
   NegPy reads these files unchanged (RGB, ICC, dpi, XMP and the `_IR.tif` sidecar all
   intact). **Not** libtiff (`tiffinfo` shows the directory, `tiffcp` cannot decode),
   not Pillow, and therefore not Lightroom.
@@ -158,9 +160,42 @@ Every frame also gets `<stem>.json` (the sidecar: how, when and with what it was
 with `--roll`, an entry in `<root>/<roll>/<roll>.json`. TIFF targets also embed a small XMP
 packet (tag 700) and a description (tag 270).
 
+### Safety of what gets written
+
+A frame on disk is the only copy until the backup, so the writer is careful about it.
+
+- **Atomic writes.** Every output (TIFF, IR TIFF, DNG, sidecar `.json`, roll manifest,
+  `scan_report.json`) is written to a temp file beside the target, `fsync`ed, then
+  `os.replace`d into place and the folder `fsync`ed. A crash, a full disk or a kill leaves
+  a dot-prefixed temp file, never a truncated frame under the real name. Both files of an
+  RGB+IR pair are staged and committed together; a failure leaves the old pair untouched.
+- **Overwrite refusal.** `scan` and `auto` refuse to run when an output file of the same
+  name already exists – checked before the scanner moves, with the count and first clashing
+  path named. `--overwrite` (the `Overwrite` tick in the GUI's options row) lifts it for
+  that run. The GUI defaults to refusal as well.
+- **SHA-256 per file.** The sidecar records `sha256: {<file>: <digest>}` for every file the
+  frame wrote, and the roll manifest keeps the same map per frame. That is the integrity
+  baseline for later checks (cold archives, bit-rot passes) without re-reading the frame.
+- **Stopped-transport smear.** A transport that stalls part way down a frame keeps feeding
+  the last scanned line, so the tail of the image is a run of near-identical rows – the
+  margins and `complete` flag do not see that. `nkfilm/qc.py:assess_smear` walks up from the
+  last row while consecutive rows match (RMS < 150, correlation > 0.9999, central 90% of
+  the row sampled to ~512 columns), and calls it a **smear** when the run is at least
+  `0.016 * dpi` rows (64 at 4000 dpi), sits after an abrupt row-change boundary
+  (preceding rows change 4x more) and the repeated row has real texture (span >= 2048).
+  Otherwise `clean`, or `indeterminate` when the evidence is too weak to say. A **smear**
+  stops the scan and the frame is not written; `--allow-smear` keeps it anyway. The verdict
+  and measurements are in the sidecar and the report either way.
+- **Focus detail.** `focus_detail` is an exposure-normalised gradient score (4x subsampled
+  grey, 5-95 percentile stretch, RMS of horizontal and vertical differences). Informational
+  only, never a gate: compare frames within one roll to spot the soft one after the fact.
+
+Both checks follow the design and thresholds of [coolscanpy](https://github.com/rohanpandula/coolscanpy)
+`receipts/quality.py`; the code here is an independent implementation.
+
 ### The background writer (overlapped save)
 
-`nkfilm/writer.py` — `OutputWriter`, one worker thread with a depth-1 queue. While the
+`nkfilm/writer.py` – `OutputWriter`, one worker thread with a depth-1 queue. While the
 scanner captures frame N+1, the previous frame is saved, measured, sidecar'd and recorded
 on the worker thread. Order is strict (disk order = scanner order) and the depth-1 queue is
 backpressure: at most two frames are in memory (one being captured, one being written).
@@ -183,13 +218,14 @@ nkfilm/
   exposure.py   clip guard (exposure multiplier from measured clipping)
   hdr.py        bracket + align + fuse for --hdr
   ice.py        our IR dust removal (mask + inpaint), calibration
-  outputs.py    TIFF/DNG writers, targets, compression map, XMP, sidecar
+  outputs.py    TIFF/DNG writers, targets, compression map, XMP, sidecar, atomic write
+  qc.py         stopped-transport smear and focus detail checks, SHA-256 digests
   writer.py     OutputWriter: the background save thread
   rolls.py      roll manifests
   safety.py     stop file (/tmp/nkfilm-stop), service reminders
   progress.py   live progress for the GUI and `nkfilm progress`
   fake.py       a simulated scanner for tests (NKFILM_FAKE=1)
-tests/test_core.py   34 tests
+tests/test_core.py   40 tests
 vuescan_frame_align.py   VueScan offset helper (no scanner access)
 ```
 
@@ -197,13 +233,13 @@ vuescan_frame_align.py   VueScan offset helper (no scanner access)
 
 MIT, see `LICENSE`. Not affiliated with Nikon, Applied Science Fiction or Kodak.
 
-- [nkscan](https://github.com/activexray/nkscan) (MIT OR Apache-2.0) — the Nikon Coolscan
+- [nkscan](https://github.com/activexray/nkscan) (MIT OR Apache-2.0) – the Nikon Coolscan
 driver, installed as a dependency into the venv (`src/nkscan/` is a local checkout, not
 part of this repo).
-- [NegPy](https://github.com/marcinz606/NegPy) (GPL-3.0) — the negative converter the
+- [NegPy](https://github.com/marcinz606/NegPy) (GPL-3.0) – the negative converter the
 `negpy` target is written for. `src/NegPy/` is a local checkout used for reading its
 loader code and testing; it is not part of this repo and is not modified.
-- Negative Lab Pro — commercial; the `nlp` target only produces files for it.
+- Negative Lab Pro – commercial; the `nlp` target only produces files for it.
 
 ## Tests
 
