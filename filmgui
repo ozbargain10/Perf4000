@@ -1,0 +1,3 @@
+#!/bin/sh
+# Coolscan 4000 GUI launcher (the nkfilm GTK application)
+exec /home/dylan/AIWorkspace/nkscan-film/venv/bin/python -m nkfilm gui "$@"

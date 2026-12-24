@@ -1,0 +1,206 @@
+status: live — the Nikon LS-4000 scanner app (nkfilm-gui) and vuescan_frame_align.py.
+
+# nkfilm
+
+Drive a Nikon Coolscan LS-4000 ED over FireWire, find the frames on a strip, scan them to
+16-bit TIFF (or DNG), and hand the frames to a negative converter (NegPy, Negative Lab Pro).
+
+Two front ends over one engine:
+
+- `python -m nkfilm <command>` — the CLI (all commands below).
+- `python -m nkfilm gui` or `./filmgui` — the GTK 3 desktop app (same engine through
+  `nkfilm.api`).
+- `./filmcli.py <command>` — alias for the CLI.
+- `./bin/nkscan` — the scanner driver CLI (`nkscan`, bundled in the venv).
+
+`vuescan_frame_align.py` is a separate one-off helper: measure where a 35mm frame sits
+inside a VueScan preview TIFF, and print the VueScan `Input | Frame offset` that would
+centre it. It does not touch the scanner.
+
+## Install / run
+
+Everything runs from this folder against its venv (Python 3.13, `nkscan`, `tifffile`,
+`imagecodecs`, `numpy`, `scipy`, `Pillow`, GTK 3 via PyGObject):
+
+```sh
+cd ~/AIWorkspace/nkscan-film
+./venv/bin/python -m nkfilm status
+./filmgui                       # or: ./venv/bin/python -m nkfilm gui
+```
+
+Debian package (CLI + GUI, installs the nkscan extension into `/usr/lib/nkfilm`):
+
+```sh
+scripts/make_deb.sh             # build -> build/nkfilm_<ver>_amd64.deb
+scripts/make_deb.sh --install   # build and install with apt
+```
+
+Only one process can own the scanner at a time. A cross-process lock
+(`/tmp/nkfilm-scanner.lock`, `NKFILM_LOCK_FILE` to move it) makes a second command wait
+up to 5 s and then fail cleanly instead of fighting over the unit.
+
+## The normal workflow
+
+```sh
+# 1. What is on the scanner? (device, dpi range, frames, loaded)
+./venv/bin/python -m nkfilm status
+
+# 2. Preview: find the frames on the loaded strip, write plan.json + a thumbnail
+./venv/bin/python -m nkfilm preview --out ~/Pictures/roll01/plan --thumbnail
+
+# 3. Measure: a 250 dpi pass over each frame for real margins and suggest_mm
+./venv/bin/python -m nkfilm measure --plan ~/Pictures/roll01/plan/plan.json
+
+# 4. Scan: frames from the plan, 4000 dpi, 16-bit, per-frame offsets, resumable
+./venv/bin/python -m nkfilm scan --plan ~/Pictures/roll01/plan/plan.json \
+    --roll roll01 --strip 1 --target negpy --compress jxl
+
+# 5. Check margins on a finished TIFF
+./venv/bin/python -m nkfilm check ~/Pictures/roll01/roll01_s1_f01.tif
+
+# Or all of preview/measure/scan/eject in one go:
+./venv/bin/python -m nkfilm scan --help           # see scan --auto below
+./venv/bin/python -m nkfilm auto --plan ~/Pictures/roll01/plan.json --roll roll01 --strip 1
+```
+
+`nkfilm progress [--json]` prints what a running preview / measure / scan is doing
+(phase, frame, percent, bytes) — the same data the GUI progress bar reads.
+
+The GUI (`./filmgui`) does the same steps with a strip view: Preview draws the frames over
+the thumbnail, each frame has an offset spin box in millimetres (or drag a zoomed box),
+Scan runs the strip into a roll, Stop after frame halts cleanly after the current one,
+Eject hands the strip back.
+
+## Commands
+
+| command | what it does |
+|---|---|
+| `status` | list scanners, capabilities, whether a holder is loaded |
+| `progress [--json]` | the live progress of a running preview/measure/scan |
+| `preview --out DIR [--film negative] [--format 135] [--thumbnail]` | discover frames, write `plan.json` and optionally `preview_thumbnail.tif` |
+| `align --plan PLAN [--apply] [--max-shift MM]` | compute per-frame feed offsets from the plan margins; write them only with `--apply` |
+| `measure --plan PLAN [--dpi 250] [--fast] [--frames 1,3]` | low-dpi pass: real margins, `suggest_mm`, clip fraction per frame |
+| `scan --plan PLAN --out DIR [...]` | scan frames from the plan to 16-bit TIFF/DNG; see options below |
+| `auto --plan PLAN [...]` | preview + measure + scan + eject in one go |
+| `check TIFF` | measure margins on a finished TIFF |
+| `ice --rgb RGB.tif --ir IR.tif [--out OUT.tif]` | dust removal from the IR plane → `<stem>_ICE.tif` |
+| `roll list\|show\|remeasure\|adopt [roll]` | roll manifests: strips, frame numbers, file paths |
+| `eject` | eject the loaded strip |
+| `gui [plan.json]` | the GTK 3 app, optionally opening a plan |
+
+### `scan` options
+
+| option | default | meaning |
+|---|---|---|
+| `--plan PLAN` | required | the plan from `preview` |
+| `--out DIR` | `scan` | output directory (with `--roll` it is `<root>/<roll>/`) |
+| `--basename` | `frame` | file stem when not using a roll |
+| `--roll ROLL` `--strip N` | none | roll id and strip number; files are `<roll>_s<N>_f<NN>`, plus `<roll>.json` manifest |
+| `--root DIR` | `~/Pictures` | where rolls live |
+| `--dpi` | 4000 | scan resolution |
+| `--samples` | 2 | samples per pixel, 1-16 |
+| `--out-dpi` | 4000 | 4000 as captured, or 3000 (Lanczos downsample on save; the unit has no 3000 step) |
+| `--compress` | lzma | `none`, `deflate`, `zstd`, `lzma`, `jxl` — see below |
+| `--target` | nlp | `nlp`, `negpy`, `dng` — see below |
+| `--ir` / `--no-ir` | on | scan the IR plane |
+| `--clean` / `--no-clean` | off | apply our IR dust removal (ICE) on the way out |
+| `--lock-ae` / `--no-lock-ae` | on | lock auto-exposure across the strip |
+| `--exposure F` | 1.0 | exposure multiplier (0.5 = one stop down) |
+| `--clip-guard` / `--no-clip-guard` | on | lower exposure per frame if the measure pass saw clipping |
+| `--passes N` | 1 | scan each frame N times and average (multi-pass) |
+| `--hdr STOPS` | 0 | bracket ±STOPS EV, align and fuse (`1.0` = ±1 EV) |
+| `--superfine` | off | single-line CCD mode on a multi-line unit |
+| `--wb-lock` / `--no-wb-lock` | unit default | lock white balance |
+| `--ice-leakage F` | calibrated | dye→IR crosstalk for `--clean`; default is calibrated per frame |
+| `--film-stock NAME` | none | written to the sidecar and XMP |
+| `--frames 1,3` | all | subset of plan frame indices |
+| `--offset MM` | per-frame | override the frame offset |
+| `--force` | off | scan even if the strip fingerprint changed |
+| `--scan-blank` | off | also scan frames flagged blank |
+| `--resume` / `--no-resume` | on | skip frames already on disk |
+
+### Compression (`--compress`)
+
+All lossless. The choice is per scan and can differ per target.
+
+| value | TIFF codec | measured size, 4000 dpi 16-bit RGB frame (vs lzma) | encode | notes |
+|---|---|---|---|---|
+| `none` | uncompressed | 141.1 MB raw, 129% | 0 s | baseline |
+| `deflate` | zlib + predictor | 117.7% | ~0.5 s | what negpy writes; baseline TIFF |
+| `zstd` | zstd + predictor | 118.7% | ~0.2 s | needs imagecodecs; falls back to deflate |
+| `lzma` | LZMA (34925) | 100% (109.6 MB) | 5-7 s | **default**; best ratio without jxl, baseline TIFF readers fine |
+| `jxl` | JPEG XL, tag 52546 (DNG 1.7) | **85.9%** (94.2 MB) | ~10 s | ~14% smaller than lzma; needs imagecodecs + tifffile reader |
+
+`jxl` in detail:
+
+- Lossless JPEG XL (`distance=0`) inside the TIFF, compression **tag 52546** (the DNG 1.7
+  code; 50002 is the older GDAL value), encoder effort 7, `rowsperstrip=256`
+  (at the 7-row default JXL loses ~2.4%).
+- **Who can read it:** `tifffile` / `imagecodecs` readers — which is NegPy's loader, so
+  NegPy reads these files unchanged (RGB, ICC, dpi, XMP and the `_IR.tif` sidecar all
+  intact). **Not** libtiff (`tiffinfo` shows the directory, `tiffcp` cannot decode),
+  not Pillow, and therefore not Lightroom.
+- **`jxl` is refused with `--target nlp`** (Negative Lab Pro opens files in Lightroom,
+  whose TIFF reader cannot decode tag 52546). The refusal is checked before the scanner
+  starts, in the CLI and in the GUI.
+- `rowsperstrip=256` and effort 7 are fixed in `nkfilm/outputs.py` (`JXL_EFFORT`,
+  `JXL_ROWS_PER_STRIP`).
+
+### Targets (`--target`)
+
+| target | writes | IR | notes |
+|---|---|---|---|
+| `nlp` | `<stem>.tif` only | applied via `--clean`, not kept | Negative Lab Pro layout |
+| `negpy` | `<stem>.tif` + `<stem>_IR.tif` | separate sidecar file | the NegPy scanner layout; IR left for NegPy to use |
+| `dng` | `<stem>.dng` (one 4-sample LinearRaw DNG: RGB + IR) | inside the DNG | DNG 1.4, XMP embedded; negpy and OpenCoolScan read it |
+
+Every frame also gets `<stem>.json` (the sidecar: how, when and with what it was made) and
+with `--roll`, an entry in `<root>/<roll>/<roll>.json`. TIFF targets also embed a small XMP
+packet (tag 700) and a description (tag 270).
+
+### The background writer (overlapped save)
+
+`nkfilm/writer.py` — `OutputWriter`, one worker thread with a depth-1 queue. While the
+scanner captures frame N+1, the previous frame is saved, measured, sidecar'd and recorded
+on the worker thread. Order is strict (disk order = scanner order) and the depth-1 queue is
+backpressure: at most two frames are in memory (one being captured, one being written).
+`submit()` blocks only if the worker is still busy with the previous frame; `close()`
+joins and re-raises any encode failure. `cmd_scan` wraps the whole loop in try/finally and
+calls `abort()` on a capture error so the worker never hangs the process.
+
+Effect: `--compress jxl` adds ~10 s of encode per frame which no longer sits between
+frames, and lzma saves ~6 s per frame the same way.
+
+## Files
+
+```
+nkfilm/
+  cli.py        argparse + every command, the scan loop, --compress/--target validation
+  api.py        the functions the GUI calls (same code paths as the CLI)
+  gui.py        GTK 3 app
+  session.py    nkscan session, cross-process lock, link-loss recovery
+  measure.py    margins, blank detection, suggest_mm, clip fraction
+  exposure.py   clip guard (exposure multiplier from measured clipping)
+  hdr.py        bracket + align + fuse for --hdr
+  ice.py        our IR dust removal (mask + inpaint), calibration
+  outputs.py    TIFF/DNG writers, targets, compression map, XMP, sidecar
+  writer.py     OutputWriter: the background save thread
+  rolls.py      roll manifests
+  safety.py     stop file (/tmp/nkfilm-stop), service reminders
+  progress.py   live progress for the GUI and `nkfilm progress`
+  fake.py       a simulated scanner for tests (NKFILM_FAKE=1)
+tests/test_core.py   34 tests
+vuescan_frame_align.py   VueScan offset helper (no scanner access)
+```
+
+## Tests
+
+```sh
+./venv/bin/python tests/test_core.py          # 34 tests, no scanner needed
+NKFILM_FAKE=1 ./venv/bin/python -m nkfilm scan ...   # run any command against the simulator
+```
+
+The simulator (`NKFILM_FAKE=1`) stands in for the LS-4000 and writes real TIFFs, so the
+end-to-end paths (targets, compression, writer, manifest) can be tested with the scanner
+off. `test_core.py` covers margins, offsets, ICE, exposure/HDR, the DNG target, the
+writer's ordering and error propagation, and a full fake scan with `--compress jxl`.

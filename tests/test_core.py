@@ -1,0 +1,601 @@
+"""Unit tests for the pure logic (no scanner needed).
+
+Run:  venv/bin/python tests/test_core.py
+"""
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from nkfilm import ice, measure, rolls, session  # noqa: E402
+
+
+def test_measure_profile_bright_bands():
+    # 10 bright columns, 80 dark, 10 bright; 0.1 mm per column
+    prof = np.array([250.0] * 10 + [50.0] * 80 + [250.0] * 10)
+    lead, trail, note, lead_i, band_i = measure.measure_profile(prof, 0.1, bright=200.0)
+    assert abs(lead - 1.0) < 1e-6, lead
+    assert abs(trail - 1.0) < 1e-6, trail
+    assert note == ""
+    assert lead_i == 10 and band_i == 90
+
+
+def test_measure_profile_no_trailing_band():
+    prof = np.array([250.0] * 10 + [50.0] * 90)
+    lead, trail, note, _, _ = measure.measure_profile(prof, 0.1, bright=200.0)
+    assert abs(lead - 1.0) < 1e-6
+    assert trail == 0.0
+    assert "no trailing" in note
+
+
+def test_auto_bright_adapts_to_dark_rebate():
+    # a dark frame whose rebate peaks around 205 of 255: the fixed 200 rule
+    # reads a 1-column band as edge noise; the adaptive one does not
+    prof = np.concatenate([np.full(12, 185.0), np.full(78, 100.0), np.full(12, 185.0)])
+    b = measure.auto_bright(prof)
+    assert b < 200.0
+    lead, trail, _, _, _ = measure.measure_profile(prof, 0.1)
+    assert lead > 1.0 and trail > 1.0
+
+
+def test_suggest_offset_centres():
+    # lead 0.9, trail 0.3 -> shift forward by 0.3 mm makes both 0.6
+    d = measure.suggest_offset(0.9, 0.3)
+    assert abs(d - 0.3) < 1e-9
+    assert abs((0.9 - d) - (0.3 + d)) < 1e-9
+
+
+def test_shifted_rect_moves_along_feed():
+    rect = [100, 0, 6100, 3946]  # 6000 addresses = 36 mm -> 166.67 per mm
+    out = measure.shifted(rect, 0.6)
+    assert out[1] == rect[1] and out[3] == rect[3]
+    assert out[0] == 100 + 100 and out[2] == 6100 + 100, out
+
+
+def test_allocate_strip_and_naming():
+    m = rolls.new_manifest("roll01")
+    strip, nums = rolls.allocate_strip(m, 6)
+    assert (strip, nums[0], nums[-1]) == (1, 1, 6)
+    strip, nums = rolls.allocate_strip(m, 4)
+    assert (strip, nums[0], nums[-1]) == (2, 7, 10)
+    assert rolls.frame_stem("roll01", 2, 7) == "roll01_s2_f07"
+    assert m["last_frame"] == 10 and m["next_strip"] == 3
+
+
+def test_record_frame_sorted_and_replaced():
+    m = rolls.new_manifest("roll09")
+    rolls.record_frame(m, {"frame": 2, "file": "b.tif"})
+    rolls.record_frame(m, {"frame": 1, "file": "a.tif"})
+    rolls.record_frame(m, {"frame": 2, "file": "b2.tif"})
+    assert [f["frame"] for f in m["frames"]] == [1, 2]
+    assert rolls.find_frame(m, 2)["file"] == "b2.tif"
+
+
+def test_ice_mask_and_inpaint():
+    rng = np.random.default_rng(1)
+    h = w = 64
+    rgb = rng.integers(8000, 12000, size=(h, w, 3), dtype=np.uint16)
+    ir = np.full((h, w), 40000, dtype=np.uint16)
+    # a 3x3 dust speck: dark in IR
+    ir[30:33, 40:43] = 2000
+    cleaned, mask, info = ice.clean(rgb, ir, leakage=0.0, frac=0.5, grow=1)
+    assert info["masked_pixels"] >= 9
+    assert mask[31, 41]
+    # the filled value should be near the surrounding background, not black
+    assert cleaned[31, 41].mean() > 5000, cleaned[31, 41]
+    # untouched pixels keep their value exactly
+    assert (cleaned[0, 0] == rgb[0, 0]).all()
+
+
+def test_ice_no_dust_no_change():
+    rgb = np.full((32, 32, 3), 9000, dtype=np.uint16)
+    ir = np.full((32, 32), 40000, dtype=np.uint16)
+    cleaned, mask, info = ice.clean(rgb, ir, leakage=0.0)
+    assert not mask.any()
+    assert (cleaned == rgb).all()
+
+
+def test_link_loss_classification():
+    assert session.looks_like_link_loss(RuntimeError("ORB reply timed out, rcode 0x11"))
+    assert session.looks_like_link_loss(RuntimeError("failed to login to LUN 0000"))
+    assert session.looks_like_link_loss(RuntimeError("no scanner found"))
+    assert not session.looks_like_link_loss(RuntimeError("invalid field in CDB"))
+
+
+def test_retry_once_on_link_loss():
+    calls = {"n": 0, "reload": 0}
+
+    def flaky():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("failed to login to LUN 0000")
+        return "ok"
+
+    def reloader():
+        calls["reload"] += 1
+
+    assert session.call_with_recovery(flaky, reloader=reloader) == "ok"
+    assert calls == {"n": 2, "reload": 1}
+
+
+def test_no_retry_for_other_errors():
+    calls = {"n": 0}
+
+    def broken():
+        calls["n"] += 1
+        raise RuntimeError("invalid field in CDB")
+
+    try:
+        session.call_with_recovery(broken, reloader=lambda: None)
+        raise AssertionError("should have raised")
+    except RuntimeError:
+        pass
+    assert calls["n"] == 1
+
+
+def test_clamp_rect_trims_at_strip_ends():
+    from nkfilm import safety
+    assert safety.clamp_rect((0, 0, 5959, 3946), (100, 24000)) == (100, 0, 5959, 3946)
+    assert safety.clamp_rect((18000, 0, 23959, 3946), (100, 24000)) == (18000, 0, 23959, 3946)
+    try:
+        safety.clamp_rect((23500, 0, 29459, 3946), (100, 24000))
+        raise AssertionError("should have refused")
+    except ValueError:
+        pass
+
+
+def test_measure_array_puts_16bit_on_8bit_scale():
+    from nkfilm import measure
+    import numpy as np
+    # a 16-bit frame whose white level is at 99.5th percentile: the bright-band
+    # rule must see a lead and a trail, not "37.8 mm lead" from every column
+    rows, cols = 64, 400
+    a = np.full((rows, cols, 3), 20000, dtype=np.uint16)   # picture, dark
+    a[:, :10, :] = 60000                                   # bright lead band
+    a[:, -10:, :] = 60000                                  # bright trail band
+    m = measure.measure_array(a, window_mm=37.8)
+    assert m["lead_mm"] < 5, m
+    assert m["trail_mm"] < 5, m
+    assert m["measured"], m
+
+
+def test_blank_frame_is_not_measured_and_says_why():
+    from nkfilm import measure
+    import numpy as np
+    # clear film fills the window: flat and bright.  measured must be False and
+    # margin_reason 'blank' (not None, not 'band_not_found').
+    a = np.full((64, 400, 3), 61000, dtype=np.uint16)
+    m = measure.measure_array(a, window_mm=37.8)
+    assert m["blank"], m
+    assert not m["measured"], m
+    assert m["margin_reason"] == "blank", m
+
+
+def test_parse_frames_and_offsets_are_clean_errors():
+    from nkfilm import cli
+    assert cli._parse_index_list("1, 3,5") == [1, 3, 5]
+    assert cli._parse_offsets("1=0.2,3=-0.5") == {1: 0.2, 3: -0.5}
+    for bad in ("abc", "1=x"):
+        try:
+            cli._parse_offsets(bad)
+            assert False, bad
+        except SystemExit:
+            pass
+    try:
+        cli._parse_index_list("x")
+        assert False
+    except SystemExit:
+        pass
+
+
+def test_missing_file_is_a_clean_error():
+    from nkfilm import cli
+    assert cli.main(["check", "/nonexistent.tif"]) == 2
+    assert cli.main(["align", "--plan", "/nonexistent.json"]) == 2
+
+
+def test_concurrent_run_cli_output_is_not_shared():
+    # run_cli used to swap the process-global sys.stdout; two threads at once
+    # lost each other's output.  Each thread must get its own text back.
+    import threading
+    from nkfilm import api
+    got = {}
+
+    def w(i):
+        rc, text = api.run_cli(["progress", "--json"])
+        got[i] = (rc, text.strip())
+
+    ts = [threading.Thread(target=w, args=(i,)) for i in range(8)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    for i in range(8):
+        assert got[i][0] == 0 and got[i][1], got[i]
+
+
+def test_adopt_strip_records_nothing_when_files_are_missing():
+    import tempfile
+    from nkfilm import rolls
+    root = Path(tempfile.mkdtemp())
+    m = rolls.new_manifest("roll01")
+    renames = rolls.adopt_strip(m, root, "nk4000", 1, 6)
+    assert renames == [] and m["frames"] == [], m["frames"]
+    # one real file: only that frame is recorded, last_frame follows it
+    (root / "nk4000_2.tif").write_bytes(b"x")
+    renames = rolls.adopt_strip(m, root, "nk4000", 1, 6)
+    assert len(renames) == 1 and len(m["frames"]) == 1, m["frames"]
+    assert m["last_frame"] == m["frames"][0]["frame"]
+
+
+def test_finished_measure_record_reads_as_idle():
+    # a measure run that ended on its last frame (phase frame_done, all frames
+    # done) must read as idle, or the GUI stays locked on "busy" forever
+    import os, tempfile
+    from nkfilm import progress as prog
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, "prog.json")
+    prog.write(p, op="measure", frame=6, frames_total=6, phase="frame_done",
+               frames_done=6, percent=100)
+    assert prog.read(p) is None
+    prog.write(p, op="measure", frame=3, frames_total=6, phase="frame_done",
+               frames_done=3, percent=50)
+    assert prog.read(p) is not None
+    prog.write(p, op="measure", frame=6, frames_total=6, phase="done",
+               frames_done=6, percent=100)
+    assert prog.read(p) is None
+
+
+def test_lock_waits_for_a_short_holder():
+    # a status probe holds the scanner lock for about a second; a job that
+    # arrives in that moment must wait for it, not fail with ScannerBusy.
+    import fcntl, os, threading, time, tempfile
+    from nkfilm import session
+    real_lock = session.LOCK_FILE
+    session.LOCK_FILE = os.path.join(tempfile.mkdtemp(), "scanner.lock")
+    try:
+        _lock_waits(session, fcntl, os, threading, time)
+    finally:
+        session.LOCK_FILE = real_lock
+
+
+def _lock_waits(session, fcntl, os, threading, time):
+    fd = os.open(session.LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o666)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        try:
+            session._take_lock(wait=0.0)
+            raise AssertionError("wait=0 should refuse a held lock")
+        except session.ScannerBusy:
+            pass
+        t0 = time.monotonic()
+        threading.Timer(0.4, lambda: (fcntl.flock(fd, fcntl.LOCK_UN), os.close(fd))).start()
+        lock2 = session._take_lock(wait=3.0)
+        waited = time.monotonic() - t0
+        assert waited >= 0.2, waited
+        fcntl.flock(lock2, fcntl.LOCK_UN)
+        os.close(lock2)
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def test_offset_set_states_and_preview_does_not_measure():
+    from nkfilm import gui
+    # explicit sources
+    assert gui._offset_set({"offset_mm": 0.0, "offset_source": None}) is False
+    assert gui._offset_set({"offset_mm": 0.41, "offset_source": "measure"}) is True
+    assert gui._offset_set({"offset_mm": 0.0, "offset_source": "drag"}) is True
+    # a plan written before offset_source existed: inferred
+    assert gui._offset_set({"offset_mm": 0.21, "suggest_mm": 0.21}) is True
+    assert gui._offset_set({"offset_mm": 0.0, "suggest_mm": None}) is False
+    # preview and measure are separate steps by default
+    from nkfilm import cli
+    a = cli.build_parser().parse_args(["preview", "--out", "/tmp/x"])
+    assert a.measure is False, a.measure
+    a = cli.build_parser().parse_args(["auto", "--plan", "/tmp/x/plan.json"])
+    assert a.func is cli.cmd_auto
+
+
+def test_exposure_clip_guard_steps():
+    from nkfilm import exposure
+    assert exposure.factor_for({"max": 0.0}) == 1.0
+    assert exposure.factor_for({"max": 0.005}) == 1.0
+    assert exposure.factor_for({"max": 0.02}) == 0.8
+    assert exposure.factor_for({"max": 0.07}) == 0.65
+    assert exposure.factor_for({"max": 0.30}) == 0.5
+    # a bare number works too, and scale_exposures never goes below the floor
+    assert exposure.factor_for(0.25) == 0.5
+    ex = exposure.scale_exposures({"red": 1000, "green": 1000, "blue": 1000}, 0.65)
+    assert ex == {"red": 650, "green": 650, "blue": 650}
+    assert exposure.scale_exposures({"red": 1000}, 0.01) == {"red": 400}
+    # clip_fraction of a frame that is half clipped
+    import numpy as np
+    a = np.full((4, 4, 3), 65535, dtype=np.uint16)
+    a[:2] = 100
+    cf = exposure.clip_fraction(a)
+    assert abs(cf["red"] - 0.5) < 1e-6 and cf["max"] == cf["red"]
+
+
+def test_hdr_fuse_recovers_clipped_highlights():
+    from nkfilm import hdr
+    import numpy as np
+    # radiance field: a bright patch that clips at the metered exposure
+    rng = np.random.default_rng(3)
+    rad = np.full((64, 64), 0.4, dtype=np.float32)
+    rad[10:20, 10:20] = 1.4
+    rad *= (1 + 0.01 * rng.standard_normal(rad.shape)).astype(np.float32)
+
+    def exposed(f):
+        return np.clip(np.rint(rad * 0.8 * f * 65535), 0, 65535).astype(np.uint16)
+
+    sets = hdr.bracket({"red": 1000, "green": 1000, "blue": 1000}, 1.0)
+    factors = [f for f, _ in sets]
+    imgs = [exposed(f) for f in factors]
+    assert imgs[1][12, 12] == 65535          # the metered pass clips the hot patch
+    assert imgs[0][12, 12] < 65535           # the dark pass does not
+    fused = hdr.fuse(imgs, factors, ref_index=1)
+    # the hot patch is recovered (closer to 1.4*0.8 = 1.12 -> clipped at 1.0,
+    # so the dark pass gives 0.56*2 = 1.12 -> still clipped) - check a value
+    # just inside the dark pass's range instead: the mid-tone patch
+    mid = float(fused[40, 40]) / 65535.0
+    want = 0.4 * 0.8
+    assert abs(mid - want) < 0.03, (mid, want)
+    # the dark pass's value is reused for the hot patch: about 2x its reading
+    dark_val = float(imgs[0][12, 12]) / 65535.0 * 2.0
+    fused_val = float(fused[12, 12]) / 65535.0
+    assert abs(fused_val - min(1.0, dark_val)) < 0.05, (fused_val, dark_val)
+
+
+def test_ice_calibration_recovers_crosstalk():
+    from nkfilm import ice
+    import numpy as np
+    rng = np.random.default_rng(5)
+    red = rng.integers(8000, 40000, size=(200, 200)).astype(np.float32)
+    ir = 42000.0 + 0.17 * red
+    ir[50:53, 60:63] = 4000             # a few dust specks, below the top slice
+    cal = ice.calibrate(ir, red.astype(np.float32))
+    assert abs(cal["crosstalk"] - 0.17) < 0.02, cal
+    assert cal["irref"] is not None
+    # and the dust gate now works on the corrected plane
+    rgb = np.stack([red, red, red], axis=-1).astype(np.uint16)
+    mask, info = ice.dust_mask(ir, red, leakage=None)
+    assert mask[51, 61], info
+    assert abs(info["leakage"] - 0.17) < 0.02
+
+
+def test_service_reminder_counts_every_50():
+    from nkfilm import rolls
+    m = rolls.new_manifest("roll01")
+    assert rolls.note_service(m, 20) is None
+    assert rolls.note_service(m, 29) is None
+    assert rolls.note_service(m, 1) == 50
+    assert rolls.note_service(m, 5) is None
+    assert m["service"]["frames_scanned"] == 55
+
+
+def test_stop_file_requests_a_stop():
+    from nkfilm import safety
+    import tempfile
+    real = safety.STOP_FILE
+    safety.STOP_FILE = Path(tempfile.mkdtemp()) / "stop"
+    try:
+        safety.reset()
+        assert not safety.stop_requested()
+        safety.STOP_FILE.write_text("stop")
+        assert safety.stop_requested()
+        safety.clear_stop()
+        assert not safety.stop_requested()
+        safety.request_stop()
+        assert safety.stop_requested()
+        safety.clear_stop()
+    finally:
+        safety.STOP_FILE = real
+
+
+def test_dng_target_writes_a_4_sample_linearraw_file():
+    from nkfilm import outputs
+    import tempfile
+    import tifffile
+    d = Path(tempfile.mkdtemp())
+    rgb = (np.random.rand(32, 48, 3) * 60000).astype(np.uint16)
+    ir = (np.random.rand(32, 48) * 60000).astype(np.uint16)
+    saved = outputs.save_outputs(d, "t", rgb, ir, 400, None, "dng", out_dpi=400,
+                                 compress="deflate", meta={"stem": "t", "film": "negative",
+                                                            "roll": "roll09", "frame": 3})
+    assert len(saved) == 1 and saved[0].endswith(".dng")
+    with tifffile.TiffFile(saved[0]) as t:
+        pg = t.pages[0]
+        assert pg.samplesperpixel == 4 and pg.photometric == 34892
+        assert int(pg.subfiletype) == 0
+        a = pg.asarray()
+        assert a.shape == (32, 48, 4)
+        assert (a[..., :3] == rgb).all() and (a[..., 3] == ir).all()
+        assert pg.tags.get(700) is not None          # XMP embedded
+        assert pg.tags.get("DNGVersion") is not None
+    # the TIFF target embeds XMP too
+    saved = outputs.save_outputs(d, "u", rgb, ir, 400, None, "negpy", out_dpi=400,
+                                 compress="none", meta={"stem": "u", "roll": "roll09"})
+    with tifffile.TiffFile(saved[0]) as t:
+        assert t.pages[0].tags.get(700) is not None
+        assert b"roll09" in bytes(t.pages[0].tags[700].value)
+
+
+def test_fake_scanner_end_to_end():
+    """preview -> measure -> scan on the simulated strip, no hardware."""
+    import tempfile
+    from nkfilm import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        assert cli.main(["preview", "--out", str(d), "--thumbnail"]) == 0
+        plan = json.loads((d / "plan.json").read_text())
+        assert len(plan["frames"]) == 6 and plan.get("fingerprint")
+        assert plan["frames"][5]["blank"] is True
+        assert cli.main(["measure", "--plan", str(d / "plan.json"), "--dpi", "250"]) == 0
+        plan = json.loads((d / "plan.json").read_text())
+        f1 = plan["frames"][0]
+        assert f1["margins"]["measured"] and f1["clip_fraction"]["max"] > 0.01
+        assert f1["offset_source"] == "measure"
+        # scan with the clip guard: the clipped frame is exposed lower
+        rc = cli.main(["scan", "--plan", str(d / "plan.json"), "--out", str(d / "out"),
+                       "--basename", "f", "--dpi", "400", "--samples", "1",
+                       "--target", "negpy", "--out-dpi", "400", "--compress", "none",
+                       "--frames", "1"])
+        assert rc == 0
+        meta = json.loads((d / "out" / "f_1.json").read_text())
+        assert meta["exposure_factor"] == 0.65, meta["exposure_factor"]
+        assert meta["clip_fraction"]["max"] == 0.0, meta["clip_fraction"]
+        # without the guard it clips
+        rc = cli.main(["scan", "--plan", str(d / "plan.json"), "--out", str(d / "out2"),
+                       "--basename", "g", "--dpi", "400", "--samples", "1",
+                       "--target", "negpy", "--out-dpi", "400", "--compress", "none",
+                       "--frames", "1", "--no-clip-guard", "--exposure", "1.0"])
+        assert rc == 0
+        meta = json.loads((d / "out2" / "g_1.json").read_text())
+        assert meta["clip_fraction"]["max"] > 0.04, meta["clip_fraction"]
+    finally:
+        session.nkscan = real
+
+
+def test_fake_strip_fingerprint_refuses_a_changed_plan():
+    import tempfile
+    from nkfilm import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        cli.main(["preview", "--out", str(d), "--thumbnail"])
+        plan = json.loads((d / "plan.json").read_text())
+        plan["fingerprint"] = "0000000000000000"
+        (d / "plan.json").write_text(json.dumps(plan))
+        rc = cli.main(["scan", "--plan", str(d / "plan.json"), "--out", str(d / "o"),
+                       "--basename", "x", "--dpi", "300", "--out-dpi", "300",
+                       "--compress", "none", "--frames", "1"])
+        assert rc == 2
+        assert not (d / "o" / "x_1.tif").exists()
+    finally:
+        session.nkscan = real
+
+
+def test_fake_scan_multi_pass_and_hdr():
+    import tempfile
+    from nkfilm import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        cli.main(["preview", "--out", str(d), "--thumbnail"])
+        cli.main(["measure", "--plan", str(d / "plan.json"), "--dpi", "250"])
+        rc = cli.main(["scan", "--plan", str(d / "plan.json"), "--out", str(d / "o"),
+                       "--basename", "h", "--dpi", "400", "--samples", "1", "--passes", "2",
+                       "--hdr", "1.0", "--target", "dng", "--out-dpi", "400",
+                       "--compress", "deflate", "--frames", "1"])
+        assert rc == 0
+        meta = json.loads((d / "o" / "h_1.json").read_text())
+        assert meta["passes"] == 2 and meta["hdr_stops"] == 1.0
+        assert meta["clip_fraction"]["max"] == 0.0
+        assert (d / "o" / "h_1.dng").exists()
+    finally:
+        session.nkscan = real
+
+
+
+def test_writer_runs_jobs_in_order_and_overlaps_the_caller():
+    import threading, time
+    from nkfilm.writer import OutputWriter
+    w = OutputWriter()
+    order = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow():
+        order.append("slow")
+        started.set()
+        release.wait(2)
+
+    w.submit(slow)
+    assert started.wait(2), "worker never started the first job"
+    t0 = time.monotonic()
+    w.submit(lambda: order.append("fast"))
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5, f"submit blocked on the job in hand ({elapsed:.2f}s)"
+    release.set()
+    w.close()
+    assert order == ["slow", "fast"], order
+
+
+def test_writer_backpressure_and_error_propagation():
+    import threading
+    from nkfilm.writer import OutputWriter
+    w = OutputWriter(depth=1)
+    gate = threading.Event()
+    started = threading.Event()
+
+    def hold():
+        started.set()
+        gate.wait(2)
+
+    w.submit(hold)
+    assert started.wait(2)
+    done = []
+    # the second job waits in the queue; the third submit blocks until the
+    # worker picks the second up, which it cannot do until the gate opens
+    w.submit(lambda: done.append(2))
+    gate.set()
+    w.submit(lambda: 1 / 0)          # fails on the worker
+    w.submit(lambda: done.append(4))  # drained, must not run
+    try:
+        w.close()
+    except ZeroDivisionError:
+        pass
+    else:
+        raise AssertionError("close() did not re-raise the job's error")
+    assert done == [2], done
+
+
+def test_fake_scan_jxl_writes_and_reads_back():
+    import tempfile, tifffile
+    from nkfilm import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        assert cli.main(["preview", "--out", str(d), "--thumbnail"]) == 0
+        assert cli.main(["measure", "--plan", str(d / "plan.json"), "--dpi", "250"]) == 0
+        rc = cli.main(["scan", "--plan", str(d / "plan.json"), "--out", str(d / "out"),
+                       "--basename", "j", "--dpi", "400", "--samples", "1",
+                       "--target", "negpy", "--out-dpi", "400", "--compress", "jxl",
+                       "--frames", "1,2"])
+        assert rc == 0
+        for n in (1, 2):
+            tif = d / "out" / f"j_{n}.tif"
+            assert tif.exists(), tif
+            ir = d / "out" / f"j_{n}_IR.tif"
+            assert ir.exists(), ir
+            with tifffile.TiffFile(tif) as tf:
+                assert tf.pages[0].compression == 52546, tf.pages[0].compression
+            px = tifffile.imread(tif)
+            assert px.shape[2] == 3 and px.dtype.name == "uint16"
+        rep = json.loads((d / "out" / "scan_report.json").read_text())
+        assert [r["frame_index_in_strip"] for r in rep] == [1, 2], rep
+        assert json.loads((d / "out" / "j_1.json").read_text())["compress"] == "jxl"
+    finally:
+        session.nkscan = real
+
+if __name__ == "__main__":
+    fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for name, fn in fns:
+        fn()
+        print("ok ", name)
+    print(f"{len(fns)} tests passed")

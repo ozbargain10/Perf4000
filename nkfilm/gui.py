@@ -1,0 +1,1333 @@
+"""NKFilm - a GTK 3 desktop application for the Nikon Coolscan LS-4000.
+
+One window, the strip on screen: Preview discovers the frames and draws the
+six rectangles over the thumbnail; each frame has an offset you can nudge in
+millimetres; Scan runs the strip into a roll; Eject hands the strip back.
+All work goes through nkfilm.api - the same functions the CLI uses - so the
+scanner stays under one owner.
+"""
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+from pathlib import Path
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+try:  # Gtk 4 typelib is not installed on M90q; the app targets 3.0
+    from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
+except (ValueError, ImportError) as exc:  # pragma: no cover
+    raise SystemExit(f"GTK 3 is required: {exc}")
+
+from . import api, measure, outputs
+
+APP_ID = "au.homelab.nkfilm"
+DEFAULT_ROOT = Path.home() / "Pictures"
+
+
+def _load_thumbnail(path):
+    """Thumbnail TIFF -> PIL image, stretched to a usable 8-bit range."""
+    import numpy as np
+    import tifffile
+    from PIL import Image
+
+    a = tifffile.imread(path)
+    if a.ndim == 3 and a.shape[2] >= 3:
+        a = a[..., :3]
+    a = a.astype(np.float32)
+    hi = float(np.percentile(a[::2, ::2], 99.5)) or 1.0
+    a = np.clip(a / hi * 255.0, 0, 255).astype(np.uint8)
+    return Image.fromarray(a)
+
+
+def _load_frame_view(path, target_w=1100):
+    """A scanned 16-bit frame, subsampled for display; no tone curve, raw negative."""
+    import numpy as np
+    import tifffile
+    from PIL import Image
+
+    a = tifffile.imread(path)
+    if a.ndim == 3 and a.shape[2] >= 3:
+        a = a[..., :3]
+    step = max(1, int(np.ceil(max(a.shape[0], a.shape[1]) / target_w)))
+    a = a[::step, ::step].astype(np.float32)
+    hi = float(np.percentile(a[::2, ::2], 99.5)) or 1.0
+    a = np.clip(a / hi * 255.0, 0, 255).astype(np.uint8)
+    return Image.fromarray(a)
+
+
+def _live_caption(p):
+    """One line of live text for the strip pane while an operation runs."""
+    op = (p.get("op") or "working").upper()
+    bits = [op]
+    frame = p.get("frame")
+    if frame is not None:
+        of = p.get("frames_total")
+        bits.append(f"frame {frame}" + (f" of {of}" if of else ""))
+    phase = p.get("phase")
+    if phase:
+        bits.append(str(phase))
+    pc = p.get("percent")
+    fpc = p.get("frame_percent")
+    if fpc is not None:
+        bits.append(f"frame {fpc}%")
+    if pc is not None:
+        bits.append(f"roll {pc}%")
+    return "   ".join(bits)
+
+
+def _offset_set(e):
+    """Has this frame's offset been set - by a drag or by the measuring pass?
+
+    `offset_source` says so explicitly ("drag" / "measure" / "manual").  A plan written
+    before that field existed is inferred: a suggestion that is already the
+    offset, or any non-zero offset, counts as set.
+    """
+    src = e.get("offset_source")
+    if src in ("measure", "drag", "manual"):
+        return True
+    if "offset_source" in e:
+        return False
+    s = e.get("suggest_mm")
+    if s is not None and abs(float(e.get("offset_mm", 0.0)) - float(s)) < 1e-6:
+        return True
+    return float(e.get("offset_mm") or 0.0) != 0.0
+
+
+def _pil_to_pixbuf(img):
+    img = img.convert("RGB")
+    w, h = img.size
+    data = img.tobytes()
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, False, 8, w, h, w * 3
+    )
+
+
+class PreviewArea(Gtk.DrawingArea):
+    """The thumbnail with one box per discovered frame.
+
+    Zoomable, and a box can be dragged along the strip: that sets the frame's
+    capture offset by eye, for the frames the margin measurement refused.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.pixbuf = None
+        self.boxes = []  # dicts: cols [c0,c1], rows [r0,r1], blank
+        self.zoom = 1.0
+        self.mm_per_col = None   # set from the plan by the window
+        self.on_moved = None     # callback(box index, delta_mm)
+        self.locked = False      # True while a scan/preview is running
+        self._drag = None        # (box index, x_start, cols0)
+        self._cursor = None
+        self.caption = None      # overlay text over the image (live progress)
+        self.busy_text = None    # shown instead of any image while an op runs
+        self.set_size_request(760, 190)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK
+                        | Gdk.EventMask.BUTTON_RELEASE_MASK
+                        | Gdk.EventMask.POINTER_MOTION_MASK)
+        self.connect("draw", self._on_draw)
+        self.connect("button-press-event", self._on_press)
+        self.connect("motion-notify-event", self._on_motion)
+        self.connect("button-release-event", self._on_release)
+
+    # ------------------------------------------------------------- geometry
+    def _fit_scale(self):
+        """Scale at which 1.0x is shown: the image fitted to the visible pane.
+
+        Follows the scrolled window's allocated size so the strip fills the grey
+        pane as the window is resized; falls back to the base 760x190 box before
+        the widget is realised.
+        """
+        if self.pixbuf is None:
+            return 1.0
+        pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
+        w, h = 760.0, 190.0
+        sw = getattr(self, "sw", None)
+        if sw is not None:
+            aw, ah = sw.get_allocated_width(), sw.get_allocated_height()
+            if aw > 60 and ah > 60:
+                # leave room for the scrollbars' border so no bar shows at 1.0x
+                w, h = aw - 4.0, ah - 4.0
+        return min(w / pw, h / ph)
+
+    def _scale(self):
+        """Pixels per thumbnail pixel: 1.0x is fit-to-pane, zoom multiplies it."""
+        return self._fit_scale() * self.zoom
+
+    def _origin(self):
+        """Top-left of the image inside the widget: it is centred, as in _on_draw."""
+        pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
+        s = self._scale()
+        return (self.get_allocated_width() - pw * s) / 2.0, \
+               (self.get_allocated_height() - ph * s) / 2.0
+
+    def _box_at(self, x, y):
+        s = self._scale()
+        x0, y0 = self._origin()
+        for i, b in enumerate(self.boxes):
+            c0, c1 = b["cols"]
+            r0, r1 = b["rows"]
+            if (x0 + c0 * s - 6) <= x <= (x0 + c1 * s + 6) and \
+               (y0 + r0 * s - 6) <= y <= (y0 + r1 * s + 6):
+                return i
+        return None
+
+    def _resize(self):
+        if self.pixbuf is None:
+            return
+        pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
+        s = self._scale()
+        w, h = int(round(pw * s)), int(round(ph * s))
+        cur_w, cur_h = self.get_size_request()
+        if (cur_w, cur_h) != (w, h):
+            self.set_size_request(w, h)
+
+    def refit(self, _w=None, _alloc=None):
+        """Re-fit to the pane after a window resize (only while at 1.0x)."""
+        if self.zoom <= 1.0 and self.pixbuf is not None:
+            self._resize()
+            self.queue_draw()
+
+    def reset_view(self):
+        """Back to 1.0x, scrolled to the top-left: every new view starts fitted.
+
+        Without this a zoomed view carries over to the next view, and the busy
+        text or the new thumbnail ends up drawn off-screen inside a large
+        scrolled widget.
+        """
+        self.zoom = 1.0
+        self._drag = None
+        sw = getattr(self, "sw", None)
+        if self.pixbuf is None:
+            # no picture: make the widget fill the pane so text is centred in
+            # the visible area, not in a leftover zoomed canvas
+            if sw is not None:
+                aw, ah = sw.get_allocated_width(), sw.get_allocated_height()
+                if aw > 60 and ah > 60:
+                    self.set_size_request(max(1, aw - 22), max(1, ah - 22))
+            else:
+                self.set_size_request(760, 190)
+        self._resize()
+        if sw is not None:
+            for adj in (sw.get_hadjustment(), sw.get_vadjustment()):
+                if adj is not None:
+                    adj.set_value(adj.get_lower())
+        cb = getattr(self, "on_view_reset", None)
+        if cb:
+            cb()
+        self.queue_draw()
+
+    def set_preview(self, img, boxes, caption=None):
+        if img is not None:
+            self.pixbuf = _pil_to_pixbuf(img)
+        self.boxes = boxes or []
+        self.caption = caption
+        self.busy_text = None
+        self._drag = None
+        self.reset_view()
+        self.queue_draw()
+
+    def set_busy(self, text):
+        """Blank the strip pane while the scanner is working.
+
+        The previous thumbnail and boxes describe a *different* moment (an
+        earlier preview, another strip); leaving them up while a scan runs is
+        misleading. Nothing of the old picture survives: only the live line.
+        """
+        self.pixbuf = None
+        self.boxes = []
+        self.caption = None
+        self.busy_text = text
+        self._drag = None
+        self.reset_view()
+        self.queue_draw()
+
+    def set_locked(self, locked):
+        """Refuse drags while the scanner is busy (offsets are being read)."""
+        self.locked = bool(locked)
+        if self.locked:
+            self._drag = None
+
+    def set_zoom(self, zoom):
+        self.zoom = max(1.0, float(zoom))
+        self._drag = None
+        # once zoomed past fit-to-pane the image is larger than the pane, so
+        # the scrollbars are needed: show them always rather than letting the
+        # overlay policy fade them out
+        sw = getattr(self, "sw", None)
+        if sw is not None:
+            pol = Gtk.PolicyType.ALWAYS
+            sw.set_policy(pol, pol)
+            if hasattr(sw, "set_overlay_scrolling"):
+                # overlay scrollbars fade out; a classic bar reserves space so
+                # it is always visible at every zoom level
+                sw.set_overlay_scrolling(False)
+        self._resize()
+        self.queue_draw()
+
+    # --------------------------------------------------------------- events
+    def _on_press(self, _w, ev):
+        if ev.button != 1 or self.pixbuf is None or self.locked:
+            return False
+        idx = self._box_at(ev.x, ev.y)
+        if idx is None:
+            return False
+        self._drag = (idx, ev.x, list(self.boxes[idx]["cols"]))
+        return True
+
+    def _on_motion(self, _w, ev):
+        win = self.get_window()
+        if self._drag is None:
+            if win is not None:
+                hot = (not self.locked) and self._box_at(ev.x, ev.y) is not None
+                name = "ew-resize" if hot else "default"
+                if name != self._cursor:
+                    self._cursor = name
+                    win.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), name))
+            return False
+        idx, x0, cols0 = self._drag
+        dcol = (ev.x - x0) / self._scale()
+        self.boxes[idx]["cols"] = [cols0[0] + dcol, cols0[1] + dcol]
+        self.queue_draw()
+        return True
+
+    def _on_release(self, _w, ev):
+        if self._drag is None:
+            return False
+        idx, x0, cols0 = self._drag
+        self._drag = None
+        dcol = (ev.x - x0) / self._scale()
+        if abs(dcol) < 0.5:
+            self.queue_draw()
+            return True
+        if self.mm_per_col and self.on_moved:
+            self.on_moved(idx, dcol * self.mm_per_col)
+        self.queue_draw()
+        return True
+
+    # --------------------------------------------------------------- drawing
+    def _on_draw(self, _widget, cr):
+        w = self.get_allocated_width()
+        h = self.get_allocated_height()
+        cr.set_source_rgb(0.1, 0.1, 0.1)
+        cr.paint()
+        if self.pixbuf is None:
+            if self.busy_text:
+                cr.set_source_rgb(0.85, 0.85, 0.85)
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL,
+                                    cairo.FONT_WEIGHT_BOLD)
+                cr.set_font_size(18)
+                ext = cr.text_extents(self.busy_text)
+                cr.move_to((w - ext.width) / 2.0 - ext.x_bearing,
+                           (h + ext.height) / 2.0)
+                cr.show_text(self.busy_text)
+            return False
+        pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
+        scale = self._scale()
+        dw, dh = int(pw * scale), int(ph * scale)
+        x0 = (w - dw) // 2
+        y0 = (h - dh) // 2
+        # draw the pixbuf THROUGH the cairo transform, otherwise set_source_pixbuf
+        # paints it at 1:1 and only the clip rectangle is scaled (boxes then drift).
+        cr.save()
+        cr.translate(x0, y0)
+        cr.scale(dw / pw, dh / ph)
+        Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
+        pat = cr.get_source()
+        try:
+            pat.set_filter(cairo.FILTER_GOOD)
+        except Exception:
+            pass
+        cr.rectangle(0, 0, pw, ph)
+        cr.fill()
+        cr.restore()
+        # frame boxes
+        for i, b in enumerate(self.boxes, 1):
+            c0, c1 = b["cols"]
+            r0, r1 = b["rows"]
+            bx, by = x0 + c0 * scale, y0 + r0 * scale
+            bw, bh = (c1 - c0) * scale, (r1 - r0) * scale
+            cr.set_line_width(2)
+            if b.get("blank"):
+                cr.set_source_rgb(0.9, 0.75, 0.1)
+            else:
+                cr.set_source_rgb(0.1, 0.85, 0.4)
+            cr.rectangle(bx, by, bw, bh)
+            cr.stroke()
+            cr.set_source_rgb(0.95, 0.95, 0.95)
+            cr.move_to(bx + 4, by + 16)
+            cr.show_text(str(i))
+        if self.caption:
+            cr.set_source_rgb(0.95, 0.95, 0.95)
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL,
+                                cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(15)
+            cr.move_to(8, h - 10)
+            cr.show_text(self.caption)
+        return False
+
+
+class NKFilmWindow(Gtk.Window):
+    def __init__(self, application=None):
+        super().__init__(application=application, title="NKFilm - Coolscan LS-4000")
+        self.set_default_size(1100, 720)
+        self.plan_path = None
+        self.plan = None
+        self.offset_spins = {}
+        self.busy = False
+        self._frames_blank = False     # offset panel cleared while preview/measure run
+        self._scanner_media = None      # True/False once probed, else None
+        self._scanner_probe_at = 0.0
+        self._scanner_probe_running = False
+        self._build()
+        # always poll the progress file: a scan started from the CLI (or any
+        # other client) still shows here while it runs
+        self._progress_source = GLib.timeout_add(500, self._tick_progress)
+
+    # ------------------------------------------------------------- layout
+    def _build(self):
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        outer.set_border_width(8)
+        self.add(outer)
+
+        # toolbar
+        bar = Gtk.Box(spacing=6)
+        self.btn_status = Gtk.Button(label="Status")
+        self.btn_preview = Gtk.Button(label="Preview strip")
+        self.btn_load = Gtk.Button(label="Load plan")
+        self.btn_load.set_tooltip_text("Open a plan.json written by an earlier preview")
+        self.btn_measure = Gtk.Button(label="Measure")
+        self.btn_measure.set_tooltip_text(
+            "Low-dpi pass over the strip: real margins and per-frame offsets")
+        self.btn_scan = Gtk.Button(label="Scan strip")
+        self.btn_auto = Gtk.Button(label="Full auto")
+        self.btn_auto.set_tooltip_text(
+            "Preview, measure, scan with the measured offsets and eject - no steps in between")
+        self.btn_eject = Gtk.Button(label="Eject")
+        self.btn_stop = Gtk.Button(label="Stop after frame")
+        self.btn_stop.set_tooltip_text(
+            "let the frame in the scanner finish, then stop; the frames already "
+            "recorded are skipped when you run again")
+        self.btn_stop.set_sensitive(False)
+        for b in (self.btn_status, self.btn_preview, self.btn_load, self.btn_measure,
+                  self.btn_scan, self.btn_auto, self.btn_stop, self.btn_eject):
+            bar.pack_start(b, False, False, 0)
+        self.status_label = Gtk.Label(label="idle")
+        self.status_label.set_halign(Gtk.Align.START)
+        bar.pack_start(self.status_label, True, True, 6)
+        self.progress_bar = Gtk.ProgressBar()
+        self.progress_bar.set_size_request(180, -1)
+        bar.pack_start(self.progress_bar, False, False, 4)
+        self.scanner_label = Gtk.Label()
+        self.scanner_label.set_halign(Gtk.Align.END)
+        self.scanner_label.set_tooltip_text(
+            "Scanner state: green = ready for commands, yellow = busy, red = off the bus")
+        bar.pack_end(self.scanner_label, False, False, 6)
+        outer.pack_start(bar, False, False, 0)
+
+        # settings
+        opts = Gtk.Grid(column_spacing=8, row_spacing=4)
+        opts.set_margin_top(2)
+        opts.attach(Gtk.Label(label="Roll"), 0, 0, 1, 1)
+        self.roll_entry = Gtk.Entry()
+        self.roll_entry.set_text("roll01")
+        self.roll_entry.set_width_chars(8)
+        opts.attach(self.roll_entry, 1, 0, 1, 1)
+        opts.attach(Gtk.Label(label="Strip (0 auto)"), 2, 0, 1, 1)
+        self.strip_spin = Gtk.SpinButton.new_with_range(0, 99, 1)
+        opts.attach(self.strip_spin, 3, 0, 1, 1)
+        opts.attach(Gtk.Label(label="Target"), 4, 0, 1, 1)
+        self.target_combo = Gtk.ComboBoxText()
+        for t in outputs.TARGETS:
+            self.target_combo.append_text(t)
+        self.target_combo.set_active(1 if "negpy" in outputs.TARGETS else 0)
+        opts.attach(self.target_combo, 5, 0, 1, 1)
+        opts.attach(Gtk.Label(label="DPI"), 6, 0, 1, 1)
+        self.dpi_combo = Gtk.ComboBoxText()
+        for d in ("4000", "2000", "1333", "1000"):
+            self.dpi_combo.append_text(d)
+        self.dpi_combo.set_active(0)
+        opts.attach(self.dpi_combo, 7, 0, 1, 1)
+        opts.attach(Gtk.Label(label="Samples"), 8, 0, 1, 1)
+        self.samples_spin = Gtk.SpinButton.new_with_range(1, 16, 1)
+        self.samples_spin.set_value(2)
+        self.samples_spin.set_tooltip_text(
+            "samples per line (1-16): the unit averages N readings of each line in one pass")
+        opts.attach(self.samples_spin, 9, 0, 1, 1)
+        opts.attach(Gtk.Label(label="Measure dpi"), 10, 0, 1, 1)
+        self.measure_dpi = Gtk.ComboBoxText()
+        for d in ("250", "100 (fast)", "1000"):
+            self.measure_dpi.append_text(d)
+        self.measure_dpi.set_active(0)
+        opts.attach(self.measure_dpi, 11, 0, 1, 1)
+        opts.attach(Gtk.Label(label="Out dpi"), 12, 0, 1, 1)
+        self.out_dpi_combo = Gtk.ComboBoxText()
+        for d in outputs.OUT_DPIS:
+            self.out_dpi_combo.append_text(str(d))
+        self.out_dpi_combo.set_active(0)
+        self.out_dpi_combo.set_tooltip_text("4000 as captured, or 3000 downsampled on save")
+        opts.attach(self.out_dpi_combo, 13, 0, 1, 1)
+        opts.attach(Gtk.Label(label="Compress"), 14, 0, 1, 1)
+        self.compress_combo = Gtk.ComboBoxText()
+        for c in outputs.COMPRESSIONS:
+            self.compress_combo.append_text(c)
+        self.compress_combo.set_active(
+            list(outputs.COMPRESSIONS).index(outputs.DEFAULT_COMPRESS))
+        self.compress_combo.set_tooltip_text(
+            "lossless TIFF compression: lzma (default, ~7 s a frame), jxl (JPEG XL lossless in the "
+            "TIFF, tag 52546, ~14% smaller than lzma, ~10 s a frame; needs imagecodecs and is "
+            "refused with the nlp target), deflate (zlib+predictor, negpy-native), zstd, none (raw)")
+        opts.attach(self.compress_combo, 15, 0, 1, 1)
+        outer.pack_start(opts, False, False, 0)
+
+        adv = Gtk.Grid(column_spacing=8, row_spacing=4)
+        col = 0
+        adv.attach(Gtk.Label(label="Exposure"), col, 0, 1, 1)
+        self.exposure_spin = Gtk.SpinButton.new_with_range(0.1, 4.0, 0.05)
+        self.exposure_spin.set_digits(2)
+        self.exposure_spin.set_value(1.0)
+        self.exposure_spin.set_tooltip_text(
+            "exposure multiplier on the metered value: 1.00 is the meter's own, "
+            "0.50 is one stop down")
+        adv.attach(self.exposure_spin, col + 1, 0, 1, 1)
+        col += 2
+        self.clip_guard_check = Gtk.CheckButton(label="Clip guard")
+        self.clip_guard_check.set_active(True)
+        self.clip_guard_check.set_tooltip_text(
+            "expose a frame lower when the measure pass saw it clip at sensor white")
+        adv.attach(self.clip_guard_check, col, 0, 1, 1)
+        col += 1
+        adv.attach(Gtk.Label(label="Passes"), col, 0, 1, 1)
+        self.passes_spin = Gtk.SpinButton.new_with_range(1, 9, 1)
+        self.passes_spin.set_value(1)
+        self.passes_spin.set_tooltip_text("scan each frame N times and average (multi-pass)")
+        adv.attach(self.passes_spin, col + 1, 0, 1, 1)
+        col += 2
+        adv.attach(Gtk.Label(label="HDR"), col, 0, 1, 1)
+        self.hdr_combo = Gtk.ComboBoxText()
+        # PyGObject: append(id, text) - the first argument is the id
+        for stops, label in ((0.0, "off"), (1.0, "\u00b11 EV"), (1.5, "\u00b11.5 EV"),
+                             (2.0, "\u00b12 EV")):
+            self.hdr_combo.append(str(stops), label)
+        self.hdr_combo.set_active(0)
+        self.hdr_combo.set_tooltip_text(
+            "exposure bracket: also scan darker and brighter, align and fuse")
+        adv.attach(self.hdr_combo, col + 1, 0, 1, 1)
+        col += 2
+        self.superfine_check = Gtk.CheckButton(label="Superfine")
+        self.superfine_check.set_tooltip_text("single-line CCD mode")
+        adv.attach(self.superfine_check, col, 0, 1, 1)
+        col += 1
+        adv.attach(Gtk.Label(label="WB"), col, 0, 1, 1)
+        self.wb_combo = Gtk.ComboBoxText()
+        for val, label in (("auto", "auto"), ("lock", "lock"), ("unlock", "unlock")):
+            self.wb_combo.append(val, label)
+        self.wb_combo.set_active(0)
+        self.wb_combo.set_tooltip_text("white balance: lock keeps the factory balance")
+        adv.attach(self.wb_combo, col + 1, 0, 1, 1)
+        col += 2
+        adv.attach(Gtk.Label(label="Film stock"), col, 0, 1, 1)
+        self.stock_entry = Gtk.Entry()
+        self.stock_entry.set_width_chars(12)
+        self.stock_entry.set_text("Aerocolor 100")
+        self.stock_entry.set_tooltip_text("written to the sidecar and the XMP in the file")
+        adv.attach(self.stock_entry, col + 1, 0, 1, 1)
+        outer.pack_start(adv, False, False, 0)
+
+        # preview + frames
+        pane = Gtk.Box(spacing=8)
+        self.preview = PreviewArea()
+        self.preview.on_moved = self._on_box_moved
+        frame = Gtk.Frame(label="Strip")
+        hdr = Gtk.Box(spacing=4)
+        hdr.pack_start(Gtk.Label(label="Strip"), False, False, 0)
+        self.zoom_out = Gtk.Button(label="\u2212")
+        self.zoom_out.set_tooltip_text("Zoom out")
+        self.zoom_in = Gtk.Button(label="+")
+        self.zoom_in.set_tooltip_text("Zoom in - drag a box to move that frame's offset")
+        self.zoom_label = Gtk.Label(label="1.0x")
+        hdr.pack_start(self.zoom_out, False, False, 6)
+        hdr.pack_start(self.zoom_label, False, False, 0)
+        hdr.pack_start(self.zoom_in, False, False, 0)
+        self.drag_hint = Gtk.Label(label="(drag a box along the strip to set its offset)")
+        hdr.pack_start(self.drag_hint, False, False, 8)
+        hdr.show_all()
+        frame.set_label_widget(hdr)
+        sw_prev = Gtk.ScrolledWindow()
+        sw_prev.set_policy(Gtk.PolicyType.ALWAYS, Gtk.PolicyType.ALWAYS)
+        if hasattr(sw_prev, "set_overlay_scrolling"):
+            sw_prev.set_overlay_scrolling(False)
+        sw_prev.add(self.preview)
+        self.preview.sw = sw_prev
+        self.preview.on_view_reset = lambda: self.zoom_label.set_text("1.0x")
+        sw_prev.connect("size-allocate", self.preview.refit)
+        frame.add(sw_prev)
+        pane.pack_start(frame, True, True, 0)
+        self.zoom_out.connect("clicked", lambda *_: self._zoom_by(-1))
+        self.zoom_in.connect("clicked", lambda *_: self._zoom_by(+1))
+
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        right.set_size_request(430, -1)
+        right.pack_start(Gtk.Label(label="Frames (offset in mm)"), False, False, 0)
+        self.frame_list = Gtk.ListBox()
+        sw = Gtk.ScrolledWindow()
+        sw.set_vexpand(True)
+        sw.add(self.frame_list)
+        right.pack_start(sw, True, True, 0)
+        pane.pack_start(right, False, False, 0)
+        outer.pack_start(pane, True, True, 0)
+
+        # log
+        log_frame = Gtk.Frame(label="Log")
+        self.log_view = Gtk.TextView()
+        self.log_view.set_editable(False)
+        self.log_view.set_monospace(True)
+        sw2 = Gtk.ScrolledWindow()
+        sw2.set_size_request(-1, 170)
+        sw2.add(self.log_view)
+        log_frame.add(sw2)
+        outer.pack_start(log_frame, False, False, 0)
+
+        self.btn_status.connect("clicked", self.on_status)
+        self.btn_preview.connect("clicked", self.on_preview)
+        self.btn_load.connect("clicked", self.on_load)
+        self.btn_measure.connect("clicked", self.on_measure)
+        self.btn_scan.connect("clicked", self.on_scan)
+        self.btn_auto.connect("clicked", self.on_auto)
+        self.btn_eject.connect("clicked", self.on_eject)
+        self.btn_stop.connect("clicked", self.on_stop_after_frame)
+
+    # ------------------------------------------------------------- helpers
+    def _begin_progress(self):
+        from . import progress as prog
+        prog.clear()
+        self._last_output = None
+
+    # ------------------------------------------------- scanner state dot
+    @staticmethod
+    def _device_present():
+        """Cheap check that the LS-4000 is on the bus. Reads sysfs only -
+        it never opens the scanner (opening it takes the single initiator
+        slot away from whatever else is using it)."""
+        import glob
+        for f in glob.glob("/sys/class/scsi_generic/*/device/vendor"):
+            try:
+                with open(f) as fh:
+                    if "nikon" in fh.read().strip().lower():
+                        return True
+            except OSError:
+                pass
+        return False
+
+    def _set_scanner_dot(self, state, text):
+        colours = {"ready": "#2ecc71", "busy": "#f1c40f", "offline": "#e74c3c"}
+        col = colours.get(state, "#999999")
+        self.scanner_label.set_markup(
+            f'<span foreground="{col}" size="x-large">\u25cf</span>  '
+            f'{GLib.markup_escape_text(text)}')
+
+    def _probe_media(self):
+        """Ask the scanner whether film is loaded - one slow background call
+        at most every 30 s, only while idle."""
+        self._scanner_probe_running = True
+
+        def run():
+            try:
+                _rc, text = api.status(None)
+            except Exception as exc:  # noqa: BLE001
+                _rc, text = 1, str(exc)
+
+            def finish():
+                self._scanner_probe_running = False
+                media = None
+                for line in text.splitlines():
+                    if line.startswith("media_loaded"):
+                        media = line.split()[-1].strip().lower() == "true"
+                self._scanner_media = media
+                return False
+
+            GLib.idle_add(finish)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _update_scanner_indicator(self, p=None):
+        """Green = on the bus and idle, yellow = working, red = off the bus."""
+        import time
+        from . import progress as prog
+        if p or self.busy:
+            what = prog.describe(p) if p else "working"
+            self._set_scanner_dot("busy", what)
+            return
+        if not self._device_present():
+            self._set_scanner_dot("offline", "scanner offline")
+            return
+        media = self._scanner_media
+        detail = " - film loaded" if media is True else (" - no film" if media is False else "")
+        self._set_scanner_dot("ready", "scanner ready" + detail)
+        now = time.time()
+        if not self._scanner_probe_running and (now - self._scanner_probe_at) > 30:
+            self._scanner_probe_at = now
+            self._probe_media()
+
+    def _tick_progress(self):
+        from . import progress as prog
+        p = prog.read()
+        if getattr(self, "_done_dialog", None) is not None:
+            # a CLI run touches the plan, the manifest or the progress record;
+            # any such action closes the completion popup as 'ok'
+            if self._cli_signature() != getattr(self, "_done_sig", None):
+                self._close_done_popup()
+        self._update_scanner_indicator(p)
+        self.preview.set_locked(bool(p) or self.busy)
+        self._sync_panel_state(p)
+        if getattr(self, "drag_hint", None) is not None:
+            self.drag_hint.set_text("(dragging locked while the scanner is busy)"
+                                    if self.preview.locked
+                                    else "(drag a box along the strip to set its offset)")
+        if not p:
+            if not self.busy:
+                self.progress_bar.set_fraction(0.0)
+                # a background (CLI) operation has just finished: reload the plan
+                # it updated so margins/offsets show, and go back to idle
+                if getattr(self, "_foreign_active", False):
+                    self._foreign_active = False
+                    if self.plan_path and Path(self.plan_path).is_file():
+                        try:
+                            self._show_plan_dir(Path(self.plan_path).parent)
+                        except Exception as exc:  # noqa: BLE001
+                            self.log(f"plan reload: {exc}")
+                    self.set_status("idle")
+            return True
+        if not self.busy:
+            self._foreign_active = True
+        pc = p.get("percent")
+        if pc is not None:
+            self.progress_bar.set_fraction(max(0.0, min(1.0, float(pc) / 100.0)))
+        if self.busy or p.get("phase") not in ("done", "error"):
+            self.set_status(prog.describe(p))
+        out = p.get("output")
+        if out and out != getattr(self, "_last_output", None) and Path(out).is_file():
+            self._last_output = out
+            try:
+                # a frame has landed: show it, labelled with what is still
+                # running, so the pane is never silently stale
+                self.preview.set_preview(_load_frame_view(out), [],
+                                         caption=_live_caption(p))
+                self.log(f"frame image {out}")
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"frame view: {exc}")
+                self.preview.set_busy(_live_caption(p))
+        elif not getattr(self, "_last_output", None):
+            # mid-move, nothing new to show: blank the old thumbnail rather
+            # than leave a picture from another moment on screen
+            self.preview.set_busy(_live_caption(p))
+        return True
+
+    def _sync_panel_state(self, p):
+        """The offset panel follows what the scanner is doing.
+
+        preview / measure: the panel is blank (the rows describe the old strip
+        or the old measurement).  scan: the offsets that measure (or a drag)
+        set are shown and stay shown, but cannot be edited.
+        """
+        op = (p or {}).get("op") if p else None
+        if op in ("preview", "measure"):
+            if not self._frames_blank:
+                self._blank_frames()
+        elif op == "scan" and self._frames_blank:
+            # measure has just written the offsets: show them for the scan
+            self._restore_view()
+        self._set_spins_editable()
+
+    def _end_progress(self):
+        self.progress_bar.set_fraction(0.0)
+
+    def log(self, text):
+        buf = self.log_view.get_buffer()
+        buf.insert(buf.get_end_iter(), text if text.endswith("\n") else text + "\n")
+        self.log_view.scroll_to_iter(buf.get_end_iter(), 0.0, False, 0, 0)
+
+    def on_stop_after_frame(self, *_):
+        """Let the frame being scanned finish, then stop (same as a SIGTERM)."""
+        from . import safety
+        safety.request_stop()
+        try:
+            safety.STOP_FILE.write_text("stop")
+        except OSError:
+            pass
+        self.log("stop requested: the frame in the scanner will finish, then the run stops")
+
+    def _async(self, fn, *args, done=None, **kwargs):
+        """Run fn in a worker thread, log its output, then call done(result)."""
+        if self.busy:
+            return
+        self._keep_view = False
+        self.busy = True
+        self.btn_stop.set_sensitive(True)
+        self.set_status("working...")
+        self._begin_progress()
+
+        def run():
+            try:
+                result = fn(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001
+                # a failure inside fn must not wedge the window: reset busy
+                # and surface the error in the log
+                def fail():
+                    self._end_progress()
+                    self.busy = False
+                    self.btn_stop.set_sensitive(False)
+                    self.log(f"{fn.__name__} failed: {exc!r}")
+                    self.set_status(f"{fn.__name__} failed")
+                    return False
+
+                GLib.idle_add(fail)
+                return
+
+            def finish():
+                self._end_progress()
+                self.busy = False
+                self.btn_stop.set_sensitive(False)
+                self.set_status("idle")
+                if done:
+                    done(*result)
+                self._restore_view()
+                return False
+
+            GLib.idle_add(finish)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _restore_view(self):
+        """After an operation, put the plan's thumbnail and boxes back."""
+        if getattr(self, "_keep_view", False):
+            # the last thing on screen is the final scan output: leave it
+            self._keep_view = False
+            return
+        if self.plan_path and Path(self.plan_path).is_file():
+            try:
+                self._show_plan_dir(Path(self.plan_path).parent)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"plan reload: {exc}")
+
+    def set_status(self, text):
+        self.status_label.set_text(text)
+
+    # ------------------------------------------------------------- actions
+    def on_status(self, *_):
+        def done(rc, text):
+            self.log(text)
+            self.set_status("scanner ok" if rc == 0 else "scanner error")
+
+        self._async(api.status, None, done=done)
+
+    def on_eject(self, *_):
+        def done(rc, text):
+            self.log(text)
+
+        self._async(api.eject, None, done=done)
+
+    def _plan_dir(self):
+        """Where this strip's plan lives: the loaded plan's directory, or a
+        temp dir when nothing has been loaded yet."""
+        if self.plan_path:
+            out = Path(self.plan_path).parent
+        else:
+            out = Path(tempfile.gettempdir()) / "nkfilm_preview"
+        out.mkdir(parents=True, exist_ok=True)
+        return out
+
+    def _show_plan_dir(self, out):
+        """Reload plan.json (and the thumbnail, if there is one) from `out`."""
+        plan_path = Path(out) / "plan.json"
+        self.plan_path = plan_path
+        self.plan = json.loads(plan_path.read_text())
+        self.populate_frames()
+        thumb = Path(out) / "preview_thumbnail.tif"
+        img = None
+        if thumb.exists():
+            try:
+                img = _load_thumbnail(thumb)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"thumbnail: {exc}")
+        boxes = []
+        for e in self.plan["frames"]:
+            if "thumb_cols" in e:
+                boxes.append({"cols": e["thumb_cols"], "rows": e["thumb_rows"],
+                              "blank": e.get("blank", False)})
+        self.preview.set_preview(img, boxes)
+
+    def on_preview(self, *_):
+        # Write the preview (its plan and thumbnail) into the directory of the
+        # plan currently loaded, so the offsets dragged here are the ones the
+        # CLI reads and the next scan uses. Fall back to a temp dir only when
+        # no plan has been loaded yet.
+        out = self._plan_dir()
+
+        def done(rc, text):
+            self.log(text)
+            if rc != 0:
+                self.set_status("preview failed")
+                return
+            self._show_plan_dir(out)
+            self.set_status(f"{len(self.plan['frames'])} frames found")
+
+        self._async(api.preview, out, "negative", "135", True, 8.0, None, done=done)
+
+    def _blank_frames(self):
+        """Clear the offset panel.
+
+        Shown while a preview or a measure runs: the rows would otherwise
+        describe the previous strip or the previous measurement, and an offset
+        read off them while the scanner is re-measuring is misleading.
+        """
+        for row in self.frame_list.get_children():
+            self.frame_list.remove(row)
+        self.offset_spins = {}
+        self._frames_blank = True
+
+    def _set_spins_editable(self):
+        """Offsets can only be changed while the scanner is idle."""
+        editable = not (self.busy or self.preview.locked)
+        for spin in self.offset_spins.values():
+            if spin.get_sensitive() != editable:
+                spin.set_sensitive(editable)
+
+    def populate_frames(self):
+        for row in self.frame_list.get_children():
+            self.frame_list.remove(row)
+        self.offset_spins = {}
+        self._frames_blank = False
+        for e in self.plan["frames"]:
+            row = Gtk.Box(spacing=6)
+            m = e.get("margins") or {}
+            if e.get("blank"):
+                text = f"Frame {e['index']}   BLANK"
+            elif not m.get("measured"):
+                reason = m.get("margin_reason") or "band_not_found"
+                word = {"sum_out_of_range": "margin refused (over-exposed)",
+                        "band_not_found": "no band found",
+                        "blank": "blank"}.get(reason, "margin unknown")
+                text = f"Frame {e['index']}   {word}"
+            else:
+                text = (f"Frame {e['index']}   lead {m.get('lead_mm', 0):.2f}  "
+                        f"trail {m.get('trail_mm', 0):.2f}")
+                if e.get("suggest_mm") is not None:
+                    text += f"   suggest {e['suggest_mm']:+.2f}"
+            lbl = Gtk.Label(label=text)
+            lbl.set_halign(Gtk.Align.START)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            if m.get("note"):
+                lbl.set_tooltip_text(m["note"])
+            row.pack_start(lbl, True, True, 0)
+            # the spin (+ / - and typed entry) is always there, baseline 0.00:
+            # an offset that was never set reads as 0 (no shift), the row label
+            # says why there is no suggestion
+            spin = Gtk.SpinButton.new_with_range(-10.0, 10.0, 0.05)
+            spin.set_digits(2)
+            spin.set_width_chars(6)
+            spin.set_numeric(False)
+            spin.set_value(float(e.get("offset_mm", 0.0)) if _offset_set(e) else 0.0)
+            if not _offset_set(e):
+                spin.set_tooltip_text(
+                    "no offset set - type one, drag the frame's box on the strip, or run Measure")
+            spin.set_sensitive(not (self.busy or self.preview.locked))
+            spin.connect("value-changed", self._offset_changed, e["index"])
+            self.offset_spins[e["index"]] = spin
+            row.pack_start(spin, False, False, 0)
+            box = Gtk.ListBoxRow()
+            box.add(row)
+            self.frame_list.add(box)
+            self.frame_list.show_all()
+
+    def _offset_changed(self, spin, idx):
+        if not self.plan:
+            return
+        if self.busy or self.preview.locked:
+            return
+        txt = spin.get_text().strip().lstrip("+")
+        if txt == "":
+            return
+        try:
+            val = float(txt)
+        except ValueError:
+            return
+        for e in self.plan["frames"]:
+            if e["index"] == idx:
+                e["offset_mm"] = round(val, 2)
+                e["offset_source"] = "manual"
+        try:
+            if self.plan_path:
+                self.plan_path.write_text(json.dumps(self.plan, indent=2))
+        except OSError:
+            pass
+        if getattr(self, "plan", None) and self.preview.pixbuf is not None:
+            self._refresh_boxes()
+
+    def on_load(self, *_):
+        dlg = Gtk.FileChooserDialog(title="Open plan.json", transient_for=self,
+                                    action=Gtk.FileChooserAction.OPEN)
+        dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Open", Gtk.ResponseType.OK)
+        start = Path.home() / "Pictures"
+        dlg.set_current_folder(str(start if start.exists() else Path.home()))
+        if dlg.run() == Gtk.ResponseType.OK:
+            path = Path(dlg.get_filename())
+            dlg.destroy()
+            self.load_plan(path)
+        else:
+            dlg.destroy()
+
+    def load_plan(self, path):
+        """Show an existing plan: frames, boxes and thumbnail from its folder."""
+        self.plan_path = Path(path)
+        self.plan = json.loads(self.plan_path.read_text())
+        self.populate_frames()
+        thumb = self.plan_path.parent / "preview_thumbnail.tif"
+        img = None
+        if thumb.exists():
+            try:
+                img = _load_thumbnail(thumb)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"thumbnail: {exc}")
+        self._refresh_boxes(img)
+        self.set_status(f"{len(self.plan['frames'])} frames loaded")
+        self.log(f"plan {self.plan_path}")
+
+    # ------------------------------------------------------- strip geometry
+    def _mm_per_col(self):
+        """Millimetres of film per thumbnail column, from the plan's strip span."""
+        try:
+            lo, hi = self.plan["strip"]
+            width = (self.plan.get("thumb_size") or [0])[0] or self.preview.pixbuf.get_width()
+            return (hi - lo) / float(width) * 25.4 / 4000.0
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _refresh_boxes(self, img="keep"):
+        """Draw the frame boxes where the capture will actually land: the
+        discovery columns shifted by the frame's current offset."""
+        if img == "keep":
+            img = None
+        mpc = self._mm_per_col()
+        self.preview.mm_per_col = mpc
+        boxes = []
+        for e in self.plan["frames"]:
+            if "thumb_cols" in e:
+                c0, c1 = e["thumb_cols"]
+                shift = (float(e.get("offset_mm", 0.0)) / mpc) if mpc else 0.0
+                boxes.append({"cols": [c0 + shift, c1 + shift],
+                              "rows": e["thumb_rows"],
+                              "blank": e.get("blank", False)})
+        self.preview.set_preview(img, boxes)
+
+    def _zoom_by(self, direction):
+        steps = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
+        z = self.preview.zoom
+        i = min(range(len(steps)), key=lambda k: abs(steps[k] - z))
+        i = max(0, min(len(steps) - 1, i + direction))
+        self.preview.set_zoom(steps[i])
+        self.zoom_label.set_text(f"{steps[i]:.1f}x")
+
+    def _on_box_moved(self, box_index, delta_mm):
+        """A frame box was dragged: apply the change to that frame's offset."""
+        if self.preview.locked or self.busy:
+            self.log("offset change refused: a scan or preview is running")
+            return
+        if not self.plan or box_index >= len(self.plan["frames"]):
+            return
+        e = self.plan["frames"][box_index]
+        old = float(e.get("offset_mm", 0.0))
+        new = round(max(-10.0, min(10.0, old + delta_mm)), 2)
+        e["offset_mm"] = new
+        e["offset_source"] = "drag"
+        spin = self.offset_spins.get(e["index"])
+        if spin is not None:
+            spin.handler_block_by_func(self._offset_changed)
+            spin.set_value(new)
+            spin.handler_unblock_by_func(self._offset_changed)
+        else:
+            # the frame had no offset yet (blank panel): show the spin now
+            self.populate_frames()
+        try:
+            if self.plan_path:
+                self.plan_path.write_text(json.dumps(self.plan, indent=2))
+        except OSError:
+            pass
+        self.log(f"frame {e['index']}: offset {old:+.2f} -> {new:+.2f} mm (dragged)")
+        self._refresh_boxes()
+
+    def on_measure(self, *_):
+        # Measure does not need a preview first: with no plan yet the CLI does
+        # the discovery itself and writes the plan and thumbnail into this dir.
+        out = self._plan_dir()
+        plan_path = out / "plan.json"
+        sel = self.measure_dpi.get_active_text() or "250"
+        dpi = int(sel.split()[0])
+        had_plan = plan_path.exists()
+        self.log(f"measure start at {dpi} dpi (no IR, 1 sample)"
+                 + ("" if had_plan else " - no plan yet, discovering the strip first"))
+
+        def done(rc, text):
+            self.log(text)
+            if rc != 0:
+                self.set_status("measure failed")
+                return
+            if plan_path.exists():
+                self._show_plan_dir(out)
+            self.set_status("measured")
+
+        self._async(api.measure, plan_path, dpi, None, done=done)
+
+    def _advanced(self):
+        """The second options row: exposure, clip guard, passes, HDR and the rest."""
+        wb = self.wb_combo.get_active_id()
+        wb_lock = True if wb == "lock" else (False if wb == "unlock" else None)
+        try:
+            hdr = float(self.hdr_combo.get_active_id() or 0.0)
+        except ValueError:
+            hdr = 0.0
+        return dict(
+            exposure=round(float(self.exposure_spin.get_value()), 2),
+            clip_guard=bool(self.clip_guard_check.get_active()),
+            passes=int(self.passes_spin.get_value()),
+            hdr=hdr,
+            superfine=bool(self.superfine_check.get_active()),
+            wb_lock=wb_lock,
+            film_stock=(self.stock_entry.get_text().strip() or None),
+        )
+
+    def on_scan(self, *_):
+        if not self.plan_path:
+            self.log("run Preview first")
+            return
+        roll = self.roll_entry.get_text().strip() or None
+        strip = int(self.strip_spin.get_value()) or None
+        target = self.target_combo.get_active_text() or "negpy"
+        dpi = int(self.dpi_combo.get_active_text() or "4000")
+        samples = int(self.samples_spin.get_value())
+        out_dpi = int(self.out_dpi_combo.get_active_text() or "4000")
+        compress = self.compress_combo.get_active_text() or outputs.DEFAULT_COMPRESS
+        err = outputs.validate_compress(target, compress)
+        if err:
+            self.log(err)
+            return
+        adv = self._advanced()
+        extra = (f"exposure x{adv['exposure']:g}"
+                 + (", clip guard" if adv["clip_guard"] else "")
+                 + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
+                 + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
+                 + (", superfine" if adv["superfine"] else ""))
+        # a strip moves film; confirm before the scanner is driven
+        dlg = Gtk.MessageDialog(transient_for=self, modal=True,
+                                message_type=Gtk.MessageType.QUESTION,
+                                buttons=Gtk.ButtonsType.NONE,
+                                text="Scan the strip now?")
+        dlg.format_secondary_text(
+            f"roll {roll or '-'}  strip {strip or 'auto'}  target {target}\n"
+            f"{dpi} dpi, {samples} samples, IR on, {extra}\n"
+            f"output {out_dpi} dpi, {compress} compression")
+        dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Scan", Gtk.ResponseType.OK)
+        resp = dlg.run()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK:
+            self.log("scan cancelled")
+            return
+        self.log(f"scan start: roll={roll} strip={strip} target={target} "
+                 f"dpi={dpi} samples={samples} out_dpi={out_dpi} compress={compress} "
+                 f"exposure={adv['exposure']} clip_guard={adv['clip_guard']} "
+                 f"passes={adv['passes']} hdr={adv['hdr']} superfine={adv['superfine']}")
+
+        def done(rc, text):
+            self.log(text)
+            self.set_status("scan done" if rc == 0 else "scan failed")
+            if rc == 0:
+                self._scan_finished(text, roll, strip, offer_eject=True)
+
+        self._async(api.scan, self.plan_path, None, roll, strip, str(DEFAULT_ROOT),
+                    target, dpi, samples, None, False, True, None, done=done,
+                    out_dpi=out_dpi, compress=compress, **adv)
+
+    def on_auto(self, *_):
+        """Preview, measure, scan and eject in one go, no steps in between."""
+        out = self._plan_dir()
+        plan_path = out / "plan.json"
+        roll = self.roll_entry.get_text().strip() or None
+        strip = int(self.strip_spin.get_value()) or None
+        target = self.target_combo.get_active_text() or "negpy"
+        dpi = int(self.dpi_combo.get_active_text() or "4000")
+        samples = int(self.samples_spin.get_value())
+        out_dpi = int(self.out_dpi_combo.get_active_text() or "4000")
+        compress = self.compress_combo.get_active_text() or outputs.DEFAULT_COMPRESS
+        err = outputs.validate_compress(target, compress)
+        if err:
+            self.log(err)
+            return
+        sel = self.measure_dpi.get_active_text() or "250"
+        mdpi = int(sel.split()[0])
+
+        dlg = Gtk.MessageDialog(transient_for=self, modal=True,
+                                message_type=Gtk.MessageType.QUESTION,
+                                buttons=Gtk.ButtonsType.NONE,
+                                text="Run the whole strip unattended?")
+        adv = self._advanced()
+        dlg.format_secondary_text(
+            f"preview -> measure at {mdpi} dpi -> scan -> eject\n"
+            f"roll {roll or '-'}  strip {strip or 'auto'}  target {target}\n"
+            f"{dpi} dpi, {samples} samples, IR on, exposure x{adv['exposure']:g}"
+            + (", clip guard" if adv["clip_guard"] else "")
+            + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
+            + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
+            + f"\noutput {out_dpi} dpi, {compress} compression\nplan {plan_path}")
+        dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Run", Gtk.ResponseType.OK)
+        resp = dlg.run()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK:
+            self.log("auto cancelled")
+            return
+        self.log(f"auto start: plan={plan_path} roll={roll} strip={strip} "
+                 f"target={target} dpi={dpi} samples={samples} out_dpi={out_dpi} "
+                 f"compress={compress} measure_dpi={mdpi}")
+
+        def done(rc, text):
+            self.log(text)
+            self._show_plan_dir(out)
+            self.set_status("auto done" if rc == 0 else "auto failed")
+            if rc == 0:
+                # the auto run has already ejected the film
+                self._scan_finished(text, roll, strip, offer_eject=False)
+
+        self._async(api.auto, plan_path, roll, strip, str(DEFAULT_ROOT),
+                    "negative", "135", target, dpi, samples, out_dpi, compress,
+                    mdpi, None, None, True, done=done, **self._advanced())
+
+    # ------------------------------------------------------ scan complete
+    def _scan_finished(self, text, roll, strip, offer_eject=True):
+        """A scan has just finished: say so, show the output, offer eject."""
+        import re
+
+        files = re.findall(r"^\s+(/\S+\.tif)\s*$", text, re.M)
+        rgb = [f for f in files if not f.endswith("_IR.tif")]
+        n = len(rgb)
+        strip_no = strip
+        if strip_no is None and roll:
+            try:
+                man = json.loads((DEFAULT_ROOT / roll / f"{roll}.json").read_text())
+                keys = [int(k) for k in (man.get("strips") or {})]
+                strip_no = max(keys) if keys else None
+            except Exception:  # noqa: BLE001
+                pass
+        where = f"{roll or '-'} strip {strip_no if strip_no is not None else 'auto'}"
+        self.log(f"SCAN COMPLETE  ·  {where}  ·  {n} frames")
+        if rgb:
+            try:
+                # the strip pane shows the final output: the last frame written
+                self.preview.set_preview(_load_frame_view(rgb[-1]), [],
+                                         caption=f"FINAL OUTPUT  {Path(rgb[-1]).name}")
+                self._keep_view = True
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"final output: {exc}")
+        self._show_done_popup(where, n, offer_eject)
+
+    def _show_done_popup(self, where, n, offer_eject=True):
+        self._close_done_popup()
+        from . import progress as prog
+        prog.read()          # drop the terminal record our own run left behind
+        dlg = Gtk.MessageDialog(transient_for=self, modal=False,
+                                message_type=Gtk.MessageType.INFO,
+                                buttons=Gtk.ButtonsType.NONE,
+                                text="complete :)")
+        dlg.format_secondary_text(f"{where}  ·  {n} frames")
+        dlg.add_button("ok", Gtk.ResponseType.OK)
+        if offer_eject:
+            dlg.add_button("eject", Gtk.ResponseType.ACCEPT)
+        dlg.set_default_response(Gtk.ResponseType.OK)
+        dlg.connect("response", self._on_done_response)
+        dlg.connect("delete-event", self._on_done_delete)
+        self._done_dialog = dlg
+        self._done_sig = self._cli_signature()
+        dlg.show_all()
+
+    def _on_done_response(self, dlg, resp):
+        self._close_done_popup()
+        if resp == Gtk.ResponseType.ACCEPT:
+            self.on_eject()
+
+    def _on_done_delete(self, *_):
+        self._close_done_popup()
+        return False
+
+    def _close_done_popup(self):
+        dlg = getattr(self, "_done_dialog", None)
+        self._done_dialog = None
+        if dlg is not None:
+            try:
+                dlg.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _cli_signature(self):
+        """Cheap fingerprint of what a CLI run changes on disk, so the
+        completion popup can close itself (as 'ok') when one happens."""
+        parts = []
+        paths = [Path("/tmp/nkfilm-progress.json"),
+                 DEFAULT_ROOT / "scan_report.json"]
+        if self.plan_path:
+            paths += [Path(self.plan_path), Path(self.plan_path).parent]
+        roll = (self.roll_entry.get_text() or "").strip()
+        if roll:
+            paths += [DEFAULT_ROOT / roll, DEFAULT_ROOT / roll / f"{roll}.json"]
+        for p in paths:
+            try:
+                st = p.stat()
+                parts.append((str(p), st.st_mtime_ns, st.st_size))
+            except OSError:
+                parts.append((str(p), None))
+        return tuple(parts)
+
+
+class NKFilmApp(Gtk.Application):
+    def __init__(self, plan_path=None):
+        super().__init__(application_id=APP_ID)
+        self.plan_path = plan_path
+
+    def do_activate(self):
+        win = NKFilmWindow(application=self)
+        win.show_all()
+        if self.plan_path:
+            try:
+                win.load_plan(Path(self.plan_path))
+            except Exception as exc:  # noqa: BLE001
+                win.log(f"plan: {exc}")
+
+
+def main(argv=None):
+    argv = list(sys.argv if argv is None else argv)
+    plan_path = None
+    rest = [argv[0]]
+    for a in argv[1:]:
+        if a in ("-h", "--help"):
+            print("usage: nkfilm-gui [plan.json]")
+            return 0
+        if plan_path is None and not a.startswith("-"):
+            plan_path = a
+        else:
+            rest.append(a)
+    app = NKFilmApp(plan_path)
+    try:
+        Gtk.Window.set_default_icon_name("nkfilm")
+    except Exception:  # noqa: BLE001
+        pass
+    return app.run(rest)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

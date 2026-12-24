@@ -1,0 +1,18 @@
+# local working state, not part of the source
+venv/
+build/
+test_live/
+__pycache__/
+*.pyc
+
+# vendored upstream checkouts (their own repos; see README)
+src/
+
+# the compiled driver binary
+bin/nkscan
+
+# scan output and scratch
+*.tif
+*.tiff
+*.dng
+*.log
