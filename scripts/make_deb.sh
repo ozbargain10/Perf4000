@@ -22,9 +22,12 @@ mkdir -p "$STAGE/DEBIAN" \
          "$STAGE/usr/share/applications" \
          "$STAGE/usr/share/doc/nkfilm"
 
-# python side: our package + the nkscan extension (not packaged in Debian)
+# python side: our package + the nkscan extension + imagecodecs (none of these are
+# packaged in Debian; imagecodecs is what writes zstd and jxl TIFFs)
 cp -r "$ROOT/nkfilm" "$STAGE/usr/lib/nkfilm/"
 cp -r "$VENV_SITE/nkscan" "$STAGE/usr/lib/nkfilm/"
+cp -r "$VENV_SITE/imagecodecs" "$STAGE/usr/lib/nkfilm/"
+cp -r "$VENV_SITE/imagecodecs.libs" "$STAGE/usr/lib/nkfilm/"
 find "$STAGE/usr/lib/nkfilm" -name '__pycache__' -prune -exec rm -rf {} +
 
 cat > "$STAGE/DEBIAN/control" <<EOF

@@ -28,7 +28,7 @@ cd ~/AIWorkspace/nkscan-film
 ./filmgui                       # or: ./venv/bin/python -m nkfilm gui
 ```
 
-Debian package (CLI + GUI, installs the nkscan extension into `/usr/lib/nkfilm`):
+Debian package (CLI + GUI; bundles the nkscan extension and imagecodecs into `/usr/lib/nkfilm`, so the system python can write zstd and jxl TIFFs):
 
 ```sh
 scripts/make_deb.sh             # build -> build/nkfilm_<ver>_amd64.deb
@@ -254,7 +254,7 @@ loader code and testing; it is not part of this repo and is not modified.
 ## Tests
 
 ```sh
-./venv/bin/python tests/test_core.py          # 34 tests, no scanner needed
+./venv/bin/python tests/test_core.py          # 40 tests, no scanner needed
 NKFILM_FAKE=1 ./venv/bin/python -m nkfilm scan ...   # run any command against the simulator
 ```
 
