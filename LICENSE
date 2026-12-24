@@ -1,0 +1,37 @@
+MIT License
+
+Copyright (c) 2026 ozbargain10
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+This project is not a fork of, and does not include source from, the upstream
+projects it uses:
+
+  nkscan (https://github.com/activexray/nkscan) - MIT OR Apache-2.0
+      The Nikon Coolscan driver. Used as a dependency (installed in the venv),
+      not vendored in this repo.
+
+  NegPy (https://github.com/marcinz606/NegPy) - GPL-3.0
+      The negative converter the `negpy` target is written for. A checkout is
+      used for testing only and is not part of this repo.
+
+The `nlp` target produces files for Negative Lab Pro, which is commercial
+software and not part of this project.

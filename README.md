@@ -193,6 +193,18 @@ tests/test_core.py   34 tests
 vuescan_frame_align.py   VueScan offset helper (no scanner access)
 ```
 
+## Upstream and licence
+
+MIT, see `LICENSE`. Not affiliated with Nikon, Applied Science Fiction or Kodak.
+
+- [nkscan](https://github.com/activexray/nkscan) (MIT OR Apache-2.0) — the Nikon Coolscan
+driver, installed as a dependency into the venv (`src/nkscan/` is a local checkout, not
+part of this repo).
+- [NegPy](https://github.com/marcinz606/NegPy) (GPL-3.0) — the negative converter the
+`negpy` target is written for. `src/NegPy/` is a local checkout used for reading its
+loader code and testing; it is not part of this repo and is not modified.
+- Negative Lab Pro — commercial; the `nlp` target only produces files for it.
+
 ## Tests
 
 ```sh
