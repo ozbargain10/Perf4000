@@ -193,6 +193,16 @@ A frame on disk is the only copy until the backup, so the writer is careful abou
 Both checks follow the design and thresholds of [coolscanpy](https://github.com/rohanpandula/coolscanpy)
 `receipts/quality.py`; the code here is an independent implementation.
 
+Not implemented, because the library does not expose it: coolscanpy keeps the 285 dpi
+meter raster the scanner captures during auto-exposure as `Frame.meter_rgbi`, as evidence
+and as the prepass for the ICE comparison. `nkscan` 0.21.1 `meter_frame()` returns only
+the exposure numbers, so there is no raster to keep here.
+
+Capture-side noise reduction is multi-pass averaging (`--passes 4`), same as coolscanpy and
+VueScan: four exposures averaged per frame, about four times the capture time, less
+sensor noise and no effect on film grain itself. There is no separate grain filter in the
+scanner; grain is left to the downstream app.
+
 ### The background writer (overlapped save)
 
 `nkfilm/writer.py` – `OutputWriter`, one worker thread with a depth-1 queue. While the
