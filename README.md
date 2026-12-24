@@ -90,6 +90,7 @@ together on one exposure) or `unlock` (forced apart).
 | `ice --rgb RGB.tif --ir IR.tif [--out OUT.tif]` | dust removal from the IR plane → `<stem>_ICE.tif` |
 | `roll list\|show\|remeasure\|adopt [roll]` | roll manifests: strips, frame numbers, file paths |
 | `eject` | eject the loaded strip |
+| `calibrate` | re-measure the shading correction, as Nikon Scan's Calibrate button does; needs an empty unit (no film, no holder) and takes up to ~2 minutes. Run it if scans show bands after the unit has been on a long time |
 | `gui [plan.json]` | the GTK 3 app, optionally opening a plan |
 
 ### `scan` options
@@ -114,6 +115,8 @@ together on one exposure) or `unlock` (forced apart).
 | `--passes N` | 1 | scan each frame N times and average (multi-pass) |
 | `--hdr STOPS` | 0 | bracket ±STOPS EV, align and fuse (`1.0` = ±1 EV) |
 | `--superfine` | off | single-line CCD mode on a multi-line unit |
+| `--focus MODE` | auto | how to focus each frame: `auto`, `hold` (leave the lens where it is) or a lens position number |
+| `--meter-crop FRAC` | 0 | meter a smaller centred area: the fraction cut off the width and height of the native metered area (0 = full native area, which is Nikon Scan's for the adapter/film/format) |
 | `--wb-lock` / `--no-wb-lock` | per film type | hold the three colour channels on one shared exposure (`lock`); default is per film type: **off for negatives**, on for slides/positive |
 | `--ice-leakage F` | calibrated | dye→IR crosstalk for `--clean`; default is calibrated per frame |
 | `--film-stock NAME` | none | written to the sidecar and XMP |
@@ -247,9 +250,7 @@ vuescan_frame_align.py   VueScan offset helper (no scanner access)
 
 MIT, see `LICENSE`. Not affiliated with Nikon, Applied Science Fiction or Kodak.
 
-- [nkscan](https://github.com/activexray/nkscan) (MIT OR Apache-2.0) – the Nikon Coolscan
-driver, installed as a dependency into the venv (`src/nkscan/` is a local checkout, not
-part of this repo).
+- [nkscan](https://github.com/activexray/nkscan) 0.22.0 (MIT OR Apache-2.0) – the Nikon Coolscan driver, installed as a dependency into the venv and the deb. 0.22.0 is built from the v0.22.0 tag with `maturin build --release --features python` because the wheel is not on PyPI yet; it adds `Session.calibrate`, `meter_area` on `scan_frame`/`meter_frame`, `focus` on the CLI, and waits for a unit that reports a mechanical error at power-on. `src/nkscan/` is a local checkout, not part of this repo.
 - [NegPy](https://github.com/marcinz606/NegPy) (GPL-3.0) – the negative converter the
 `negpy` target is written for. `src/NegPy/` is a local checkout used for reading its
 loader code and testing; it is not part of this repo and is not modified.
@@ -258,7 +259,7 @@ loader code and testing; it is not part of this repo and is not modified.
 ## Tests
 
 ```sh
-./venv/bin/python tests/test_core.py          # 40 tests, no scanner needed
+./venv/bin/python tests/test_core.py          # 42 tests, no scanner needed
 NKFILM_FAKE=1 ./venv/bin/python -m nkfilm scan ...   # run any command against the simulator
 ```
 

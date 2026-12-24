@@ -41,6 +41,32 @@ def _open(args):
         raise SystemExit(str(exc))
 
 
+def _meter_area(args):
+    """The `meter_area` rectangle for nkscan (top, left, bottom, right in
+    fractions of the frame), from --meter-crop: the fraction cut off the width
+    and height of the native metered area, centred. 0 (default) = None, the
+    native area, which is Nikon Scan's for adapter/film/format."""
+    crop = float(getattr(args, "meter_crop", 0.0) or 0.0)
+    if crop <= 0.0:
+        return None
+    crop = min(crop, 0.98)
+    h = crop / 2.0
+    return (h, h, 1.0 - h, 1.0 - h)
+
+
+def _focus_arg(args):
+    """--focus as nkscan takes it: 'auto', 'hold' or an integer lens position."""
+    f = getattr(args, "focus", None)
+    if f in (None, "", "auto"):
+        return None
+    if f == "hold":
+        return "hold"
+    try:
+        return int(f)
+    except ValueError:
+        raise SystemExit(f"--focus must be auto, hold or a lens position (got {f!r})")
+
+
 def _close(s):
     try:
         s.close()
@@ -497,12 +523,16 @@ def _capture(s, rect, args, base, film, fmt, infrared, clean, base_density,
     """
     from . import exposure as exposure_mod, hdr as hdr_mod
 
+    focus = _focus_arg(args)
+    meter_area = _meter_area(args)
+
     def one(exposures, progress_cb, superfine):
         return session.call_with_recovery(
             s.scan_frame, rect, dpi=args.dpi, samples=args.samples,
             superfine=superfine, infrared=infrared, clean=clean,
             film=film, format=fmt, base_density=base_density,
             lock_white_balance=getattr(args, "wb_lock", None),
+            focus=focus, meter_area=meter_area,
             exposures=exposures, progress=progress_cb)
 
     def planes_of(result):
@@ -782,7 +812,8 @@ def cmd_scan(args):
                     base = session.call_with_recovery(
                         s.meter_frame, rect, infrared=want_ir or clean, film=film,
                         format=fmt, base_density=discovery.base_density,
-                        lock_white_balance=getattr(args, "wb_lock", None))
+                        lock_white_balance=getattr(args, "wb_lock", None),
+                        meter_area=_meter_area(args))
                 if args.lock_ae and locked_base is None:
                     locked_base = base
             exposures = (exposure_mod.scale_exposures(base, eff)
@@ -882,6 +913,26 @@ def cmd_eject(args):
     return 0 if ok else 1
 
 
+def cmd_calibrate(args):
+    """Re-measure the shading correction, as the Nikon Scan Calibrate button does.
+
+    Needs an empty unit (no film, no holder): nkscan raises MediaError if
+    something is loaded. Takes up to about two minutes.
+    """
+    s = _open(args)
+    try:
+        print("calibrating (up to ~2 min, unit must be empty) ...", flush=True)
+        try:
+            s.calibrate()
+        except session.nkscan.MediaError as exc:
+            print(f"calibrate needs an empty unit: {exc}", file=sys.stderr)
+            return 2
+        print("calibrated")
+    finally:
+        _close(s)
+    return 0
+
+
 # ------------------------------------------------------------------ auto
 
 def cmd_auto(args):
@@ -927,6 +978,7 @@ def cmd_auto(args):
         exposure=args.exposure, clip_guard=args.clip_guard, passes=args.passes,
         hdr=args.hdr, superfine=args.superfine, wb_lock=args.wb_lock,
         ice_leakage=args.ice_leakage, film_stock=args.film_stock, force=False,
+        focus=getattr(args, "focus", "auto"), meter_crop=getattr(args, "meter_crop", 0.0),
         overwrite=getattr(args, "overwrite", False),
         allow_smear=getattr(args, "allow_smear", False), device=args.device))
     if rc != 0:
@@ -1155,6 +1207,12 @@ def build_parser():
     p.add_argument("--ice-leakage", type=float, default=None,
                    help="dye->IR crosstalk for nlp cleaning; default is calibrated per frame")
     p.add_argument("--film-stock", default=None, help="film stock name, written to the sidecar/XMP")
+    p.add_argument("--focus", default="auto", metavar="MODE",
+                   help="how to focus each frame: auto (default), hold (leave the lens "
+                        "where it is) or a lens position number")
+    p.add_argument("--meter-crop", type=float, default=0.0, metavar="FRAC",
+                   help="meter a smaller centred area: fraction cut off the width and "
+                        "height of the native metered area (0 = full native area)")
     p.add_argument("--force", action="store_true",
                    help="scan even when the strip does not match the plan's fingerprint")
     p.add_argument("--scan-blank", action="store_true", help="scan frames flagged blank")
@@ -1167,6 +1225,10 @@ def build_parser():
 
     p = sub.add_parser("eject", help="eject the loaded strip")
     p.set_defaults(func=cmd_eject)
+
+    p = sub.add_parser("calibrate",
+                       help="re-measure the shading correction (empty unit, ~2 min)")
+    p.set_defaults(func=cmd_calibrate)
 
     p = sub.add_parser("auto", help="preview, measure, scan and eject in one go")
     p.add_argument("--frames", default=None,
@@ -1200,6 +1262,11 @@ def build_parser():
                    help="replace existing output files of the same name (default: refuse)")
     p.add_argument("--allow-smear", action="store_true",
                    help="keep a frame flagged as stopped-transport smear (default: refuse)")
+    p.add_argument("--focus", default="auto", metavar="MODE",
+                   help="how to focus each frame: auto (default), hold, or a lens position")
+    p.add_argument("--meter-crop", type=float, default=0.0, metavar="FRAC",
+                   help="meter a smaller centred area: fraction cut off the width and "
+                        "height of the native metered area (0 = full native area)")
     p.add_argument("--no-eject", action="store_true", help="leave the strip in the scanner at the end")
     p.set_defaults(func=cmd_auto)
 

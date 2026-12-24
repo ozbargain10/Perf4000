@@ -385,7 +385,8 @@ class Session:
             progress("scan", 0, int((i + 1) * total / 10), total)
 
     def meter_frame(self, frame, infrared=False, film=None, format=None,
-                    base_density=None, lock_white_balance=None, progress=None):
+                    base_density=None, lock_white_balance=None, progress=None,
+                    meter_area=None):
         if not self._media:
             raise MediaError("no film loaded")
         out = {"red": METER_EXPOSURE, "green": METER_EXPOSURE, "blue": METER_EXPOSURE}
@@ -405,9 +406,15 @@ class Session:
     def focus_position(self):
         return 1000
 
+    def calibrate(self):
+        if self._media:
+            raise MediaError("film or holder is loaded")
+        return None
+
     def scan_frame(self, frame, dpi=None, samples=1, superfine=False, infrared=False,
                    clean=False, film=None, format=None, base_density=None,
-                   lock_white_balance=None, exposures=None, focus=None, progress=None):
+                   lock_white_balance=None, exposures=None, focus=None, progress=None,
+                   meter_area=None):
         if not self._media:
             raise MediaError("no film loaded")
         dpi = int(dpi or FULL_DPI)

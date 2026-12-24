@@ -191,6 +191,23 @@ def test_parse_frames_and_offsets_are_clean_errors():
         pass
 
 
+def test_meter_crop_and_focus_args():
+    import argparse
+    from nkfilm import cli
+    ns = argparse.Namespace(meter_crop=0.0)
+    assert cli._meter_area(ns) is None
+    assert cli._meter_area(argparse.Namespace(meter_crop=0.2)) == (0.1, 0.1, 0.9, 0.9)
+    assert cli._meter_area(argparse.Namespace(meter_crop=2.0)) == (0.49, 0.49, 0.51, 0.51)
+    assert cli._focus_arg(argparse.Namespace(focus="auto")) is None
+    assert cli._focus_arg(argparse.Namespace(focus="hold")) == "hold"
+    assert cli._focus_arg(argparse.Namespace(focus="1234")) == 1234
+    try:
+        cli._focus_arg(argparse.Namespace(focus="banana"))
+        assert False
+    except SystemExit:
+        pass
+
+
 def test_parse_frames_accepts_lists_and_ranges():
     from nkfilm import cli
     assert cli._parse_index_list("1") == [1]
