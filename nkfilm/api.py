@@ -118,20 +118,24 @@ def measure(plan, dpi=None, frames=None, device=None, fast=False):
 
 
 def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
-         dpi=4000, samples=2, frames=None, offsets=None, scan_blank=False,
+         dpi=4000, samples=1, frames=None, offsets=None, scan_blank=False,
          resume=True, device=None, out_dpi=4000, compress=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
          wb_lock=None, ice_leakage=None, film_stock=None, force=False,
-         overwrite=False, allow_smear=False):
+         overwrite=False, allow_smear=False, clean=False, dust=True):
     """Run a scan. `frames` may be the CLI string ("1,3"), a list of indices,
     or a list of {frame, offset_mm} objects as a client sends over HTTP."""
-    compress = compress or outputs.DEFAULT_COMPRESS
+    compress = compress or outputs.default_compress(target)
     argv = ["scan", "--plan", str(plan), "--target", target,
             "--dpi", str(dpi), "--samples", str(samples),
             "--out-dpi", str(out_dpi), "--compress", str(compress),
             "--exposure", str(exposure), "--passes", str(passes),
             "--hdr", str(hdr)]
     argv.append("--clip-guard" if clip_guard else "--no-clip-guard")
+    if clean:
+        argv.append("--clean")
+    if not dust:
+        argv.append("--no-dust")
     if superfine:
         argv.append("--superfine")
     if wb_lock is not None:
@@ -186,12 +190,13 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
 
 
 def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
-         target="negpy", dpi=4000, samples=2, out_dpi=4000, compress=None,
+         target="negpy", dpi=4000, samples=1, out_dpi=4000, compress=None,
          measure_dpi=250, max_shift=None, device=None, eject=True, frames=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
-         wb_lock=None, film_stock=None, overwrite=False, allow_smear=False):
+         wb_lock=None, film_stock=None, overwrite=False, allow_smear=False,
+         clean=False, dust=True):
     """The whole strip: preview, measure, scan, eject - no input in between."""
-    compress = compress or outputs.DEFAULT_COMPRESS
+    compress = compress or outputs.default_compress(target)
     argv = ["auto", "--plan", str(plan), "--film", film, "--format", fmt,
             "--target", target, "--dpi", str(dpi), "--samples", str(samples),
             "--out-dpi", str(out_dpi), "--compress", str(compress),
@@ -200,6 +205,10 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
     argv.append("--clip-guard" if clip_guard else "--no-clip-guard")
     if superfine:
         argv.append("--superfine")
+    if clean:
+        argv.append("--clean")
+    if not dust:
+        argv.append("--no-dust")
     if wb_lock is not None:
         argv.append("--wb-lock" if wb_lock else "--no-wb-lock")
     if film_stock:

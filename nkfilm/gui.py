@@ -51,7 +51,8 @@ PLAIN_TIPS = {
            "resolution for this scanner; lower is quicker and smaller.",
     "Samples": "How many times the scanner reads each line as the film moves "
                "past. More samples means less electronic fizz in the result, "
-               "and a slower scan.",
+               "and a slower scan. Measured on colour negative: 2 and 4 samples "
+               "gave no noise gain - may be useless.",
     "Measure dpi": "How carefully the quick Measure pass looks for the frame "
                    "edges. 250 is fast and usually enough; 1000 is slower "
                    "and picks out fainter edge lines.",
@@ -60,8 +61,8 @@ PLAIN_TIPS = {
                "way out.",
     "Compress": "How the picture is packed into the TIFF on disk.\n"
                 "Every option here is lossless - the picture is unchanged.\n"
-                "lzma - default, about 7 seconds a frame\n"
-                "jxl - JPEG XL, about 14% smaller, about 10 seconds a frame\n"
+                "jxl - default: JPEG XL, about 14% smaller than lzma, about 10 seconds a frame\n"
+                "lzma - the previous default, about 7 seconds a frame\n"
                 "deflate - plain zip-style, the most widely readable\n"
                 "zstd - similar size to deflate, faster\n"
                 "none - the bare pixels, biggest file.",
@@ -70,7 +71,8 @@ PLAIN_TIPS = {
                 "2.00 is one stop brighter.",
     "Passes": "How many times each frame is scanned and the results averaged. "
               "More passes means less noise and cleaner colour, and a scan "
-              "that takes that many times longer.",
+              "that takes that many times longer. Measured on colour negative: "
+              "4 passes gave no noise gain - may be useless.",
     "HDR": "Also scan a darker and a brighter copy of each frame and merge "
            "them, so the brightest and darkest parts of the negative both "
            "keep their detail. Slow.",
@@ -566,10 +568,12 @@ class NKFilmWindow(Gtk.Window):
         opts.attach(self.dpi_combo, 7, 0, 1, 1)
         opts.attach(Gtk.Label(label="Samples"), 8, 0, 1, 1)
         self.samples_spin = Gtk.SpinButton.new_with_range(1, 16, 1)
-        self.samples_spin.set_value(2)
+        self.samples_spin.set_value(1)
         self.samples_spin.set_tooltip_text(
             "How many times the scanner reads each line as the film moves past. "
-            "More samples means less electronic fizz, and a slower scan.")
+            "More samples means less electronic fizz, and a slower scan.\n"
+            "Lab measurement on colour negative: 2 and 4 samples gave no measurable "
+            "noise gain - film grain dominates, so this may be useless.")
         opts.attach(self.samples_spin, 9, 0, 1, 1)
         opts.attach(Gtk.Label(label="Measure dpi"), 10, 0, 1, 1)
         self.measure_dpi = Gtk.ComboBoxText()
@@ -595,9 +599,9 @@ class NKFilmWindow(Gtk.Window):
         self.compress_combo.set_tooltip_text(
             "How the picture is packed into the TIFF on disk. Everything here is lossless - "
             "the picture itself is unchanged.\n"
-            "lzma - default, about 7 seconds a frame\n"
-            "jxl - JPEG XL, about 14% smaller, about 10 seconds a frame "
-            "(not offered with the nlp target)\n"
+            "jxl - default: JPEG XL, about 14% smaller than lzma, about 10 seconds a frame "
+            "(not offered with the nlp target, which falls back to lzma)\n"
+            "lzma - the previous default, about 7 seconds a frame\n"
             "deflate - plain zip-style, the most widely readable\n"
             "zstd - about the same size as deflate, faster\n"
             "none - the bare pixels, biggest file.")
@@ -637,7 +641,9 @@ class NKFilmWindow(Gtk.Window):
         self.passes_spin.set_tooltip_text(
             "How many times each frame is scanned and the results averaged. More passes "
             "means less noise and cleaner colour, and a scan that takes that many times "
-            "longer.")
+            "longer.\n"
+            "Lab measurement on colour negative: 4 passes gave no measurable noise gain - "
+            "film grain dominates, so this may be useless.")
         adv.attach(self.passes_spin, col + 1, 0, 1, 1)
         col += 2
         adv.attach(Gtk.Label(label="HDR"), col, 0, 1, 1)
@@ -655,7 +661,8 @@ class NKFilmWindow(Gtk.Window):
         self.superfine_check = Gtk.CheckButton(label="Superfine")
         self.superfine_check.set_tooltip_text(
             "Read each line once with a single row of the sensor instead of twice. "
-            "A little sharper, a little slower.")
+            "A little sharper, a little slower.\n"
+            "Lab measurement: no measurable noise gain - may be useless.")
         adv.attach(self.superfine_check, col, 0, 1, 1)
         col += 1
         self.overwrite_check = Gtk.CheckButton(label="Overwrite")
@@ -663,6 +670,21 @@ class NKFilmWindow(Gtk.Window):
             "Let a new scan replace a file of the same name. Off by default: the app "
             "stops instead of quietly overwriting a picture you already have.")
         adv.attach(self.overwrite_check, col, 0, 1, 1)
+        col += 1
+        self.dust_check = Gtk.CheckButton(label="Dust removal")
+        self.dust_check.set_active(True)
+        self.dust_check.set_tooltip_text(
+            "Our own dust removal, from the infrared picture: only the dust pixels are "
+            "rebuilt, everything else is untouched. On by default; skipped for black-and-"
+            "white film and when hardware ICE is ticked.")
+        adv.attach(self.dust_check, col, 0, 1, 1)
+        col += 1
+        self.hwice_check = Gtk.CheckButton(label="Hardware ICE")
+        self.hwice_check.set_tooltip_text(
+            "Nikon's Digital ICE, done by the scanner itself. Off by default: measured, "
+            "it rewrites the whole frame and costs about 40% of fine detail - dust "
+            "removal above does the job without that.")
+        adv.attach(self.hwice_check, col, 0, 1, 1)
         col += 1
         adv.attach(Gtk.Label(label="WB"), col, 0, 1, 1)
         self.wb_combo = Gtk.ComboBoxText()
@@ -1277,6 +1299,8 @@ class NKFilmWindow(Gtk.Window):
             hdr=hdr,
             superfine=bool(self.superfine_check.get_active()),
             overwrite=bool(self.overwrite_check.get_active()),
+            dust=bool(self.dust_check.get_active()),
+            clean=bool(self.hwice_check.get_active()),
             wb_lock=wb_lock,
             film_stock=(self.stock_entry.get_text().strip() or None),
         )

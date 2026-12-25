@@ -13,8 +13,9 @@ TARGETS = ("nlp", "negpy", "dng")
 # Lossless TIFF compressions. Measured across four 4000 dpi Coolscan frames
 # (3946x5959x3 uint16, 141.1 MB raw each): deflate+predictor 118/110/97/118 MB
 # (0.5 s), zstd 117/108/94/117 MB (0.2 s), lzma 111/102/85/109 MB (6-7 s).
-# lzma is consistently 6-10 MB smaller (~8%) on every frame, so it is the
-# default; deflate is what negpy itself writes; lzw is worse than raw.
+# JXL is smaller than lzma on every frame tested (see below), so it is the
+# default; lzma is the fallback for the nlp target; deflate is what negpy
+# itself writes; lzw is worse than raw.
 #
 # jxl is JPEG XL lossless inside the TIFF (compression tag 52546, the DNG 1.7
 # code; 50002 is the older GDAL value). On a full frame it is ~86% of lzma -
@@ -32,7 +33,7 @@ JXL_ROWS_PER_STRIP = 256
 # writes an RGB TIFF only, with our ICE already applied.
 JXL_REFUSED_TARGETS = ("nlp",)
 OUT_DPIS = (4000, 3000)
-DEFAULT_COMPRESS = "lzma"
+DEFAULT_COMPRESS = "jxl"
 
 
 def now_iso() -> str:
@@ -109,6 +110,15 @@ def _compression_kwargs(kwargs, compress):
         kwargs["compression"] = codec
         kwargs["predictor"] = True
     return kwargs
+
+
+def default_compress(target):
+    """The compression a target gets when --compress is not given.
+
+    jxl everywhere except the nlp target: Negative Lab Pro reads the file in
+    Lightroom, which cannot decode tag 52546, so nlp falls back to lzma.
+    """
+    return "lzma" if target in JXL_REFUSED_TARGETS else DEFAULT_COMPRESS
 
 
 def validate_compress(target, compress):

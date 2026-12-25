@@ -679,16 +679,21 @@ def cmd_scan(args):
     clean = bool(args.clean) and not is_mono
     if args.clean and is_mono:
         print("film is monochrome: nkscan --clean off (silver grain reads as dust)", file=sys.stderr)
+    # our own dust removal from the IR plane: on by default, not with hardware
+    # ICE (the scanner has already rebuilt the dust) and not on mono film
+    dust = bool(getattr(args, "dust", True)) and not clean and not is_mono
 
     target = args.target
-    err = outputs.validate_compress(target, getattr(args, "compress", None))
+    compress = getattr(args, "compress", None) or outputs.default_compress(target)
+    args.compress = compress
+    err = outputs.validate_compress(target, compress)
     if err:
         print(err, file=sys.stderr)
         return 2
     if args.ir is None:
-        # negpy writes the IR plane as its own file; nlp cleans with it and
-        # keeps the cleaned RGB only; dng puts it in the file as a 4th plane
-        want_ir = target in ("negpy", "nlp", "dng") or clean
+        # negpy writes the IR plane as its own file; dng puts it in the file as
+        # a 4th plane; dust removal (ours) needs it too
+        want_ir = target in ("negpy", "nlp", "dng") or clean or dust
     else:
         want_ir = args.ir
     if target in ("negpy", "nlp", "dng") and not want_ir:
@@ -848,12 +853,10 @@ def cmd_scan(args):
             focus = qc.focus_detail(arr)
 
             ice_info = None
-            if target == "nlp":
-                # NLP has no place for an IR file, so the cleaning happens
-                # here: our ICE, from the IR plane, on the way to the RGB
+            if dust:
+                # our own dust removal, from the IR plane, on the way to the RGB
                 if ir_arr is None:
-                    print(f"frame {idx}: nlp target needs the IR plane to clean with; none returned, saving raw",
-                          file=sys.stderr)
+                    print(f"frame {idx}: no IR plane returned; dust removal skipped", file=sys.stderr)
                 else:
                     cleaned, _mask, ice_info = ice.clean(
                         arr, ir_arr, leakage=getattr(args, "ice_leakage", None))
@@ -973,7 +976,8 @@ def cmd_auto(args):
         strip=args.strip, root=args.root, dpi=args.dpi, samples=args.samples,
         out_dpi=args.out_dpi, compress=args.compress,
         frames=getattr(args, "frames", None), offset=None,
-        film=args.film, format=args.format, ir=None, clean=False,
+        film=args.film, format=args.format, ir=None,
+        clean=getattr(args, "clean", False), dust=getattr(args, "dust", True),
         target=args.target, lock_ae=True, scan_blank=False, resume=True,
         exposure=args.exposure, clip_guard=args.clip_guard, passes=args.passes,
         hdr=args.hdr, superfine=args.superfine, wb_lock=args.wb_lock,
@@ -1166,15 +1170,18 @@ def build_parser():
     p.add_argument("--strip", type=int, default=None, help="strip number within the roll")
     p.add_argument("--root", default=str(DEFAULT_ROOT), help="where rolls live (default ~/Pictures)")
     p.add_argument("--dpi", type=int, default=4000)
-    p.add_argument("--samples", type=int, default=2)
+    p.add_argument("--samples", type=int, default=1,
+                   help="readings per line averaged by the scanner (default 1; lab measurement: "
+                        "2 and 4 samples gave no measurable noise gain - film grain dominates)")
     p.add_argument("--out-dpi", type=int, default=4000,
                    help="dpi of the written TIFF: 4000 as captured, or lower (3000 is the "
                         "usual one): the unit has no 3000 dpi step, so it is captured at "
                         "--dpi and Lanczos-downsampled on save")
-    p.add_argument("--compress", choices=tuple(outputs.COMPRESSIONS), default=outputs.DEFAULT_COMPRESS,
-                   help="lossless TIFF compression (lzma = default; jxl = JPEG XL lossless inside the TIFF, "
-                        "tag 52546, ~14%% smaller than lzma, read by tifffile/imagecodecs only and refused "
-                        "with the nlp target; deflate = zlib+predictor, what negpy writes; zstd is slightly "
+    p.add_argument("--compress", choices=tuple(outputs.COMPRESSIONS), default=None,
+                   help="lossless TIFF compression (jxl = default: JPEG XL lossless inside the TIFF, "
+                        "tag 52546, ~14%% smaller than lzma, read by tifffile/imagecodecs only; refused "
+                        "with the nlp target, which falls back to lzma; lzma = the previous default; "
+                        "deflate = zlib+predictor, what negpy writes; zstd is slightly "
                         "smaller and faster; none = raw)")
     p.add_argument("--frames", default=None,
                    help="which frames to scan: 1, 1,4, 1-2,4 (default: every frame)")
@@ -1182,9 +1189,14 @@ def build_parser():
     p.add_argument("--film", default=None)
     p.add_argument("--format", default=None)
     p.add_argument("--ir", action=argparse.BooleanOptionalAction, default=None)
-    p.add_argument("--clean", action=argparse.BooleanOptionalAction, default=False)
-    p.add_argument("--target", choices=outputs.TARGETS, default="nlp",
-                   help="output layout: negpy (RGB TIFF + _IR.tif), nlp (IR-cleaned RGB only), "
+    p.add_argument("--clean", action=argparse.BooleanOptionalAction, default=False,
+                   help="hardware Digital ICE: the scanner rebuilds dust itself (default off; it "
+                        "rewrites the whole frame and measured ~40%% loss of fine detail)")
+    p.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True,
+                   help="our own dust removal from the IR plane (default on): inpaints only the "
+                        "dust pixels. Skipped for mono film and when --clean (hardware ICE) is on")
+    p.add_argument("--target", choices=outputs.TARGETS, default="negpy",
+                   help="output layout: negpy (RGB TIFF + _IR.tif), nlp (RGB TIFF only), "
                         "dng (one 4-sample LinearRaw DNG with the IR plane inside)")
     p.add_argument("--lock-ae", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--exposure", type=float, default=1.0,
@@ -1194,12 +1206,14 @@ def build_parser():
                    help="per frame: if the measure pass saw the frame clip at sensor white, "
                         "expose it lower for the scan (default on)")
     p.add_argument("--passes", type=int, default=1,
-                   help="scan each frame this many times and average (multi-pass)")
+                   help="scan each frame this many times and average (multi-pass); lab measurement: "
+                        "4 passes gave no measurable noise gain - film grain dominates, may be useless")
     p.add_argument("--hdr", type=float, default=0.0, metavar="STOPS",
                    help="exposure bracket: also scan this many stops darker and brighter, "
                         "align and fuse (0 = off; 1.0 = +-1 EV)")
     p.add_argument("--superfine", action=argparse.BooleanOptionalAction, default=False,
-                   help="single-line CCD mode on a multi-line unit")
+                   help="single-line CCD mode on a multi-line unit (default off); lab measurement: "
+                        "no measurable noise gain - may be useless")
     p.add_argument("--wb-lock", action=argparse.BooleanOptionalAction, default=None,
                    dest="wb_lock",
                    help="hold the three colour channels on one shared exposure (lock); "
@@ -1207,9 +1221,10 @@ def build_parser():
     p.add_argument("--ice-leakage", type=float, default=None,
                    help="dye->IR crosstalk for nlp cleaning; default is calibrated per frame")
     p.add_argument("--film-stock", default=None, help="film stock name, written to the sidecar/XMP")
-    p.add_argument("--focus", default="auto", metavar="MODE",
-                   help="how to focus each frame: auto (default), hold (leave the lens "
-                        "where it is) or a lens position number")
+    p.add_argument("--focus", default="hold", metavar="MODE",
+                   help="how to focus each frame: hold (default: leave the lens where the measure "
+                        "pass put it - measured: the film plane is flat, autofocus landed at 223-228 "
+                        "across the strip), auto (autofocus every frame) or a lens position number")
     p.add_argument("--meter-crop", type=float, default=0.0, metavar="FRAC",
                    help="meter a smaller centred area: fraction cut off the width and "
                         "height of the native metered area (0 = full native area)")
@@ -1245,16 +1260,24 @@ def build_parser():
                    help=f"resolution of the measuring pass (default {MEASURE_DPI})")
     p.add_argument("--max-shift", type=float, default=None, help="clamp offset magnitude (mm)")
     p.add_argument("--dpi", type=int, default=4000)
-    p.add_argument("--samples", type=int, default=2)
+    p.add_argument("--samples", type=int, default=1,
+                   help="readings per line averaged by the scanner (default 1; measured: no gain "
+                        "from 2 or 4 samples)")
     p.add_argument("--out-dpi", type=int, default=4000)
-    p.add_argument("--compress", choices=tuple(outputs.COMPRESSIONS),
-                   default=outputs.DEFAULT_COMPRESS)
+    p.add_argument("--compress", choices=tuple(outputs.COMPRESSIONS), default=None,
+                   help="lossless TIFF compression (default jxl; lzma for the nlp target)")
     p.add_argument("--target", choices=outputs.TARGETS, default="negpy")
     p.add_argument("--exposure", type=float, default=1.0)
     p.add_argument("--clip-guard", action=argparse.BooleanOptionalAction, default=True)
-    p.add_argument("--passes", type=int, default=1)
+    p.add_argument("--passes", type=int, default=1,
+                   help="multi-pass averaging (default 1; measured: no noise gain, may be useless)")
     p.add_argument("--hdr", type=float, default=0.0, metavar="STOPS")
-    p.add_argument("--superfine", action=argparse.BooleanOptionalAction, default=False)
+    p.add_argument("--superfine", action=argparse.BooleanOptionalAction, default=False,
+                   help="single-row sensor read (default off; measured: no noise gain, may be useless)")
+    p.add_argument("--clean", action=argparse.BooleanOptionalAction, default=False,
+                   help="hardware Digital ICE in the scanner (default off; costs ~40%% fine detail)")
+    p.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True,
+                   help="our own dust removal from the IR plane (default on)")
     p.add_argument("--wb-lock", action=argparse.BooleanOptionalAction, default=None, dest="wb_lock")
     p.add_argument("--ice-leakage", type=float, default=None)
     p.add_argument("--film-stock", default=None)
@@ -1262,8 +1285,9 @@ def build_parser():
                    help="replace existing output files of the same name (default: refuse)")
     p.add_argument("--allow-smear", action="store_true",
                    help="keep a frame flagged as stopped-transport smear (default: refuse)")
-    p.add_argument("--focus", default="auto", metavar="MODE",
-                   help="how to focus each frame: auto (default), hold, or a lens position")
+    p.add_argument("--focus", default="hold", metavar="MODE",
+                   help="how to focus each frame: hold (default: keep the focus the measure pass "
+                        "set), auto (autofocus each frame) or a lens position")
     p.add_argument("--meter-crop", type=float, default=0.0, metavar="FRAC",
                    help="meter a smaller centred area: fraction cut off the width and "
                         "height of the native metered area (0 = full native area)")

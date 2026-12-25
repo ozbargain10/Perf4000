@@ -103,22 +103,23 @@ together on one exposure) or `unlock` (forced apart).
 | `--roll ROLL` `--strip N` | none | roll id and strip number; files are `<roll>_s<N>_f<NN>`, plus `<roll>.json` manifest |
 | `--root DIR` | `~/Pictures` | where rolls live |
 | `--dpi` | 4000 | scan resolution |
-| `--samples` | 2 | samples per pixel, 1-16 |
+| `--samples` | 1 | samples per pixel, 1-16. Measured: 2 and 4 samples gave no noise gain on colour negative (film grain dominates) - may be useless |
 | `--out-dpi` | 4000 | 4000 as captured, or 3000 (Lanczos downsample on save; the unit has no 3000 step) |
-| `--compress` | lzma | `none`, `deflate`, `zstd`, `lzma`, `jxl` – see below |
-| `--target` | nlp | `nlp`, `negpy`, `dng` – see below |
+| `--compress` | jxl | `none`, `deflate`, `zstd`, `lzma`, `jxl` – see below. `nlp` falls back to `lzma` (jxl is refused there) |
+| `--target` | negpy | `nlp`, `negpy`, `dng` – see below |
 | `--ir` / `--no-ir` | on | scan the IR plane |
-| `--clean` / `--no-clean` | off | apply our IR dust removal (ICE) on the way out |
+| `--clean` / `--no-clean` | off | **hardware** Digital ICE in the scanner; measured ~40% loss of fine detail - leave off |
+| `--dust` / `--no-dust` | on | our own dust removal from the IR plane (inpaints only the dust pixels); skipped for mono film and when `--clean` is on |
 | `--lock-ae` / `--no-lock-ae` | on | lock auto-exposure across the strip |
 | `--exposure F` | 1.0 | exposure multiplier (0.5 = one stop down) |
 | `--clip-guard` / `--no-clip-guard` | on | lower exposure per frame if the measure pass saw clipping |
-| `--passes N` | 1 | scan each frame N times and average (multi-pass) |
+| `--passes N` | 1 | scan each frame N times and average (multi-pass); measured: 4 passes gave no noise gain - may be useless |
 | `--hdr STOPS` | 0 | bracket ±STOPS EV, align and fuse (`1.0` = ±1 EV) |
-| `--superfine` | off | single-line CCD mode on a multi-line unit |
-| `--focus MODE` | auto | how to focus each frame: `auto`, `hold` (leave the lens where it is) or a lens position number |
+| `--superfine` | off | single-line CCD mode on a multi-line unit; measured: no noise gain - may be useless |
+| `--focus MODE` | hold | how to focus each frame: `hold` (default: leave the lens where the measure pass put it - the film plane is flat, autofocus landed at 223-228 across a strip), `auto` (autofocus each frame) or a lens position number |
 | `--meter-crop FRAC` | 0 | meter a smaller centred area: the fraction cut off the width and height of the native metered area (0 = full native area, which is Nikon Scan's for the adapter/film/format) |
 | `--wb-lock` / `--no-wb-lock` | per film type | hold the three colour channels on one shared exposure (`lock`); default is per film type: **off for negatives**, on for slides/positive |
-| `--ice-leakage F` | calibrated | dye→IR crosstalk for `--clean`; default is calibrated per frame |
+| `--ice-leakage F` | calibrated | dye→IR crosstalk for dust removal; default is calibrated per frame |
 | `--film-stock NAME` | none | written to the sidecar and XMP |
 | `--frames LIST` | all | which frames to scan: `1`, `1,4`, `1-2,4` (ranges are inclusive). Omitted frames are not touched |
 | `--offset MM` | per-frame | override the frame offset |
@@ -137,8 +138,8 @@ All lossless. The choice is per scan and can differ per target.
 | `none` | uncompressed | 141.1 MB raw, 129% | 0 s | baseline |
 | `deflate` | zlib + predictor | 117.7% | ~0.5 s | what negpy writes; baseline TIFF |
 | `zstd` | zstd + predictor | 118.7% | ~0.2 s | needs imagecodecs; falls back to deflate |
-| `lzma` | LZMA (34925) | 100% (109.6 MB) | 5-7 s | **default**; best ratio without jxl, baseline TIFF readers fine |
-| `jxl` | JPEG XL, tag 52546 (DNG 1.7) | **85.9%** (94.2 MB) | ~10 s | ~14% smaller than lzma; needs imagecodecs + tifffile reader |
+| `lzma` | LZMA (34925) | 100% (109.6 MB) | 5-7 s | the previous default and the `nlp` fallback; baseline TIFF readers fine |
+| `jxl` | JPEG XL, tag 52546 (DNG 1.7) | **85.9%** (94.2 MB) | ~10 s | **default**; ~14% smaller than lzma; needs imagecodecs + tifffile reader; refused for `nlp` |
 
 `jxl` in detail:
 
@@ -159,8 +160,8 @@ All lossless. The choice is per scan and can differ per target.
 
 | target | writes | IR | notes |
 |---|---|---|---|
-| `nlp` | `<stem>.tif` only | applied via `--clean`, not kept | Negative Lab Pro layout |
-| `negpy` | `<stem>.tif` + `<stem>_IR.tif` | separate sidecar file | the NegPy scanner layout; IR left for NegPy to use |
+| `nlp` | `<stem>.tif` only | dust removal applied on the way out (`--dust`, default on), IR not kept | Negative Lab Pro layout |
+| `negpy` | `<stem>.tif` + `<stem>_IR.tif` | separate sidecar file | the NegPy scanner layout; dust removal is applied by default (`--no-dust` to skip), IR sidecar kept |
 | `dng` | `<stem>.dng` (one 4-sample LinearRaw DNG: RGB + IR) | inside the DNG | DNG 1.4, XMP embedded; negpy and OpenCoolScan read it |
 
 Every frame also gets `<stem>.json` (the sidecar: how, when and with what it was made) and
