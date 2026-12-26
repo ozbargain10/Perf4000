@@ -485,15 +485,38 @@ monotonic now, and level 1 lands. Levels 2 and 3 sit high, and level 4
 cannot be reached by any strength: at strength 0 the `a`-blend pins p3 at
 0.1875 and the gain stops short.
 
-The likely reason is the scale the spectrum is on when the coring reads it.
-The gain is compared against absolute thresholds (`|A||B| + 1`, the `1 + r`
-cap), so a spectrum a factor of a few out changes how many bins get
-attenuated at all. And the 0x0a opcode shows the FFT is not fed raw pixels:
-`FUN_100167c0` (case 0x0a, first call) replaces each 16-bit sample with
-`LUT[channel][value]`, a 65536-entry per-channel table built at
-ctx+0x2940 — a cumulative-sum table built from the reciprocal square of the
-per-level noise (`FUN_100176b0`), with its own normalisation constant at
-ctx+0x58. Transcription of that LUT is the next piece.
+The likely reason is the scale the spectrum is on when the coring reads it:
+the gain is compared against absolute thresholds (`|A||B| + 1`, the `1 + r`
+cap), and the 0x0a opcode shows the FFT is not fed raw pixels.
+
+### The input transform (`FUN_100167c0`, ctx+0x2940)
+
+Every 16-bit sample is replaced by `LUT[channel][value]` before the block is
+gathered for the FFT. The LUT is a 65536-entry float table per channel and it
+is a variance-stabilising transform: `FUN_100184c0` fills it as a trapezoid
+sum of the reciprocal square of the per-level noise,
+
+```
+LUT[0]   = 0
+LUT[v]   = 0.5*(f(v-1) + f(v)) + LUT[v-1],   f(v) = 1 / (noise(v) * s)^2
+```
+
+where `noise(v)` is a 256-entry per-channel table at 0x10327860, read by
+`FUN_100176b0` as a linear interpolation over a clamped v (the clamp is
+ctx+0x44 / ctx+0x48), and `s` is a scale. Two scalars are stored per channel:
+ctx+0x58 = k/LUT[65535] and ctx+0x4c = its reciprocal.
+
+Dumped from a live run (`harness/probe85.c`, `testdata/noisetab.bin`,
+`testdata/lut_1.bin`): the noise table is flat at 184 for the test scan, and
+the LUT is then linear, slope 0.00139843, LUT[65535] = 83.2411, ctx+0x58 =
+544.152, ctx+0x4c = 0.00183772.
+
+Converting the frame through the dumped LUT and running the port in that
+domain does **not** yet reproduce the ladder — it attenuates everything to
+nothing (hi band 0 % at every strength), because `|A|` in that domain is of
+order 0.05 and the gain follows it down. So one scaling term is still
+unaccounted for, most likely the `s` in `f(v)` (the decompiler lost its x87
+operand at 0x100184c0's `extraout_ST0`). That is the next thing to read.
 
 Not implemented: the ROC-side modes (sections 1 and 5), the `FUN_1001d090`
 packed-FFT permutation, and the density domain's film-base offset, which is
