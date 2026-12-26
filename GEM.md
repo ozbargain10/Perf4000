@@ -368,42 +368,43 @@ structure.
 
 ## 8. The native implementation in this repo
 
-`native/gem.py` follows the structure above: density domain, a grain
-strength vs density curve measured per frame against a median-filtered
-downsized reference (stage 6), a per-bin noise PSD measured through the same
-16x16 windowed transform with the same 3x3 binomial smoothing, the DLL's
-187-bin centred grid, the coherence estimator of section 5 (mode 6 for GEM),
-the gain of section 5 and the cross-channel blend, in that order, with all
-three channels transformed in lockstep.
+`native/gem.py` follows the binary. Measurement: density domain, a grain
+strength vs density curve per frame against a median-filtered downsized
+reference (stage 6), a per-bin noise PSD measured through the same 16x16
+windowed transform. Reduction: 16x16 blocks, hop 8, all three channels in
+lockstep, then the single function `dll_gem_coring` — the transcription of
+`FUN_100136a0` described in section 5 (153 bins, coherence terms, the p3
+scalar, the strength floor). The `FUN_10012da0`/`FUN_10013520`/`FUN_10013cc0`
+chain is implemented in the module too (`coherence_scalar`, `_dll_gain`,
+`cross_channel_blend`) because it is what the non-GEM modes run, but GEM does
+not go through it.
 
-The only calibrated constants left are the four per-level grain strengths
-`LEVEL_P4` (10.0 family of values: 1.42, 0.83, 0.42, 0.02). In the DLL p4 is
-produced per block by the 500-bin histogram and its curve fit (section 4);
-here a single scalar per slider position stands in for that, fitted to the
-measured ladder at the 2000-px crop.
+One calibrated input is left: `LEVEL_STRENGTH`, the per-slider grain strength
+(a single scalar per level standing in for the per-block value the
+500-bin histogram curve fit produces). The reason is in section 5's open
+paragraph — the word "strength" means the floor the gain is blended to, and
+the coring as ported tops out at ~72 % hi-band retention, so strengths below
+that cannot be reached from these magnitudes.
 
 `native/gem_ladder.py` applies the native filter to the GEM 0 frame and
-measures the same radial bands:
+measures the same radial bands. At the 800-px crop with the default
+`LEVEL_STRENGTH` it prints
 
 ```
-lvl   hi%   target   vhi%   target   mean0->1      std0->1
-  0  100.0   100.0   100.0   100.0   132.6->132.6  56.77->56.77
-  1   79.0    79.0    45.2   155.0   132.6->132.3  56.77->56.61
-  2   60.9    60.0    36.9   102.0   132.6->132.1  56.77->56.38
-  3   46.4    46.0    30.6    66.0   132.6->131.8  56.77->56.23
-  4   27.3    20.0    22.6    21.0   132.6->130.5  56.77->56.79
+lvl   hi%   target
+  1   86.7    79.0
+  2   77.8    60.0
+  3   73.2    46.0
+  4   97.4    20.0
 ```
 
-Levels 1 to 3 track the ladder to within a point. Level 4 does not reach 20 %:
-p3 is a blend floor (g = g*(1-p3) + p3) and saturates at 0.54 for mode 6, so
-the coring alone cannot take the high band below about 27 %. Selecting mode 2
-(p3 saturates at 0.432) reaches 25.5 %, still short of 20 %. The remaining
-pathway is the measurement stages 1-4 (the 500-bin histogram and its curve
-fit) choosing p4 per block and, plausibly, the mode per level; until that is
-ported the GEM 4 row is the honest limit of this build. The very-high band is
-also unmatched and is recorded as an open question (an attenuation-only gain
-cannot produce the +55 % the measured ladder shows at GEM 1).
+which is a diagnostic, not a match: it shows the response is non-monotonic
+in strength (§5: at strength 0 the `a`-blend drives p3 to 0.125 and most
+bins stop being attenuated at all). Fitting the four strengths to the ladder
+at the 2000-px crop reproduced it to within a point in an earlier build that
+was the wrong branch; with the real coring the fit does not close, and the
+missing piece is the scale the spectrum is put on before the coring reads it.
 
-Not implemented: the ROC-side modes (sections 1 and 5), and the density
-domain's film-base offset, which is taken from the frame's own minimum.
-
+Not implemented: the ROC-side modes (sections 1 and 5), the `FUN_1001d090`
+packed-FFT permutation, and the density domain's film-base offset, which is
+taken from the frame's own minimum.
