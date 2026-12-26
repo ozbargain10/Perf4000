@@ -652,6 +652,27 @@ therefore still a stand-in: fitted so the ladder matches, not derived. The
 ratio to the true p4 is 2.8, 3.0, 4.4, 6.4 across the levels - not a constant,
 so it is not a simple domain-scale factor either.
 
+### The strength the DLL actually receives, and the data it cores
+
+A debugger breakpoint on `FUN_100136a0` (DRAGNKL1+0x136a0) in a live Nikon
+Scan session confirms the slider table at the call site: with the Digital GEM
+slider at 3, the fourth argument is `0x3e4ccccd` = 0.20, i.e. the `p4` from the
+table above (`(100 - 80) * 0.01`). The first argument is the block's complex
+data (3 channels x 153 bins, interleaved real/imag); the first 12 bins of the
+first channel for one block read
+
+    -0.2837 0  0.10096 -0.22248  -0.025276 0.03822  0.19353 -0.1247 ...
+
+so the DLL's magnitudes are of order 0.2-0.5 in its own domain. The port's VST
+domain has the same order (median block magnitude 0.3), so the scale is not off
+by a large factor - which makes the ladder mismatch at p4 = 0.2 (port 13.5%,
+Nikon 46%) a question about the gain formula's inputs, not a global scale.
+
+(The breakpoint at the coring hits once per block and is disarmed after six
+hits. One attempt crashed the host app because a previous debugger had been
+killed with its int3 left at DRAGInit/DRAGProcess, so re-attaching restored a
+0 byte over the opcode; after restarting Nikon Scan it ran clean.)
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
