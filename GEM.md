@@ -430,6 +430,17 @@ ratio itself comes from the host, it cannot be the whole story of the
 79 / 60 / 46 / 20 fit.
 
 
+
+### Per-block strength is not wired
+
+The strength the coring uses is a scalar per call: `FUN_100136a0`'s
+`param_4` comes from `0x20(%ebp)` at the call site (0x10013ee6), i.e. a field
+of the descriptor DRAGCore is running, and the DLL's own `SetGrainResidue`
+writes it as `(param & 0xff) * 0.01` into 0x1032ae40. It is **not** per-block:
+the density curve produces a per-pixel sigma, and in the port that sigma is
+computed (`sblk`) and then never used. That is the remaining structural gap:
+the density measurement has no path into the gain.
+
 ## 8. The native implementation in this repo
 
 `native/gem.py` follows the binary. Measurement: density domain, a grain
@@ -524,6 +535,12 @@ s = round(T[ch][k]) * (1/499) * sqrt(0.4 * ctx+0x2c)
 0.4 and 1/499 are the same two constants as in the histogram bin formula
 above, so `noise(v) * s` is the grain magnitude in the histogram's units and
 `f(v) = 1 / magnitude^2`.
+
+The LUT is scaled back to pixel range by ctx+0x58 before the sample is used:
+`value = LUT[v] * ctx+0x58` maps 0..65535 onto 0..49150 (0.76x, and 49150 is
+itself one of the DLL's float constants). The port's own density step is
+relative, so a 0.76x rescale of the input leaves its ladder unchanged
+(88.3 / 80.6 / 76.8 / 166.3 at 800 px, scale 1.0 vs 0.763).
 
 Running the port in that domain with the inverse LUT applied at the end is
 the natural next experiment and it is **not** yet a match: through the
