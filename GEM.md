@@ -460,11 +460,13 @@ The coring is validated against the DLL on its own vectors, so any remaining
 difference is in the spectrum handed to it. Three domains on the 400-px crop:
 
     domain              s=1.0  s=0.75  s=0.5  s=0.25  s=0.0
-    density (port)      100.0   98.0    96.1    94.4    63.0
-    sqrt (VST-like)     100.0   98.0    96.1    94.4    63.0   (*)
+    density (port)      100.0   84.6    73.7    67.2   122.3
+    sqrt (VST-like)     100.0   98.0    96.1    94.4    63.0
     linear 0.763*v      100.0  100.0   100.0   100.0    99.9
 
-(*) measured with a median reference; the density column is the same shape.
+The s=0 density figure is the dark-pixel spike, not attenuation; the sqrt run
+uses a median reference instead of the density one, so its absolute numbers
+are not comparable, only its shape (monotone, no blow-up, max diff 30).
 
 In the DLL's own linear LUT domain (0.763*v) the gain is pinned at 1+r, so the
 coring does nothing at all: |A|' is ~100x the `+1` in the coherence denominator.
