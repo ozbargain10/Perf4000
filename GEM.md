@@ -81,7 +81,7 @@ lists. The spectra are held per channel:
 Not a 32x32 or 48x48 FFT. It is a **16x16 pixel block**:
 
 - `FUN_10013f40` gathers 16 rows x 16 samples (32 bytes = 16 uint16 per row).
-- `FUN_100167c0` applies the per-channel input LUT (section 8) sample by
+- `FUN_100167c0` applies the per-channel input LUT (section 7) sample by
   sample.
 - `FUN_10012850` computes the block mean (`* 1/256`, constant 0x10059bd4),
   subtracts it, and multiplies by a 16x16 window LUT (`DAT_1032a620`), then
