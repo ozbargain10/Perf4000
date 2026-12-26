@@ -572,6 +572,30 @@ and p4 is therefore bounded by [0, 1]. The field is filled in the host
 `DRAGInit`; the literal slider-to-`info[0x108]` table has not been located in
 the host yet.
 
+Read from the host's disassembly, the binding is exact: `FUN_10019890` (the
+routine that builds the info block and calls `DRAGInit`) writes
+
+```
+block+0x104 = 1 if (obj+0x3c != -1 and obj+0x0c == 0) else 0     ; the validity flag
+block+0x108 = obj+0x3c                                          ; the value, dword; DRAGNKL1 reads its low byte
+```
+
+(disassembly 0x10019a9a-0x10019ac5, block base 0x30(%esp)). The object is the
+class with vtable 0x1013f220, constructed at 0x100c8e70, whose constructor
+sets `+0x3c = -1`; the DRAG job object is created at 0x1003d4cd.
+
+What could not be closed: no site in the host writes `+0x3c` on that class
+with a slider value. The only accessor pair over that field is the setter
+0x100c2db0 (called at 0x1003dc29 and 0x1003e002 in the job setup and at
+several other sites), and the values passed there originate from
+`GetRGBProfile` (0x10048800) and a settings lookup (0x1002c1d0) - i.e. a
+colour-profile index, not a grain level. Either the field is reused for two
+purposes on different paths, or the grain value is written through a copy we
+have not identified. A scan of every `mov ...,0x3c(%reg)` in the 2.3 MB image
+found no other candidate. Closing this needs a live capture of the 284-byte
+block at GEM 1-4 (the same capture that gave the mode), or a debugger step of
+the host; it is not obtainable from the two images alone.
+
 The `LEVEL_P4` values in the port (1.678 / 1.195 / 0.879 / 0.322) are the
 slider-to-multiplier mapping fitted at the 2000-px crop. They are not the raw
 0..1 residue - level 1 and 2 exceed 1, which the DLL's p4 cannot do. That is a
