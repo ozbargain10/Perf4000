@@ -414,7 +414,7 @@ class Session:
     def scan_frame(self, frame, dpi=None, samples=1, superfine=False, infrared=False,
                    clean=False, film=None, format=None, base_density=None,
                    lock_white_balance=None, exposures=None, focus=None, progress=None,
-                   meter_area=None):
+                   meter_area=None, deband=True):
         if not self._media:
             raise MediaError("no film loaded")
         dpi = int(dpi or FULL_DPI)

@@ -673,6 +673,29 @@ hits. One attempt crashed the host app because a previous debugger had been
 killed with its int3 left at DRAGInit/DRAGProcess, so re-attaching restored a
 0 byte over the opcode; after restarting Nikon Scan it ran clean.)
 
+### The mode the DLL passes is 6, not 3
+
+The same breakpoint logged the second argument of the call: `a2 = 0x029d0006`,
+whose low 16 bits (`short param_2`) are **6**. So the live coring is
+`FUN_100136a0(data, 6, 0x101, 0.20, 1)` - the mode-6 (GEM family) curve
+(0.36, 0.5), the `dll_gem_coring` path, not the mode-3 `FUN_10012da0` chain the
+port had been running (`COH_MODE = 3`).
+
+Tried both with the measured strengths (0.60 / 0.40 / 0.20 / 0.05), crop 2000,
+hi band 200-600, green:
+
+    mode-6 coring:   48.9  31.4  19.2  10.3
+    mode-3 chain:    13.5  12.1   8.8   4.9   (with the measured p4; LEVEL_P4
+                                               fitted 1.678/1.195/0.879/0.322
+                                               is what gave 79/60/46/20)
+    Nikon ladder:    79    60    46    20
+
+So the live mode is 6, but the mode-6 coring with the measured strength
+under-retains (19.2% at GEM 3 against 46%) by a factor of ~2.4. The port is left
+on the mode-3 chain + fitted `LEVEL_P4` (the only combination that puts the
+ladder on Nikon's numbers) until the scale question is settled; the mode-6 path
+is the verified-exact one against the DLL vectors (`test_coring_vs_dll.py`).
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in

@@ -531,6 +531,7 @@ def _capture(s, rect, args, base, film, fmt, infrared, clean, base_density,
         return session.call_with_recovery(
             s.scan_frame, rect, dpi=args.dpi, samples=args.samples,
             superfine=superfine, infrared=infrared, clean=clean,
+            deband=getattr(args, "deband", True),
             film=film, format=fmt, base_density=base_density,
             lock_white_balance=getattr(args, "wb_lock", None),
             focus=focus, meter_area=meter_area,
@@ -1222,6 +1223,9 @@ def build_parser():
     p.add_argument("--clean", action=argparse.BooleanOptionalAction, default=False,
                    help="hardware Digital ICE: the scanner rebuilds dust itself (default off; it "
                         "rewrites the whole frame and measured ~40%% loss of fine detail)")
+    p.add_argument("--deband", action=argparse.BooleanOptionalAction, default=True,
+                   help="remove the bands the CCD rows leave in a multi-line scan (nkscan "
+                        "0.23.0 default on); does not change a single-line scan")
     p.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True,
                    help="our own dust removal from the IR plane (default on): inpaints only the "
                         "dust pixels. Skipped for mono film and when --clean (hardware ICE) is on")
@@ -1306,6 +1310,9 @@ def build_parser():
                    help="single-row sensor read (default off; measured: no noise gain, may be useless)")
     p.add_argument("--clean", action=argparse.BooleanOptionalAction, default=False,
                    help="hardware Digital ICE in the scanner (default off; costs ~40%% fine detail)")
+    p.add_argument("--deband", action=argparse.BooleanOptionalAction, default=True,
+                   help="remove the bands the CCD rows leave in a multi-line scan (nkscan "
+                        "0.23.0 default on); does not change a single-line scan")
     p.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True,
                    help="our own dust removal from the IR plane (default on)")
     p.add_argument("--wb-lock", action=argparse.BooleanOptionalAction, default=None, dest="wb_lock")
