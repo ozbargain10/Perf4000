@@ -431,6 +431,34 @@ ratio itself comes from the host, it cannot be the whole story of the
 
 
 
+### Where the strength comes from
+
+`FUN_10013dd0` (the dispatcher) takes the descriptor pointer as its argument
+and reads the opcode as a **word** at +0. The GEM branch (`0x10013ec5`) calls
+`FUN_100136a0(data, mode, nchan, *(float*)(desc + 0x20), out)`. So the strength
+is a field of the descriptor the caller supplies; nothing in DRAGNKL1.dll ever
+writes it, and the descriptor list returned by `GetDRAGProcessInstructions` has
+0.0 at +0x20 for every entry. The level-to-strength mapping therefore lives in
+the host application, not here.
+
+The constants are **doubles**, which is why reading them as floats returned 0
+or 1e-8: 0.125 (0x10059b30), 0.5 (b38), 0.25 (b40), 3 (b48), 1.0 (b50),
+1.2 (0x10059c08), 10 (0x10059c20), 0.1 (0x10059c28), 0.01 (0x10059b58).
+That makes the mode-6 `a` coefficient a blend rather than a constant:
+
+    a = s*10*0.36 + (1 - s*10)*0.125      for s < 0.1
+    a = 0.36                              otherwise
+
+Measured retention against strength on the 400-px crop (GEM 0 frame, green,
+band 100..300 cycles):
+
+    s    1.0  0.9  0.8  0.7  0.6  0.5  0.4  0.3  0.2  0.1
+    hi% 100.0 93.3 87.3 82.0 77.5 73.7 70.5 68.1 66.4 65.4
+
+Monotonic, and its floor is ~65 %: the gain is applied only where it is below
+1, so a majority of bins keep full amplitude at any strength. Nikon's ladder
+(79/60/46/20) is not reachable by moving this one number.
+
 ### Per-block strength is not wired
 
 The strength the coring uses is a scalar per call: `FUN_100136a0`'s
