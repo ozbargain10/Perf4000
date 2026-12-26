@@ -483,6 +483,19 @@ B < R < G. The blue channel is the largest disagreement (dial 1: 90.2 against
 69.4) and the green the closest - which is expected, because the green channel
 is what `LEVEL_P4` was fitted on.
 
+The disagreement is not a channel-ordering artefact. All six permutations of
+the input channels were run through the reduction (crop 600, band 60-180,
+GEM 1): the blue channel is the most attenuated in every one of them, so the
+order the channels are handed to the coring does not change the picture. What
+sets the per-channel balance is the VST domain the DLL works in: the port's
+per-channel LUT has slopes (at the frame mean) of 0.0020 (R), 0.0037 (G) and
+0.0043 (B) and VST-domain standard deviations of 0.102 / 0.213 / 0.278, while
+the coherence boost the chain returns averages 0.698 (R), 0.666 (G) and 0.600
+(B). Nikon has to be doing something per channel that this port does not -
+most likely the per-channel noise table the DLL's LUT is built from, which
+comes from the scanner's statistics image rather than from the frame's own
+measured grain.
+
 The very-high band is not matched (48.5 / 36.0 / 28.0 / 13.5 against
 155 / 102 / 66 / 21) and, as section 8 now records, the target is not an
 outlier - it is a real rise that an attenuation-only gain cannot produce.
