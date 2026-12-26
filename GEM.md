@@ -422,10 +422,26 @@ focus off). Band power of the green channel, 2000x2000 crop, radial bands
 | 4 |  53.9e6 | 20% | 18.9e6 | 21% |
 
 The five are separate scans and not pixel-registered, so only the ratio is
-usable; the GEM 1 very-high band reading is above the GEM 0 one and should
-not be over-read. Overall mean and standard deviation barely move (std
-72.3-73.4 counts): the filter targets the fine-grain band, not the tonal
-structure.
+usable. Overall mean and standard deviation barely move (std 72.3-73.4
+counts): the filter targets the fine-grain band, not the tonal structure.
+
+The GEM 1 very-high band reading is *not* an outlier. It reproduces in both
+scanned ladders (gem* and gx*), in all three channels and at three crop
+positions - GEM 1 always puts more energy into 600-1000 cycles than GEM 0
+(green 163%, red 170%, blue 260% at the reference crop). As a continuous
+profile the green-channel ratio is
+
+```
+cycles/2000px  0-50 100-150 200-250 300-350 400-450 500-550 600-650 700-750 800-850 900-950
+GEM 1 / GEM 0  103%   95%     82%     74%     75%     85%    102%    129%    170%    229%
+```
+
+- a minimum around 350-400 cycles followed by a smooth rise. That is not
+  pixel noise and not misregistration (the power spectrum is shift invariant);
+  it is a property of the output. The DLL's own gain is attenuation-only (a
+  bin is multiplied only when the gain is below 1), so whatever raises the top
+  band is either a later stage or the reconstruction, and it is the clearest
+  known difference between the port and Nikon's output.
 
 ## 9. The native implementation in this repo
 
@@ -448,14 +464,28 @@ reproduces Nikon's measured ladder exactly on the hi band:
 
 The four values of `LEVEL_P4` that produce this are
 `{1: 1.678, 2: 1.195, 3: 0.879, 4: 0.322}`. They are the one input still
-calibrated rather than taken from the binary: p4 is what the measurement
-stages produce per block (the histogram curve fit of section 4), and that
-path is not wired into the port yet.
+calibrated rather than taken from the binary: p4 is host-set through
+`SetGrainResidue` (section 9, "Where p4 comes from"), and the host-side table
+that maps the GEM slider to the residue is not in the DLL.
+
+That fit is a **single-channel fit**, not a general match. The same crop
+measured per channel, Nikon against the port:
+
+| GEM | Nikon R | port R | Nikon G | port G | Nikon B | port B |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 68.8 | 72.8 | 79.8 | 79.0 | 90.2 | 69.4 |
+| 2 | 51.4 | 54.3 | 58.4 | 60.0 | 66.9 | 53.6 |
+| 3 | 36.1 | 42.0 | 43.4 | 46.0 | 53.3 | 40.7 |
+| 4 | 14.3 | 21.8 | 17.9 | 20.0 | 24.1 | 16.4 |
+
+Nikon's ladder is ordered R < G < B in attenuation; the port's is ordered
+B < R < G. The blue channel is the largest disagreement (dial 1: 90.2 against
+69.4) and the green the closest - which is expected, because the green channel
+is what `LEVEL_P4` was fitted on.
 
 The very-high band is not matched (48.5 / 36.0 / 28.0 / 13.5 against
-155 / 102 / 66 / 21). An attenuation-only gain cannot raise a band, and the
-GEM 1 vhi reading in the source ladder is itself documented as an outlier, so
-this is recorded rather than chased.
+155 / 102 / 66 / 21) and, as section 8 now records, the target is not an
+outlier - it is a real rise that an attenuation-only gain cannot produce.
 
 ### Verified against the DLL, function for function
 
@@ -507,21 +537,57 @@ into `DAT_1032aea0`). So p4 is host-set; the DLL never derives it from the
 measurement stages. What those stages produce is the density curve, not the
 strength.
 
+**Where the host's residue value enters.** The DLL's init method (the
+vtable+0x20 method, entry 0x10001dd8) copies the 0x11c-byte info block to
+object+0x54, then computes
+
+```
+object+0x194 = 100 - info[0x108]          ; mov 0x15c(%ebp),%dl / mov $0x64,%al / sub
+```
+
+and the core, at 0x1000416a, calls `SetGrainResidue(object+0x194)` when the
+flag at object+0x190 is set. `SetGrainResidue` is at 0x1000db00 (the export
+table: ordinal 0x27), not at 0x100114c0 - that address is
+`GetDRAGProcessInstructions`. So the whole host->p4 path is
+
+```
+info[0x108] (byte, 0..100, "grain reduction")  ->  100 - v  ->  (100 - v) * 0.01  ->  DAT_1032ae40  ->  p4
+```
+
+and p4 is therefore bounded by [0, 1]. The field is filled in the host
+(NikonScan4.ds) by the virtual method that populates the info block before
+`DRAGInit`; the literal slider-to-`info[0x108]` table has not been located in
+the host yet.
+
 The `LEVEL_P4` values in the port (1.678 / 1.195 / 0.879 / 0.322) are the
 slider-to-multiplier mapping fitted at the 2000-px crop. They are not the raw
-0..1 residue: the port's magnitude M is in the VST domain it builds itself, so
-the fitted number carries the domain's scale as well as the residue. The
-residue values Nikon Scan actually sends are not in the DLL.
+0..1 residue - level 1 and 2 exceed 1, which the DLL's p4 cannot do. That is a
+scale statement, not an error: the port's M is in the VST domain it builds
+itself, so the fitted number carries the domain's scale as well as the
+residue. If the level-1 residue is 1.00 then the port's magnitude is 0.596x the
+DLL's, and the implied residues are 1.00 : 0.712 : 0.524 : 0.192 - close to a
+100 / 70 / 50 / 20 % slider. Nothing in the DLL confirms those numbers.
 
 ### Not done
 
-- The per-block p4 from the 500-bin histogram curve fit (section 4). The port
-  uses `LEVEL_P4` per slider step instead.
-- The ROC-side modes.
+- The host-side table: what `info[0x108]` (the byte the DLL turns into the
+  grain residue) is set to for GEM slider 1..4. `NikonScan4.ds` fills the
+  info block through a virtual method before `DRAGInit`; that method's
+  grain field has not been located. Ghidra headless has decompiled the host
+  (3398 functions) but the field is set through a pointer, so the access is
+  not a literal `+0x108` store in the dump.
+- The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
+  the DLL reads it - ROC is not implemented here).
 - The `FUN_1001d090` packed-FFT permutation is documented (section 3) but the
-  port uses a standard real FFT on the 16x16 block.
+  port uses a standard real FFT on the 16x16 block; the two agree in results
+  but the layouts differ.
 - `WEIGHT_RATIO` (the host-supplied spectrum weight) is a parameter, not
-  derived.
+  derived: the DLL takes `ctx+0x10/0x12` from its init argument (object fields
+  0x350/0x354, set from the static job templates) and hands them to
+  `InitDRAGImageProcess`.
+- Whatever raises the top band in Nikon's output (section 8): the DLL's gain
+  cannot, so it is a stage or a reconstruction detail that the port does not
+  have.
 
 ## 10. Reproducing this
 
