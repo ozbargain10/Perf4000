@@ -712,6 +712,27 @@ hi band to ~19% (measured), while Nikon's GEM 3 keeps 46%, which needs an
 amplitude gain of ~0.68. A 1.5-2x difference in |F| moves p3 only slightly
 (it is dominated by `a`), so the gap is in the gain, not in the spectrum scale.
 
+### Live coring capture: the port reproduces the DLL's gain map
+
+`attachdbg9` dumped the coring's input and output blocks during a real Nikon
+Scan preview with Digital GEM set to 3 (slider 3, strength 0.20).  Files:
+`testdata/live_coring_in.bin`, `testdata/live_coring_out.bin` (3672 bytes each).
+
+Layout (from FUN_100136a0's own code): three channels, each 289 complex
+(17x17 centred, DC at index 144); the loop walks only the first 153 entries
+(rows 0..8).  Channel stride is 0x908 bytes = 578 floats.
+
+Measured gain |out|/|in| is real (phase preserved to 1.7e-8), and runs from
+1.0 at the DC row down to ~0.21-0.25 at the band edges.  Running the port's
+mode-6 coring formula on the same live input with strength 0.20 and p3=0.535
+reproduces the DLL's applied gain map to mean absolute difference 0.0034
+(channel B approximated by C, since the 918-float dump covered channel A in
+full and channel B only down to row 9).
+
+That is the first time the coring has been validated against data the DLL
+produced itself, rather than against a synthetic buffer built to match the
+port's own conventions.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
