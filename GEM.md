@@ -511,12 +511,28 @@ Dumped from a live run (`harness/probe85.c`, `testdata/noisetab.bin`,
 the LUT is then linear, slope 0.00139843, LUT[65535] = 83.2411, ctx+0x58 =
 544.152, ctx+0x4c = 0.00183772.
 
-Converting the frame through the dumped LUT and running the port in that
-domain does **not** yet reproduce the ladder — it attenuates everything to
-nothing (hi band 0 % at every strength), because `|A|` in that domain is of
-order 0.05 and the gain follows it down. So one scaling term is still
-unaccounted for, most likely the `s` in `f(v)` (the decompiler lost its x87
-operand at 0x100184c0's `extraout_ST0`). That is the next thing to read.
+The scale `s` is recoverable from the disassembly even though the
+decompiler lost it. At `FUN_100184c0`'s entry the x87 stack is left holding
+`sqrt(0.4 * ctx+0x2c)` (0.4 is the float at 0x10069260), and the loop
+multiplies `round(T[ch][k])` by 0.002004008 (0x10059c84, i.e. 1/499) and by
+that square root:
+
+```
+s = round(T[ch][k]) * (1/499) * sqrt(0.4 * ctx+0x2c)
+```
+
+0.4 and 1/499 are the same two constants as in the histogram bin formula
+above, so `noise(v) * s` is the grain magnitude in the histogram's units and
+`f(v) = 1 / magnitude^2`.
+
+Running the port in that domain with the inverse LUT applied at the end is
+the natural next experiment and it is **not** yet a match: through the
+dumped LUT the port's reduction comes back a no-op (hi band 100 % at every
+strength), most likely because the port's density domain takes its film base
+from the frame's own minimum and the LUT-domain values are three orders of
+magnitude below the pixel range it expects. Wiring the density step to the
+LUT domain, rather than through the port's own density curve, is the next
+piece of work.
 
 Not implemented: the ROC-side modes (sections 1 and 5), the `FUN_1001d090`
 packed-FFT permutation, and the density domain's film-base offset, which is
