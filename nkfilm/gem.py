@@ -115,6 +115,31 @@ def _from_density(d: np.ndarray, white: float) -> np.ndarray:
     return (np.power(10.0, -d) * white).astype(np.float32)
 
 
+def _vst_lut(edges: np.ndarray, curve: np.ndarray, white: float,
+             vmax: int) -> np.ndarray:
+    """FUN_100184c0: the variance-stabilising input LUT.
+
+    The DLL replaces every sample with ``LUT[v]`` before the block is
+    transformed (FUN_100167c0), and with the inverse afterwards.  The LUT is
+    the integral of the reciprocal grain variance in value units:
+
+        LUT[0] = 0
+        LUT[v] = LUT[v-1] + 0.5*(f(v-1) + f(v)),   f(v) = 1 / sigma_v(v)^2
+
+    which is what makes the grain variance constant across the tone range
+    (a variance-stabilising transform), so one coring threshold suits every
+    density.  ``sigma_v(v)`` is the measured density grain curve carried into
+    value units: sigma_v = sigma_d * v * ln(10).
+    """
+    ctr = 0.5 * (edges[:-1] + edges[1:])
+    v = np.arange(1, vmax + 1, dtype=np.float64)
+    dv = -np.log10(np.maximum(v, 1.0) / white)
+    sd = np.interp(dv, ctr, curve)
+    sv = sd * v * np.log(10.0)
+    f = np.where(sv > 1e-9, 1.0 / (sv ** 2), 0.0)
+    return np.concatenate([[0.0], np.cumsum(f)]).astype(np.float32)
+
+
 def _smooth_reference(d: np.ndarray, factor: int = 4) -> np.ndarray:
     """Stage 6: "create normalized, downsized, median filtered image".
 
@@ -690,12 +715,19 @@ def grain_class(ratio: float) -> int:
 
 # ---------------------------------------------------------------------- api
 
-def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
+def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
+               domain: str = "density") -> tuple[np.ndarray, dict]:
     """Apply GEM at ``level`` (0..4) to an RGB frame, per channel.
 
     Works on the native dtype of ``rgb`` (uint8 or uint16) and returns the
     same dtype.  Channel order is assumed RGB, matching the rest of nkscan.
+
+    ``domain`` chooses the working space the blocks are transformed in:
+    ``"density"`` (default, the port's own curve) or ``"vst"`` (the DLL's
+    variance-stabilising LUT of FUN_100184c0, see ``_vst_lut``).
     """
+    if domain not in ("density", "vst"):
+        raise ValueError(f"unknown domain {domain!r}")
     if rgb.ndim != 3 or rgb.shape[2] < 3:
         raise ValueError(f"expected HxWx3 RGB, got {rgb.shape}")
     level = float(level)
@@ -720,6 +752,7 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
     # Per-channel measurement first: density, stage-6 reference, grain curve,
     # noise PSD.  The DLL measures every channel before it reduces any.
     dens = np.empty((3,) + rgb.shape[:2], dtype=np.float32)
+    luts = []
     psds = []
     sigmas = []
     for c in range(3):
@@ -727,6 +760,16 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
         d = _to_density(plane, white)
         ref = _smooth_reference(d)
         edges, curve = measure_grain_strength(d, ref)
+        if domain == "vst":
+            # the DLL's input transform: sample -> LUT[sample], built from
+            # the grain curve just measured, and undone after the reduction
+            vmax = int(min(plane.max(), 65535.0)) + 1
+            lut = _vst_lut(edges, curve, white, vmax)
+            d = lut[np.clip(plane, 0, vmax - 1).astype(np.int32)]
+            ref = _smooth_reference(d)
+            luts.append((lut, vmax))
+        else:
+            luts.append(None)
         info["channels"]["RGB"[c]] = {
             "sigma_density": float(np.median(curve)),
             "sigma_min": float(curve.min()), "sigma_max": float(curve.max()),
@@ -794,6 +837,10 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
         res = (_fold(rec_out[c]) + _fold(mout[c])) / den
         res = res[HOP:HOP + h, HOP:HOP + w]
         got = _from_density(res.astype(np.float32), white)
+        if luts[c] is not None:
+            lut, vmax = luts[c]
+            got = np.interp(res.astype(np.float32), lut,
+                            np.arange(vmax + 1, dtype=np.float32))
         if rgb.dtype == np.uint8:
             out[:, :, c] = np.clip(np.rint(got), 0, 255).astype(np.uint8)
         elif rgb.dtype == np.uint16:

@@ -454,6 +454,163 @@ That makes the mode-6 `a` coefficient a blend rather than a constant:
     a = s*10*0.36 + (1 - s*10)*0.125      for s < 0.1
     a = 0.36                              otherwise
 
+### The domain is the input LUT, and it is the missing piece
+
+`FUN_100167c0` replaces every 16-bit sample with `LUT[ch][v]` before the block
+is transformed; `FUN_10013f40` is only a copy.  The LUT is built by
+`FUN_100184c0` as the integral of the reciprocal grain variance in value units
+(a variance-stabilising transform):
+
+    LUT[0] = 0
+    LUT[v] = LUT[v-1] + 0.5*(f(v-1) + f(v)),    f(v) = 1 / (noise(v)*s)^2
+
+with `noise(v)` a 256-entry per-channel table (0x10327860, read by
+`FUN_100176b0`) and `s = round(T[ch][k]) * (1/499) * sqrt(0.4*ctx+0x2c)`.
+`_DAT_10059bd4` = 1/256 is only the block-mean divisor in `FUN_10012850`;
+nothing else scales the spectrum between the LUT and the coring.
+
+Measured on the 400-px crop, green channel, band 100..300 cycles:
+
+    domain                  s=1.0  s=0.75  s=0.5   s=0.25  s=0.0
+    density (the old port)  100.0   84.6    73.7    67.2   122.3
+    DLL's LUT (slope 0.00127)100.0  76.4    58.6    46.7    40.6
+    native VST LUT           100.0  79.5    65.9    58.8    63.2
+    linear 0.763*v (wrong)   100.0 100.0   100.0   100.0    99.9
+
+The DLL's LUT for this scan is nearly linear (its noise table is flat at 184),
+and in that domain the ladder lands on Nikon's within a few points:
+
+    GEM 1: 76.4 (target 79)   GEM 2: 58.6 (60)
+    GEM 3: 46.7 (46)          GEM 4: 40.6 (20)
+
+GEM 4 still does not reach 20: at strength 0 the `a` blend gives p3 = 0.1875
+and the gain can only fall to that floor.
+
+The earlier `0.763*v` guess was 800x too large because the LUT is indexed by
+value and tops out at 83, not 49150 - in that domain the coring is a no-op.
+
+`nkfilm/gem.py` now builds the native VST LUT (`_vst_lut`) and takes
+`domain="vst"` in `reduce_rgb` and `--domain vst` on the CLI.  The density
+default is unchanged so existing tests and outputs keep working.
+
+## 6. Measured behaviour
+
+A GEM ladder was scanned on a real frame (Nikon Scan 4.0.3, LS-4000, 4000 dpi
+8-bit RGB, 5959x3946, ROC fixed at 5, slider 0..4, auto exposure and auto
+focus off). Band power of the green channel, 2000x2000 crop, radial bands
+200-600 and 600-1000 cycles per crop:
+
+| GEM | hi power | vs GEM 0 | vhi power | vs GEM 0 |
+|---:|---:|---:|---:|---:|
+| 0 | 268.7e6 | 100% | 88.6e6 | 100% |
+| 1 | 213.0e6 | 79% | 137.6e6 | 155% |
+| 2 | 160.4e6 | 60% | 90.6e6 | 102% |
+| 3 | 123.5e6 | 46% | 58.3e6 | 66% |
+| 4 |  53.9e6 | 20% | 18.9e6 | 21% |
+
+The five are separate scans and not pixel-registered, so only the ratio is
+usable; the GEM 1 very-high band reading is above the GEM 0 one and should
+not be over-read. Overall mean and standard deviation barely move (std
+72.3-73.4 counts): the filter targets the fine-grain band, not the tonal
+structure.
+
+## 7. Reproducing this
+
+- Unpacked install: `unshield` on the retail ISO, `Twain_Source/DRAGNKL1.dll`.
+- Decompile: Ghidra 11.3.2 headless, `-import` the DLL, run
+  `DumpDecomp.java` (dumps all 624 functions to one C file). No symbols, no
+  PDB, but the jump table at 0x10011438 and the descriptor names make the
+  interpreter trivial to navigate.
+- Runtime: Wine 32-bit prefix on Linux loads the DLL for real; the harness
+  calls `DRAGNew(2)`, `DRAGInit`, `DRAGBegin`, then loops
+  `DRAGProcess` / `DRAGComplete` and finishes with `DRAGEnd(obj, &err)`.
+  This is how the descriptors in section 2 were read out of a live run.
+- The measured ladder: five scans through the Windows-only Nikon Scan 4 GUI,
+  which is the only way to get a GEM-0..4 ladder from the real product.
+
+
+### The weight either side of the coring
+
+The 0x0a opcode runs (DRAGCore, case '\n'):
+
+```
+FUN_10013f40    forward FFT of the block
+FUN_100167c0    unpack to the 17x17 centred grid
+FUN_10012850    magnitudes and phases
+FUN_10016dd0  x DAT_1032c188      scale the complex spectrum
+FUN_10013dd0    the coring (FUN_100136a0 for GEM)
+FUN_10016dd0  x DAT_1032cf14      scale back
+FUN_10012ad0    repack, inverse FFT
+```
+
+`FUN_10016dd0` is an elementwise multiply: `spec[k] *= w[k]` for 289
+bins per channel.  The two tables are context fields, not symbols with
+their own storage: `DAT_1032c188 = ctx + 0xe28` and `DAT_1032cf14 =
+ctx + 0x1bb4` (ctx = the 0x1032b360 block), which is why neither is ever
+written under its own name.  `FUN_100185f0` fills the first and
+`FUN_100186c0` the second, the latter as `1/w` for every bin except DC
+(which it leaves at 0).
+
+The rule, read from the code and then confirmed by calling `FUN_100185f0`
+directly under Wine and dumping the result (probe81/probe82):
+
+    w[k] = max(ratio * noise[k], 1.0)         ratio = ctx+0x12 / ctx+0x10
+
+checked exactly over all 867 bins at ratio 1 (max error 0.0) and at
+ratio 0.5, where every bin falls back to 1.0.
+
+`noise` is `FUN_100184c0`'s, and it is not the frame's PSD.  The disassembly
+gives `noise[k] = ST1 / max((u_k * C * sqrt(...))^2, floor)` with the two
+x87 operands the decompiler calls extraout_ST0/ST1; ST1 turns out to be the
+same quantity for the reference bin.  So
+
+    noise[k] = (u[0] / u[k])^2        u[k] = round(T[ch][perm[k]])
+
+with `T` the 3x289 table at 0x100bf520 (written at 0x10018340 by scanning
+the 500-entry per-bin measurement, i.e. the histogram bin index of the
+grain magnitude in each bin) and `perm` the 289-entry index permutation at
+0x1005dd78.  Verified against the live ctx dump: max error 5e-8 over all
+867 bins, i.e. float rounding.  Over the 17x17 centred grid that is simply
+the reciprocal square of the measured magnitude, referenced to flat index
+0 -- not the power-spectrum shape.
+
+`ratio` is set outside the DLL: `InitDRAGImageProcess` copies it from its
+argument struct at +0x10, and the harness leaves it at 0, which makes w = 1
+for every bin.  It is not derivable from the DLL alone.
+
+Implemented in `native/gem.py` as `WEIGHT_RATIO` (default 0.0, which makes
+w = 1 and the stage a no-op), with `noise` built by that rule from
+`measure_noise_psd` (`_psd_centred` puts it on the 17x17 grid).  Swept at
+the 500-px crop: 82.0 / 69.5 / 62.3 / 82.6 at ratio 1, 90.7 / 83.2 / 77.6 /
+63.9 at ratio 6.  The stage is real and moves the ladder, but since the
+ratio itself comes from the host, it cannot be the whole story of the
+79 / 60 / 46 / 20 fit.
+
+
+
+### Where the strength comes from
+
+`FUN_10013dd0` is not the descriptor dispatcher: its argument is the **mode**
+block `0x1032ae20`, and the word it switches on is the mode (4,5,0xb,6,7,8,
+0xc,0xd,0xe,0xa,0x11,0x12 all take `FUN_100136a0`; everything else takes the
+`FUN_10012da0` family). The 4th argument it passes is `*(float*)(mode+0x20)`
+= **0x1032ae40**, which the exported `SetGrainResidue` writes as
+`(n & 0xff) * 0.01` (0..2.55). So strength is the "grain residue" the host
+sets; nothing in the DLL chooses it.
+
+The 0x0a opcode runs, in order: `FUN_10013f40` (forward FFT) -> `FUN_100167c0`
+(input LUT) -> `FUN_10012850` (unpack to magnitudes) -> `FUN_10016dd0`
+(multiply by w) -> `FUN_10013dd0` (coring) -> `FUN_10016dd0` (divide by w) ->
+`FUN_10012ad0` (rebuild) -> `FUN_10013f90` (inverse FFT) -> `FUN_10018780`.
+
+The constants are **doubles**, which is why reading them as floats returned 0
+or 1e-8: 0.125 (0x10059b30), 0.5 (b38), 0.25 (b40), 3 (b48), 1.0 (b50),
+1.2 (0x10059c08), 10 (0x10059c20), 0.1 (0x10059c28), 0.01 (0x10059b58).
+That makes the mode-6 `a` coefficient a blend rather than a constant:
+
+    a = s*10*0.36 + (1 - s*10)*0.125      for s < 0.1
+    a = 0.36                              otherwise
+
 ### The domain matters more than the strength
 
 The coring is validated against the DLL on its own vectors, so any remaining

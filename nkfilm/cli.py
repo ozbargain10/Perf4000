@@ -1049,7 +1049,8 @@ def cmd_gem(args):
     if rgb.ndim != 3 or rgb.shape[2] < 3:
         print(f"expected an RGB TIFF, got {rgb.shape}", file=sys.stderr)
         return 2
-    out_arr, info = gem.reduce_rgb(rgb[:, :, :3], args.level)
+    out_arr, info = gem.reduce_rgb(rgb[:, :, :3], args.level,
+                                  domain=args.domain)
     out = Path(args.out) if args.out else Path(
         str(args.rgb).rsplit(".", 1)[0] + "_GEM.tif")
     if out_arr.dtype == np.uint8:
@@ -1346,6 +1347,9 @@ def build_parser():
                    help="GEM slider 0..4 (0 = no change, 4 = strongest)")
     p.add_argument("--out", default=None)
     p.add_argument("--dpi", type=int, default=4000)
+    p.add_argument("--domain", choices=("density", "vst"), default="density",
+                   help="working space for the blocks: the port's density "
+                        "curve, or the DLL's variance-stabilising LUT")
     p.set_defaults(func=cmd_gem)
 
     p = sub.add_parser("roll", help="roll manifests")
