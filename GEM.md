@@ -575,7 +575,17 @@ DLL's, and the implied residues are 1.00 : 0.712 : 0.524 : 0.192 - close to a
   info block through a virtual method before `DRAGInit`; that method's
   grain field has not been located. Ghidra headless has decompiled the host
   (3398 functions) but the field is set through a pointer, so the access is
-  not a literal `+0x108` store in the dump.
+  not a literal `+0x108` store in the dump. The block is built in
+  `FUN_10019140` at 0x48(%esp) (size 0x11c at +0, 1 at +8, 0x10 at +12,
+  callbacks at +0x20/+0x28) and handed to the caller's vtable slot 0 at
+  0x1001957c (`mov (%esi),%eax; call *(%eax)`); nothing in that function
+  writes block+0x108 (stack 0x150), so the write is inside the callee. No
+  pointer to `FUN_10019140` or its two thunks (0x10019fd0, 0x1001a010) exists
+  in the file, so the class vtable cannot be located by scan, and the object
+  itself is `*(this+0x20)` of the DRAG control object created at runtime.
+  `NikonScan4.ds` imports DRAGInit/Begin/Process/End/... but not
+  `SetGrainResidue`, so `info[0x108]` is indeed the only host channel into the
+  residue.
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
   the DLL reads it - ROC is not implemented here).
 - The `FUN_1001d090` packed-FFT permutation is documented (section 3) but the
