@@ -489,6 +489,30 @@ Hermitian symmetry by conjugation after the call (`FUN_10013dd0`'s
 `puVar3[1] = -(float)puVar2[1]` copy loop); the gain map has to be mirrored
 the same way, row 8+k = row 8-k.
 
+### Where p4 comes from
+
+The gain's amplitude argument is on the stack, so the decompiler shows the
+call bare. The disassembly at 0x10013eb2 gives it:
+
+```
+mov 0x20(%ebp), %eax          ; ebp = &DAT_1032ae20 (mode block)
+... push %eax as the 3rd argument
+call 0x10013520
+```
+
+That is the same float the other family uses as its floor: `DAT_1032ae40`, the
+grain-residue global written by `SetGrainResidue` as `(param & 0xff) * 0.01`
+(for mode 0x12 it instead writes `((100 - clamp(param,99)) * 0.01)^2 * 10`
+into `DAT_1032aea0`). So p4 is host-set; the DLL never derives it from the
+measurement stages. What those stages produce is the density curve, not the
+strength.
+
+The `LEVEL_P4` values in the port (1.678 / 1.195 / 0.879 / 0.322) are the
+slider-to-multiplier mapping fitted at the 2000-px crop. They are not the raw
+0..1 residue: the port's magnitude M is in the VST domain it builds itself, so
+the fitted number carries the domain's scale as well as the residue. The
+residue values Nikon Scan actually sends are not in the DLL.
+
 ### Not done
 
 - The per-block p4 from the 500-bin histogram curve fit (section 4). The port
