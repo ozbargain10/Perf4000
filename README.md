@@ -88,6 +88,7 @@ together on one exposure) or `unlock` (forced apart).
 | `auto --plan PLAN [...]` | preview + measure + scan + eject in one go |
 | `check TIFF` | measure margins on a finished TIFF |
 | `ice --rgb RGB.tif --ir IR.tif [--out OUT.tif]` | dust removal from the IR plane → `<stem>_ICE.tif` |
+| `gem --rgb RGB.tif [--level 0..4] [--out OUT.tif]` | Digital-GEM-style grain reduction, per channel → `<stem>_GEM.tif`; see `GEM.md` |
 | `roll list\|show\|remeasure\|adopt [roll]` | roll manifests: strips, frame numbers, file paths |
 | `eject` | eject the loaded strip |
 | `calibrate` | re-measure the shading correction, as Nikon Scan's Calibrate button does; needs an empty unit (no film, no holder) and takes up to ~2 minutes. Run it if scans show bands after the unit has been on a long time |
@@ -236,6 +237,7 @@ nkfilm/
   exposure.py   clip guard (exposure multiplier from measured clipping)
   hdr.py        bracket + align + fuse for --hdr
   ice.py        our IR dust removal (mask + inpaint), calibration
+  gem.py        Digital-GEM-style grain reduction (see GEM.md)
   outputs.py    TIFF/DNG writers, targets, compression map, XMP, sidecar, atomic write
   qc.py         stopped-transport smear and focus detail checks, SHA-256 digests
   writer.py     OutputWriter: the background save thread

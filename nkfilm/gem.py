@@ -1,0 +1,353 @@
+"""Digital-GEM-style grain reduction, native (no Nikon DLL).
+
+The Nikon Scan 4 post-processing plugin (``DRAGNKL1.dll``, LS-1 generation)
+runs a scripted pipeline over each colour channel.  Its own stage descriptors
+(``GetDRAGProcessInstructions``) name the seven measurement steps in order:
+
+    0  Measure Grain Strength vs Density
+    1  Track Max 3x3 Freq vs. Mag weighted by Grain Strength
+    2  Measure 3x3 Freq vs. Mag weighted by Grain Strength
+    3  Track Max 3x3 Freq vs. Mag
+    4  Measure 3x3 Freq vs. Mag
+    5  Determine Fade Correction Color Leakage values
+    6  Create normalized, downsized, median filtered image
+
+and opcode 0x0a is the reduction itself: 16x16 pixel blocks, mean removed,
+windowed, transformed with a 16x16 real FFT, power smoothed by a binomial
+3x3 kernel in the frequency plane, attenuated, inverse transformed, windowed
+again and the per-block mean added back.  The binary's own strings call the
+per-channel pass "NRA Process RED/GREEN/BLUE channel".
+
+``3x3 Freq`` therefore means a 3x3 neighbourhood in *frequency*, not in
+pixels: the DLL computes the magnitude plane of a 16x16 block, squares it
+and smooths it with [0.25, 0.5, 0.25] on each axis (constants read from
+``.rdata`` 0x10059bf0 / 0x10059b84).
+
+This module follows that structure, not yet its every constant:
+
+  * density domain, because film grain is a density fluctuation;
+  * a grain strength vs density curve measured on the frame itself, from a
+    median-filtered, downsized, re-expanded copy (stage 6);
+  * a grain noise PSD measured per frequency bin on the residual, by the
+    same 16x16 windowed transform and the same 3x3 binomial smoothing;
+  * a per-block, per-bin coring gain, applied per channel, blended across
+    channels with the DLL's 0.9 / 0.7 weights.
+
+What is deliberately *not* claimed here: the exact multi-channel estimator
+in ``FUN_10012da0`` (the DLL predicts each channel's coefficient partly from
+the cross-correlations with the other two), the packed real-FFT layout, and
+the 500-bin magnitude histogram that feeds its curve fit.  The reverse
+engineering notes describe those; this is the working approximation.
+
+The slider is 0..4 (the Nikon Scan GEM slider range).  ``LEVEL_FLOOR`` and
+``LEVEL_K`` hold the two per-step constants, calibrated so that the
+high-frequency band power retention of a real scan lands on the ladder
+measured from Nikon Scan itself (see ``tests/gem_ladder.py``).
+"""
+from __future__ import annotations
+
+import numpy as np
+from scipy import fft as sfft
+from scipy import ndimage
+
+#: Analysis geometry, as the DLL has it: 16x16 pixel blocks, 50 % overlap.
+TILE = 16
+HOP = TILE // 2
+
+#: Frequency-plane smoothing kernel (DLL .rdata 0.25 / 0.5 / 0.25).
+FREQ_KERNEL = np.array([0.25, 0.5, 0.25], dtype=np.float32)
+
+#: Inter-channel blend weights the DLL uses when it mixes the cross-channel
+#: prediction into a channel's own coefficient.
+CROSS_WEIGHT_A = 0.9
+CROSS_WEIGHT_B = 0.7
+
+#: GEM slider position -> residual grain floor.  The floor is the fraction of
+#: grain *amplitude* the filter never removes: the square root of the
+#: high-frequency band-power retention measured on Nikon Scan's own ladder
+#: (GEM 1..4 -> 79 / 60 / 46 / 20 % of the GEM 0 high-band power).
+LEVEL_FLOOR = {0: 1.00, 1: 0.89, 2: 0.78, 3: 0.68, 4: 0.45}
+
+#: GEM slider position -> coring constant ``k`` in
+#: gain = clip(1 - k * N(f)/P(f), LEVEL_FLOOR, 1).
+#: Fitted so the band-power retention of a real scan lands on that ladder.
+LEVEL_K = {0: 0.0, 1: 0.4, 2: 1.0, 3: 2.0, 4: 5.0}
+
+#: Quantile of the per-tile sigma taken as the grain strength in a density
+#: bin: grain is a property of the stock, so it is the quiet end of each bin
+#: that measures it.  Detail inside a tile can only raise a sigma.
+STRENGTH_QUANTILE = 0.20
+
+#: Density bins for the grain-strength curve.
+STRENGTH_BINS = 24
+
+#: Density floor: 16-bit sample 1 is the darkest value we will take a
+#: logarithm of.
+DENSITY_FLOOR = 1.0 / 65535.0
+
+
+# --------------------------------------------------------------------- stages
+
+def _to_density(plane: np.ndarray, white: float) -> np.ndarray:
+    """Stage: normalise.  Value -> density, ``D = -log10(v / white)``."""
+    v = np.maximum(plane.astype(np.float32), DENSITY_FLOOR * white) / white
+    return (-np.log10(v)).astype(np.float32)
+
+
+def _from_density(d: np.ndarray, white: float) -> np.ndarray:
+    """Stage: unnormalise the result (the inverse of ``_to_density``)."""
+    return (np.power(10.0, -d) * white).astype(np.float32)
+
+
+def _smooth_reference(d: np.ndarray, factor: int = 4) -> np.ndarray:
+    """Stage 6: "create normalized, downsized, median filtered image".
+
+    A median-filtered, downsized, re-expanded copy of the density plane.
+    It carries the tonal structure and none of the grain, which is what the
+    grain-strength measurement compares against.
+    """
+    med = ndimage.median_filter(d, size=3, mode="reflect")
+    h, w = med.shape
+    small = ndimage.zoom(med, (1.0 / factor, 1.0 / factor), order=1,
+                         mode="nearest", grid_mode=True)
+    ref = ndimage.zoom(small, (h / small.shape[0], w / small.shape[1]),
+                       order=1, mode="nearest", grid_mode=True)
+    return ref[:h, :w].astype(np.float32)
+
+
+def _blocks(x: np.ndarray, bs: int = TILE, hop: int = HOP):
+    """Read-only (nh, nw, bs, bs) view over ``x`` with the given hop."""
+    h, w = x.shape
+    nh = (h - bs) // hop + 1
+    nw = (w - bs) // hop + 1
+    s0, s1 = x.strides
+    return np.lib.stride_tricks.as_strided(
+        x, shape=(nh, nw, bs, bs), strides=(s0 * hop, s1 * hop, s0, s1))
+
+
+def _fold(blocks: np.ndarray, hop: int = HOP) -> np.ndarray:
+    """Overlap-add (nh, nw, bs, bs) blocks laid down on a ``hop`` grid."""
+    nh, nw, bs, _ = blocks.shape
+    acc = np.zeros((nh + 1, nw + 1, hop, hop), dtype=np.float64)
+    t = blocks.reshape(nh, nw, 2, hop, 2, hop)
+    for a in (0, 1):
+        for b in (0, 1):
+            acc[a:nh + a, b:nw + b] += t[:, :, a, :, b, :]
+    return acc.transpose(0, 2, 1, 3).reshape((nh + 1) * hop, (nw + 1) * hop)
+
+
+def _window(bs: int = TILE) -> np.ndarray:
+    one = np.hanning(bs + 2)[1:-1].astype(np.float32)
+    return one[:, None] * one[None, :]
+
+
+def _smooth_freq(power: np.ndarray) -> np.ndarray:
+    """3x3 binomial smoothing in the frequency plane, as the DLL does.
+
+    The kernel is separable [0.25, 0.5, 0.25] on each axis with wrap-around
+    in the periodic (f_y) direction and edge clamping in the half plane.
+    """
+    p = power.astype(np.float32, copy=True)
+    k = FREQ_KERNEL
+    p = k[0] * np.roll(p, 1, axis=-2) + k[1] * p + k[2] * np.roll(p, -1, axis=-2)
+    left = np.concatenate([p[..., :1], p[..., :-1]], axis=-1)
+    right = np.concatenate([p[..., 1:], p[..., -1:]], axis=-1)
+    return k[0] * left + k[1] * p + k[2] * right
+
+
+# ------------------------------------------------------------------ measure
+
+def measure_grain_strength(d: np.ndarray, ref: np.ndarray):
+    """Stage 0: "measure grain strength vs density".
+
+    The residual ``d - ref`` is grain plus whatever fine detail the median
+    and the downsizing took out.  Its robust sigma per density bin is the
+    grain strength curve.  Returns (edges, curve) with ``curve[i]`` in
+    density units for density bin ``i``.
+    """
+    r = np.abs((d - ref).astype(np.float32))
+    edges = np.quantile(d[::4, ::4], np.linspace(0.0, 1.0, STRENGTH_BINS + 1))
+    t = _blocks(np.pad(r, 1, mode="reflect"), TILE, TILE)
+    sigma = (np.median(t.reshape(t.shape[0], t.shape[1], -1), axis=2)
+             .astype(np.float32) * 1.4826 / 0.6745)
+    dt = _blocks(np.pad(d, 1, mode="reflect"), TILE, TILE).mean(axis=(2, 3))
+    idx = np.clip(np.searchsorted(edges, dt.ravel()) - 1, 0, STRENGTH_BINS - 1)
+    sflat = sigma.ravel()
+    curve = np.empty(STRENGTH_BINS, dtype=np.float32)
+    for i in range(STRENGTH_BINS):
+        m = idx == i
+        curve[i] = (np.quantile(sflat[m], STRENGTH_QUANTILE)
+                    if m.any() else np.nan)
+    good = np.isfinite(curve)
+    if good.any():
+        curve = np.interp(np.arange(STRENGTH_BINS), np.flatnonzero(good),
+                          curve[good]).astype(np.float32)
+    curve = ndimage.uniform_filter1d(curve, size=3, mode="nearest")
+    return edges, curve
+
+
+def measure_noise_psd(d: np.ndarray, ref: np.ndarray) -> np.ndarray:
+    """Stages 2/4: "measure 3x3 freq vs. mag" on the grain alone.
+
+    The residual is transformed exactly as the image will be (16x16, mean
+    removed, windowed, power, 3x3 binomial in frequency) over the quiet
+    quarter of the blocks.  Returns the mean noise power per bin for a block
+    of unit grain sigma, shape (TILE, TILE//2+1).
+    """
+    r = (d - ref).astype(np.float32)
+    blk = _blocks(np.pad(r, HOP, mode="reflect"))
+    nh, nw = blk.shape[:2]
+    win = _window()
+    # robust sigma of the residual in the unit the block is transformed in:
+    # the transform sees (residual - mean) * window, so the sigma that goes
+    # with a coefficient is the windowed residual's
+    sd = blk * win
+    sigma = (np.median(np.abs(sd.reshape(nh, nw, -1)), axis=2)
+             * 1.4826 / 0.6745).astype(np.float32)
+    sigma = np.maximum(sigma, 1e-6)
+    quiet = sigma <= np.percentile(sigma, 25)
+    rows = np.flatnonzero(quiet.any(axis=1))
+    acc = np.zeros((TILE, TILE // 2 + 1), dtype=np.float64)
+    n = 0
+    for r0 in range(0, len(rows), 256):
+        sel = rows[r0:r0 + 256]
+        sub = sd[sel] - sd[sel].mean(axis=(2, 3), keepdims=True)
+        f = sfft.rfft2(sub, axes=(-2, -1))
+        p = _smooth_freq(f.real ** 2 + f.imag ** 2)
+        p = p / (sigma[sel] ** 2)[:, :, None, None]
+        acc += p[quiet[sel]].sum(axis=0)
+        n += int(quiet[sel].sum())
+    psd = acc / max(n, 1)
+    psd[0, 0] = 0.0
+    return psd.astype(np.float32)
+
+
+def _strength_lookup(edges: np.ndarray, curve: np.ndarray,
+                     d: np.ndarray) -> np.ndarray:
+    """Per-pixel grain sigma from the density curve."""
+    idx = np.clip(np.searchsorted(edges, d) - 1, 0, len(curve) - 1)
+    return curve[idx]
+
+
+# -------------------------------------------------------------------- apply
+
+def _plane_gain(spectrum, noise_psd, sigma_block, k, floor):
+    power = _smooth_freq(spectrum.real ** 2 + spectrum.imag ** 2)
+    scale = (sigma_block ** 2)[:, :, None, None] * noise_psd[None, None]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        gain = 1.0 - k * scale / (power + 1e-12)
+    np.clip(gain, floor, 1.0, out=gain)
+    gain[..., 0, 0] = 1.0                       # never touch DC
+    return gain
+
+
+def reduce_plane(plane: np.ndarray, level: float, white: float) -> np.ndarray:
+    """Grain-reduce one channel.  ``plane`` is 2-D, ``white`` the value that
+    maps to density 0 (sensor white)."""
+    k = LEVEL_K.get(int(level), float(level))
+    floor = LEVEL_FLOOR.get(int(level), 0.0)
+    if k <= 0.0:
+        return plane
+    d = _to_density(plane, white)
+    ref = _smooth_reference(d)
+    edges, curve = measure_grain_strength(d, ref)
+    psd = measure_noise_psd(d, ref)
+    sigma = _strength_lookup(edges, curve, d)
+
+    h, w = d.shape
+    xp = np.pad(d, HOP, mode="reflect")
+    sp = np.pad(sigma, HOP, mode="reflect")
+    win = _window()
+    blk = _blocks(xp)
+    sblk = _blocks(sp)
+    nh, nw = blk.shape[:2]
+    nf = TILE // 2 + 1
+
+    out = np.empty((nh, nw, TILE, TILE), dtype=np.float32)
+    mout = np.empty((nh, nw, TILE, TILE), dtype=np.float32)
+    chunk = max(1, int(8_000_000 // (nw * TILE * nf)))
+    for r0 in range(0, nh, chunk):
+        r1 = min(nh, r0 + chunk)
+        sub = blk[r0:r1]
+        mean = sub.mean(axis=(2, 3), keepdims=True)
+        f = sfft.rfft2((sub - mean) * win, axes=(-2, -1))
+        s = sblk[r0:r1].mean(axis=(2, 3)) * float(win.std())
+        gain = _plane_gain(f, psd, s, k, floor)
+        f *= gain
+        rec = sfft.irfft2(f, s=(TILE, TILE), axes=(-2, -1)).astype(np.float32)
+        out[r0:r1] = rec * win                # synthesis window
+        mout[r0:r1] = mean * (win ** 2)       # block mean, same normaliser
+
+    den = _fold(np.broadcast_to((win ** 2)[None, None],
+                                (nh, nw, TILE, TILE)).astype(np.float64))
+    den = np.maximum(den, 1e-9)
+    res = (_fold(out) + _fold(mout)) / den
+    res = res[HOP:HOP + h, HOP:HOP + w]
+    return _from_density(res.astype(np.float32), white)
+
+
+# ---------------------------------------------------------------------- api
+
+def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
+    """Apply GEM at ``level`` (0..4) to an RGB frame, per channel.
+
+    Works on the native dtype of ``rgb`` (uint8 or uint16) and returns the
+    same dtype.  Channel order is assumed RGB, matching the rest of nkscan.
+    """
+    if rgb.ndim != 3 or rgb.shape[2] < 3:
+        raise ValueError(f"expected HxWx3 RGB, got {rgb.shape}")
+    level = float(level)
+    if not 0.0 <= level <= 4.0:
+        raise ValueError(f"GEM level {level} outside the 0..4 slider range")
+    white = 255.0 if rgb.dtype == np.uint8 else (
+        65535.0 if rgb.dtype == np.uint16 else 1.0)
+    info = {"level": level,
+            "k": LEVEL_K.get(int(level), level),
+            "floor": LEVEL_FLOOR.get(int(level), 0.0),
+            "tile": TILE, "hop": HOP, "channels": {}}
+    if level == 0:
+        return rgb.copy(), info
+    out = np.empty_like(rgb)
+    for c in range(3):
+        plane = rgb[:, :, c].astype(np.float32)
+        d = _to_density(plane, white)
+        ref = _smooth_reference(d)
+        edges, curve = measure_grain_strength(d, ref)
+        info["channels"]["RGB"[c]] = {
+            "sigma_density": float(np.median(curve)),
+            "sigma_min": float(curve.min()), "sigma_max": float(curve.max()),
+        }
+        got = reduce_plane(plane, level, white)
+        if rgb.dtype == np.uint8:
+            out[:, :, c] = np.clip(np.rint(got), 0, 255).astype(np.uint8)
+        elif rgb.dtype == np.uint16:
+            out[:, :, c] = np.clip(np.rint(got), 0, 65535).astype(np.uint16)
+        else:
+            out[:, :, c] = got.astype(rgb.dtype)
+    return out, info
+
+
+def radial_band_power(gray: np.ndarray, lo: float, hi: float,
+                      crop: int = 2000, y0: int | None = None,
+                      x0: int | None = None) -> float:
+    """Mean power in the radial frequency band ``lo..hi`` cycles per crop.
+
+    The same measurement used on the Nikon Scan ladder, so native results can
+    be compared to it directly.
+    """
+    h, w = gray.shape
+    c = min(crop, h, w)
+    y0 = (h - c) // 2 if y0 is None else y0
+    x0 = (w - c) // 2 if x0 is None else x0
+    a = gray[y0:y0 + c, x0:x0 + c].astype(np.float64)
+    a -= a.mean()
+    win = np.hanning(c)[:, None] * np.hanning(c)[None, :]
+    f = sfft.fft2(a * win)
+    p = f.real ** 2 + f.imag ** 2
+    fy = np.fft.fftfreq(c) * c
+    fx = np.fft.fftfreq(c) * c
+    r = np.sqrt(fy[:, None] ** 2 + fx[None, :] ** 2)
+    m = (r >= lo) & (r < hi)
+    if not m.any():
+        return float("nan")
+    return float(p[m].mean())

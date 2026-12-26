@@ -255,5 +255,13 @@ def ice(rgb, ir, out=None, frac=None, leakage=None, device=None):
     return run_cli(argv, device)
 
 
+def gem(rgb, level=2.0, out=None, dpi=4000, device=None):
+    argv = ["gem", "--rgb", str(rgb), "--level", str(level)]
+    if out:
+        argv += ["--out", str(out)]
+    argv += ["--dpi", str(dpi)]
+    return run_cli(argv, device)
+
+
 def read_plan(plan_path):
     return json.loads(Path(plan_path).read_text())

@@ -7,6 +7,7 @@
   scan     Scan frames from a plan to 16-bit TIFF (per-frame offsets, resume).
   check    Measure margins on an existing TIFF.
   ice      Dust removal from the saved IR plane, written to <stem>_ICE.tif.
+  gem      Digital-GEM-style grain reduction on a saved frame, to <stem>_GEM.tif.
   roll     Roll manifests: list / show / adopt / remeasure.
   gui      The GTK application.
 """
@@ -22,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ice, measure, outputs, progress, qc, rolls, safety, session, writer as writer_mod
+from . import ice, gem, measure, outputs, progress, qc, rolls, safety, session, writer as writer_mod
 
 DEFAULT_ROOT = Path.home() / "Pictures"
 DUST_FRAC = 0.25
@@ -1038,6 +1039,34 @@ def cmd_ice(args):
     return 0
 
 
+# ------------------------------------------------------------------ gem
+
+def cmd_gem(args):
+    import tifffile
+    from . import gem
+
+    rgb = tifffile.imread(args.rgb)
+    if rgb.ndim != 3 or rgb.shape[2] < 3:
+        print(f"expected an RGB TIFF, got {rgb.shape}", file=sys.stderr)
+        return 2
+    out_arr, info = gem.reduce_rgb(rgb[:, :, :3], args.level)
+    out = Path(args.out) if args.out else Path(
+        str(args.rgb).rsplit(".", 1)[0] + "_GEM.tif")
+    if out_arr.dtype == np.uint8:
+        out_arr = out_arr.astype(np.uint16) * 257      # same white point, 16-bit
+    outputs.save_tiff16(out, out_arr.astype(np.uint16), dpi=args.dpi)
+    ch = info["channels"]
+    print(f"GEM {info['level']:.1f}: k {info['k']}, floor {info['floor']:.2f}, "
+          f"{info['tile']}x{info['tile']} blocks hop {info['hop']}")
+    for name in ("R", "G", "B"):
+        if name in ch:
+            c = ch[name]
+            print(f"  {name}: grain sigma {c['sigma_density']:.4f} density "
+                  f"({c['sigma_min']:.4f}..{c['sigma_max']:.4f})")
+    print(f"wrote {out}")
+    return 0
+
+
 # ------------------------------------------------------------------ roll
 
 def cmd_roll(args):
@@ -1310,6 +1339,14 @@ def build_parser():
     p.add_argument("--grow", type=int, default=1)
     p.add_argument("--dpi", type=int, default=4000)
     p.set_defaults(func=cmd_ice)
+
+    p = sub.add_parser("gem", help="Digital-GEM-style grain reduction on a saved frame")
+    p.add_argument("--rgb", required=True)
+    p.add_argument("--level", type=float, default=2.0,
+                   help="GEM slider 0..4 (0 = no change, 4 = strongest)")
+    p.add_argument("--out", default=None)
+    p.add_argument("--dpi", type=int, default=4000)
+    p.set_defaults(func=cmd_gem)
 
     p = sub.add_parser("roll", help="roll manifests")
     p.add_argument("whichto", choices=("list", "show", "remeasure", "adopt"))

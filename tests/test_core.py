@@ -724,6 +724,26 @@ def test_focus_detail_measured_on_texture_and_indeterminate_on_flat():
     soft = qc.focus_detail(blur.astype(np.uint16))
     assert soft["score"] < sharp["score"], (soft, sharp)
 
+
+def test_gem_level_zero_is_identity_and_levels_reduce_grain():
+    from nkfilm import gem
+
+    rng = np.random.default_rng(3)
+    # a smooth tonal ramp (no detail of its own) plus additive grain: what is
+    # left over against the ramp is the grain, so levels must reduce it
+    ramp = np.linspace(40, 200, 160)[None, :, None] * np.ones((160, 1, 3))
+    base = ramp.astype(np.uint8)
+    same, info0 = gem.reduce_rgb(base, 0.0)
+    assert info0["level"] == 0.0 and np.array_equal(same, base)
+    grain = rng.normal(0, 6, base.shape)
+    noisy = np.clip(ramp + grain, 0, 255).astype(np.uint8)
+    residual = []
+    for lvl in (1.0, 4.0):
+        out, _ = gem.reduce_rgb(noisy, lvl)
+        residual.append(float(np.std(out.astype(np.float64) - base)))
+    assert residual[1] < residual[0], residual
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:
