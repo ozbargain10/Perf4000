@@ -89,6 +89,17 @@ Not a 32x32 or 48x48 FFT. It is a **16x16 pixel block**:
 - The result is unpacked into the 17x17 magnitude grid; DC sits at (8, 8)
   and is explicitly skipped in every loop that touches the plane
   (`if (iVar4 != 8 || iVar6 != 8)`).
+- **The packed layout.** A 16-point real FFT is stored as 16 values per row
+  (DC, Nyquist, then re/im pairs) and the column pass turns that into 17
+  values per column: index `k` is frequency `k - 8`, index 16 duplicates
+  index 0 because the period is 16. `FUN_1001d090` is the permutation
+  between the 16-wide packed rows and that 17x17 centred grid: 509 moves,
+  destination 2..511, source 1..541, with the row drift `2 * floor(k/2)`.
+  Of the 289 bins the coring walks only the **first 187** (11 rows of 17,
+  0x2ec bytes of floats): rows 11..16 are the conjugate mirror of rows 5..0
+  (`F[r][c] = conj(F[16-r][16-c])`), so 11 rows is a full representative set.
+  Every stage that touches the plane - the estimator, the blend, the weight
+  tables - is sized 0x2ec, and the 289-float arrays are sized 0x484.
 - Inverse: `FUN_1001d090` (permutation back to packed layout) ->
   `FUN_10020470` (`FUN_1001f700` + `FUN_1001ff00`, the inverse butterflies)
   -> multiply by the synthesis window `DAT_1032a220` -> add the block mean
@@ -107,9 +118,29 @@ variant the value is divided by the grain strength first, so that blocks of
 different density can be compared before the max is taken.
 
 `FUN_10019bf0` ("Measure Grain Strength vs Density"): a **histogram**,
-500 magnitude bins x 289 bins, accumulators at `DAT_101802e0`. Magnitudes are
-scaled by `1 / (sqrt(0.4 * max) * const)` (0x10069260 = 0.4) before binning,
-and the DC bin is excluded. `FUN_100194b0` / `FUN_100195b0` turn the
+500 magnitude bins x 289 frequency bins, accumulators at `DAT_101802e0`.
+Per block (a 20-byte record per bin: a ushort bin index at +8 and a float
+magnitude at +0xc) the bin index is
+
+```
+b = floor( sqrt(mag / grain_strength) * 1 / (sqrt(0.4 * X) * 0.002004008) + 0.5 )
+```
+
+where 0.002004008 is 1/499 (0x10059cb0 as a double), 0.4 is 0x10069260, X is
+the block's 0x2c field, and `grain_strength` is the per-block float the
+histogram is normalised by. Bins 0 and 499 are dropped (`0 < b < 499`); the
+DC bin (8, 8) is skipped. `FUN_100194b0` then reads the histogram through a
+mask and computes, per bucket,
+
+```
+ratio = 3N / (0.25 * 3N + S)
+```
+
+with N the number of contributing bins and S the sum of their squared
+magnitudes, classifying it against 0.2 / 0.4 / 0.6 / 0.8 / 1.0
+(0x10059ba8, 0x10059c90, 0x10059be0, 0x10059c10, 0x10059b50) into six
+classes. That classification is the grain-strength-vs-density curve that
+feeds p4. `FUN_100194b0` / `FUN_100195b0` turn the
 histogram into the grain curve and - this is the part worth reading - into
 **inter-channel cross-correlations**: `FUN_100195b0` normalises the dot
 product of each pair of channels' spectra by their magnitudes and accumulates
@@ -152,28 +183,56 @@ gain: `0.5 * (1 - r)` clamped at 0.3, and `1 + r`, with
 `r = c * sqrt(((i-8)^2 + (j-8)^2) / 10240)` and a mode-dependent c (1.0 for
 the GEM modes; 0.6 is the fallback at 0x3f19999a).
 
-**The estimator** (`FUN_10012da0`) accumulates, over all bins and channels,
-the cross-channel products
+**The estimator** (`FUN_10012da0`) reads the three channels' complex bins in
+parallel (interleaved re/im, one 0x908-byte block each) and, per bin, forms
+the two cross products
 
 ```
-cross(X,Y) = X_re*Y_im + X_im*Y_re        (a symmetric bilinear form)
-term       = cross(X,Y) * w / (|X|*|Y| + 1)
+dot01 = R_re*G_re + R_im*G_im
+dot12 = G_re*B_re + G_im*B_im
+dot02 = R_re*B_re + R_im*B_im
 ```
 
-What it returns is a single scalar for the block, in 0.36..0.54:
+Green is the reference: only dot01 and dot12 enter the accumulator.
 
 ```
-p3 = ((acc * s / (1 + acc * s)) * 0.5 + 1.0) * 0.36,   s = 0.25 / sqrt(sum w) * 1.2
+s   = max( sum_bins w * (dot01 + dot12), 1.0 )
+acc = s * (0.25 / sqrt(sum w)) * 1.2
+p3  = ((acc / (1 + acc)) * b + 1) * a
 ```
 
-**The gain** (`FUN_10013520`), per bin per channel, with M the magnitude:
+with (a, b) from the mode table: (0.36, 0.5) for the GEM-family modes
+6, 7, 8, 0xc, 0xd, 0xe, 0x11, 0x12 and 10, (0.36, 0.4) for mode 2, and the
+(0.1, 1.0) fallback for modes 0, 1, 3, 4, 5, 0xb. Thence p3 is in
+(a, a*(1+b)): 0.36..0.54 for GEM. The `1.0` is the register at 0x10059b88,
+summed 187 times, and the `+ 1` denominators are the same literal.
+
+The same routine also writes a **coherence-corrected magnitude** per channel
+into its output arrays, which is the magnitude the gain stage then uses:
 
 ```
-g = min(p4 * 0.5*(1 - r) * M, 1 + r)      then   g = g*(1 - p3) + p3
+raw01 = w * dot01 / (|R||G| + 1)      raw02 = w * dot02 / (|R||B| + 1)
+rat12 =     dot12 / (|G||B| + 1)              (no w on the G-B term)
+
+|R|' = |R| + 0.9*raw01 + 0.7*raw02
+|G|' = |G| + 0.7*raw01 + 0.9*rat12
+|B|' = |B| + 0.7*raw02 + 0.9*rat12
+```
+
+(0.9 at 0x10059bfc, 0.7 at 0x10059c00, both as floats; negative results are
+clamped to 0.)
+
+**The gain** (`FUN_10013520`), per bin per channel, with M the
+coherence-corrected magnitude from the estimator:
+
+```
+g = min(p4 * 0.5*max(1 - r, 0.6) * M, 1 + r)      then   g = g*(1 - p3) + p3
 if 0 <= g < 1: multiply the complex bin by g
 ```
 
-(so the gain can only attenuate, never amplify).
+(p4 is the per-level grain strength the measurement stages produce, p3 is
+the estimator's scalar, and 0.6 is the clamp at 0x10059be0.) The blended
+gain is the floor: it can only attenuate, never amplify.
 
 **The cross-channel blend** (`FUN_10013cc0`), per bin, on the complex bins:
 
@@ -241,10 +300,16 @@ structure.
 `native/gem.py` follows the structure above: density domain, a grain
 strength vs density curve measured per frame against a median-filtered
 downsized reference (stage 6), a per-bin noise PSD measured through the same
-16x16 windowed transform with the same 3x3 binomial smoothing, and a
-per-block coring gain with a per-slider residual floor. All three channels
-are transformed in lockstep so the cross-channel blend of section 5 runs on
-real data, not on a placeholder.
+16x16 windowed transform with the same 3x3 binomial smoothing, the DLL's
+187-bin centred grid, the coherence estimator of section 5 (mode 6 for GEM),
+the gain of section 5 and the cross-channel blend, in that order, with all
+three channels transformed in lockstep.
+
+The only calibrated constants left are the four per-level grain strengths
+`LEVEL_P4` (10.0 family of values: 1.42, 0.83, 0.42, 0.02). In the DLL p4 is
+produced per block by the 500-bin histogram and its curve fit (section 4);
+here a single scalar per slider position stands in for that, fitted to the
+measured ladder at the 2000-px crop.
 
 `native/gem_ladder.py` applies the native filter to the GEM 0 frame and
 measures the same radial bands:
@@ -252,21 +317,21 @@ measures the same radial bands:
 ```
 lvl   hi%   target   vhi%   target   mean0->1      std0->1
   0  100.0   100.0   100.0   100.0   132.6->132.6  56.77->56.77
-  1   79.1    79.0    71.5   155.0   132.6->131.4  56.77->57.34
-  2   59.9    60.0    53.8   102.0   132.6->131.1  56.77->57.20
-  3   45.8    46.0    40.8    66.0   132.6->130.8  56.77->57.10
-  4   20.5    20.0    17.3    21.0   132.6->130.4  56.77->56.92
+  1   79.0    79.0    45.2   155.0   132.6->132.3  56.77->56.61
+  2   60.9    60.0    36.9   102.0   132.6->132.1  56.77->56.38
+  3   46.4    46.0    30.6    66.0   132.6->131.8  56.77->56.23
+  4   27.3    20.0    22.6    21.0   132.6->130.5  56.77->56.79
 ```
 
-The hi band, which is the band GEM is specified on, tracks the Nikon ladder
-to within half a point at every step. The very-high band does not: the
-implementation attenuates it slightly more than the hi band, while the
-measured ladder has it rising 55% at GEM 1 and 2% at GEM 2 before falling.
-That column is from five separate scans and is not pixel-registered, and no
-attenuation-only filter can produce a rise, so it is recorded as an open
-question rather than fitted. Standard deviation moves the same way as the
-measured ladder (up a little, then back), which is the blend restoring
-high-frequency amplitude in the direction the real product does.
+Levels 1 to 3 track the ladder to within a point. Level 4 does not reach 20 %:
+p3 is a blend floor (g = g*(1-p3) + p3) and saturates at 0.54 for mode 6, so
+the coring alone cannot take the high band below about 27 %. Selecting mode 2
+(p3 saturates at 0.432) reaches 25.5 %, still short of 20 %. The remaining
+pathway is the measurement stages 1-4 (the 500-bin histogram and its curve
+fit) choosing p4 per block and, plausibly, the mode per level; until that is
+ported the GEM 4 row is the honest limit of this build. The very-high band is
+also unmatched and is recorded as an open question (an attenuation-only gain
+cannot produce the +55 % the measured ladder shows at GEM 1).
 
 Not implemented: the ROC-side modes (sections 1 and 5), and the density
 domain's film-base offset, which is taken from the frame's own minimum.

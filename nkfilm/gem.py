@@ -282,7 +282,13 @@ def _plane_gain(spectrum, noise_psd, sigma_block, k, floor):
     scale = (sigma_block ** 2)[:, :, None, None] * noise_psd[None, None]
     with np.errstate(divide="ignore", invalid="ignore"):
         gain = 1.0 - k * scale / (power + 1e-12)
-    np.clip(gain, floor, 1.0, out=gain)
+    np.clip(gain, 0.0, 1.0, out=gain)
+    # FUN_10013520: the gain is blended toward the block's coherence scalar,
+    # g = g*(1 - p3) + p3, so p3 is the floor and it varies per block.
+    fl = np.asarray(floor, dtype=np.float32)
+    if fl.ndim == 2:
+        fl = fl[:, :, None, None]
+    gain = gain * (1.0 - fl) + fl
     gain[..., 0, 0] = 1.0                       # never touch DC
     return gain
 
@@ -332,6 +338,230 @@ def reduce_plane(plane: np.ndarray, level: float, white: float) -> np.ndarray:
     return _from_density(res.astype(np.float32), white)
 
 
+# ------------------------------------------------- the DLL's packed geometry
+#
+# FUN_1001d090 permutes a 16-wide packed real-FFT row layout into the 17x17
+# centred grid the coring reads: index 8 is DC, the 17th row/column is the
+# Nyquist duplicate (index 16 == index 0 under the 16-period).  Of the 289
+# bins only the first 187 (11 rows of 17, 0x2ec bytes of floats) are walked
+# by the estimator and the blend; the rest are conjugate mirrors.
+
+UNIQUE_BINS = 187                 # 0x2ec bytes / 4, rows 0..10 x 17 cols
+GRID = TILE + 1                   # 17
+
+#: FUN_10012da0's per-mode curve constants (a, b): the returned scalar is
+#: ((s/(1+s)) * b + 1) * a.  GEM-family modes 6,7,8,0xc,0xd,0xe,0x11,0x12 and
+#: 10 share (0.36, 0.5); mode 2 is (0.36, 0.4); the remaining (ROC-side) modes
+#: fall back to (0.1, 1.0).  Read from the immediates at 10012e0f-10012e53.
+COHERENCE_MODES = {(0, 1, 3, 4, 5, 0xb): (0.1, 1.0),
+                   (2,): (0.36, 0.4),
+                   (6, 7, 8, 10, 0xc, 0xd, 0xe, 0x11, 0x12): (0.36, 0.5)}
+
+#: The GEM-family mode the plugin runs for the GEM slider.  It selects the
+#: (0.36, 0.5) curve above and c = 1.0 in the radial gain table.
+COH_MODE = 6
+
+#: The estimator's constants: 0.25 / 1.2 in the scale, 1.0 as the accumulator
+#: floor and the |X||Y| + 1 regulariser, 0.9 / 0.7 as the per-channel weights.
+COH_SCALE_K = 0.25
+COH_SCALE_M = 1.2
+COH_REG = 1.0
+COH_W_SELF = 0.9
+COH_W_CROSS = 0.7
+
+#: FUN_10019bf0's histogram: 500 magnitude bins per block, 289 frequency
+#: columns, binomial wrap at 499 (the scale 0.002004008 is 1/499).
+HIST_BINS = 500
+HIST_SCALE = 0.002004008016032064
+HIST_REF = 0.4
+
+#: FUN_100194b0's bucket edges for the (3N)/(0.25*3N + S) ratio.
+GRAIN_BUCKETS = (0.2, 0.4, 0.6, 0.8, 1.0)
+
+#: FUN_10012c10's two radial gain tables (DAT_10328660 and DAT_10329d80):
+#:     r  = c * sqrt(((i-8)^2 + (j-8)^2) / 10240)      (9.765625e-05 double)
+#:     T1 = 0.5 * max(1 - r, 0.6)                      (0.6 at 0x10059be0)
+#:     T2 = 1 + r
+#: with c = 1.0 for the GEM family and 0.6 for the other modes.
+GAIN_R_DEN = 10240.0
+GAIN_CLAMP = 0.6
+
+#: GEM slider position -> grain strength ``p4``, the multiplier the gain
+#: stage applies to the magnitude (FUN_10013520).  The DLL derives it from
+#: the histogram curve fit of stage 4; until that fit is ported these four
+#: numbers are the only calibrated constants left.
+LEVEL_P4 = {0: 1e9, 1: 1.42, 2: 0.83, 3: 0.42, 4: 0.02}
+
+
+def _radial_gain_tables(c: float = 1.0):
+    """T1 and T2 of FUN_10012c10 on the 17x17 centred grid."""
+    k = np.arange(GRID) - (GRID // 2)
+    r = c * np.sqrt((k[:, None] ** 2 + k[None, :] ** 2) / GAIN_R_DEN)
+    t1 = 0.5 * np.maximum(1.0 - r, GAIN_CLAMP)
+    return t1.astype(np.float32), (1.0 + r).astype(np.float32)
+
+
+def _unpack187(vals: np.ndarray) -> np.ndarray:
+    """Scatter the 187 half-plane bins onto the full 17x17 grid.
+
+    Rows 11..16 are the conjugate mirror of rows 5..0 (F[16-i, 16-j] =
+    conj(F[i, j])); the gain is real, so the mirror is a plain reverse.
+    """
+    out = np.empty(vals.shape[:-1] + (GRID * GRID,), dtype=np.float32)
+    out[..., :UNIQUE_BINS] = vals
+    full = out.reshape(vals.shape[:-1] + (GRID, GRID))
+    for i in range(GRID - 11):
+        full[..., GRID - 1 - i, :] = full[..., i, ::-1]
+    return full
+
+
+def _from_centred(g17: np.ndarray) -> np.ndarray:
+    """Map a 17x17 centred grid back onto this module's rfft2 half plane."""
+    rows = np.arange(TILE)
+    fy = np.where(rows <= TILE // 2 - 1, rows, rows - TILE)
+    return g17[..., fy + GRID // 2, GRID // 2:GRID // 2 + TILE // 2 + 1]
+
+
+def _dll_gain(corr: np.ndarray, t1: np.ndarray, t2: np.ndarray,
+              p4: float, p3: np.ndarray) -> np.ndarray:
+    """FUN_10013520: g = min(p4 * T1 * M, T2), blended toward p3.
+
+    ``corr`` is the coherence-corrected magnitude over the 187 bins and
+    ``p3`` the block's coherence scalar.  Only bins whose blended gain is
+    below 1 are attenuated, as the DLL only multiplies then.
+    """
+    t1f = t1.reshape(-1)[:UNIQUE_BINS]
+    t2f = t2.reshape(-1)[:UNIQUE_BINS]
+    g = np.minimum(p4 * t1f * corr, t2f)
+    p = np.asarray(p3, dtype=np.float32)[..., None]
+    g = g * (1.0 - p) + p
+    return np.minimum(g, 1.0).astype(np.float32)
+
+
+
+def centred_grid(spec: np.ndarray) -> np.ndarray:
+    """The DLL's 17x17 centred layout from this module's rfft2 half plane.
+
+    Centred index k in 0..16 is signed frequency f = k - 8; row is f mod 16
+    and the rfft column is |f| (magnitude is even).  Returns (..., 17, 17).
+    """
+    mag = np.abs(spec)
+    f = np.arange(GRID) - (GRID // 2)              # -8..8
+    row = f % TILE
+    col = np.abs(f)
+    return mag[..., row[:, None], col[None, :]]
+
+
+def _centred_parts(spec: np.ndarray):
+    """Centred 17x17 real and imaginary parts of an rfft2 half plane."""
+    re = spec.real
+    im = spec.imag
+    f = np.arange(GRID) - (GRID // 2)
+    row = f % TILE
+    col = np.abs(f)
+    sign = np.where(f < 0, -1.0, 1.0).astype(np.float32)   # conj for f < 0
+    re17 = re[..., row[:, None], col[None, :]]
+    im17 = im[..., row[:, None], col[None, :]] * sign[:, None]
+    return re17, im17
+
+
+def coherence_scalar(spec: np.ndarray, mode: int = 6):
+    """FUN_10012da0: the multi-channel coherence scalar for each block.
+
+    ``spec`` is (3, ..., TILE, TILE//2+1) complex -- the three channels of a
+    block in R, G, B order.  Returns ``p3`` per block, the value the gain is
+    blended toward:
+
+        s   = max( sum_bins w * (dot01 + dot12), 1.0 )
+        acc = s * (0.25 / sqrt(sum w)) * 1.2
+        p3  = ((acc / (1 + acc)) * b + 1) * a
+
+    with dot01 = R.G and dot12 = G.B (the green channel is the reference),
+    the sum over the 187 unique bins, and (a, b) from the mode table.  The
+    magnitude correction the same routine writes into its output arrays is
+    returned as the second value; the DLL builds it before the gain sees the
+    spectrum.
+    """
+    k = np.arange(GRID) - (GRID // 2)
+    w = (1.0 / (1.0 + (RADIAL_K ** 2) * (k[:, None] ** 2 + k[None, :] ** 2))
+         ).astype(np.float32)
+    w1 = w.reshape(-1)[:UNIQUE_BINS]
+
+    re17, im17 = _centred_parts(spec)
+    flat = spec.shape[:-2] + (GRID * GRID,)
+    re17 = re17.reshape(flat)[..., :UNIQUE_BINS]
+    im17 = im17.reshape(flat)[..., :UNIQUE_BINS]
+
+    r0, i0 = re17[0], im17[0]
+    r1, i1 = re17[1], im17[1]
+    r2, i2 = re17[2], im17[2]
+
+    m0 = np.sqrt(r0 * r0 + i0 * i0)
+    m1 = np.sqrt(r1 * r1 + i1 * i1)
+    m2 = np.sqrt(r2 * r2 + i2 * i2)
+
+    dot01 = r0 * r1 + i0 * i1
+    dot02 = r0 * r2 + i0 * i2
+    dot12 = r1 * r2 + i1 * i2
+
+    acc = ((dot01 + dot12) * w1).sum(axis=-1, dtype=np.float64)
+    acc = np.maximum(acc, 1.0)
+    scale = (COH_SCALE_K / np.sqrt(float(w1.sum()))) * COH_SCALE_M
+    a, b = _mode_curve(mode)
+    s = acc * scale
+    p3 = ((s / (1.0 + s)) * b + 1.0) * a
+
+    # the same routine's magnitude correction (written to its param_2)
+    raw01 = dot01 * w1 / (m0 * m1 + COH_REG)
+    raw02 = dot02 * w1 / (m0 * m2 + COH_REG)
+    rat12 = dot12 / (m1 * m2 + COH_REG)
+    n0 = np.maximum(m0 + COH_W_SELF * raw01 + COH_W_CROSS * raw02, 0.0)
+    n1 = np.maximum(m1 + COH_W_CROSS * raw01 + COH_W_SELF * rat12, 0.0)
+    n2 = np.maximum(m2 + COH_W_CROSS * raw02 + COH_W_SELF * rat12, 0.0)
+    corr = np.stack([n0, n1, n2])
+    return p3, corr
+
+
+def _mode_curve(mode: int):
+    for keys, ab in COHERENCE_MODES.items():
+        if mode in keys:
+            return ab
+    return (0.1, 1.0)
+
+
+def magnitude_histogram(mag: np.ndarray, grain: np.ndarray,
+                        ref: float) -> np.ndarray:
+    """FUN_10019bf0: the 500-bin magnitude histogram, per frequency bin.
+
+    ``mag`` is (nblocks, 289) magnitudes, ``grain`` the per-block grain
+    strength, ``ref`` the blob's 0x2c field.  Bin = round(sqrt(mag / (grain
+    * 0.4 * ref)) * 499); bins 0 and 499 are dropped, as the DLL drops them.
+    Returns counts shaped (nblocks * 500, 289).
+    """
+    nblk = mag.shape[0]
+    scale = 1.0 / (np.sqrt(HIST_REF * ref) * HIST_SCALE)
+    ratio = np.sqrt(mag / np.maximum(grain[:, None], 1e-20)) * scale
+    b = np.floor(ratio + 0.5).astype(np.int32)
+    keep = (b > 0) & (b < HIST_BINS - 1)
+    hist = np.zeros((nblk * HIST_BINS, mag.shape[1]), dtype=np.float32)
+    for bi in range(nblk):
+        kb = keep[bi]
+        if not kb.any():
+            continue
+        cols = np.nonzero(kb)[0]
+        rows = b[bi, kb] + bi * HIST_BINS
+        np.add.at(hist, (rows, cols), 1.0)
+    return hist
+
+
+def grain_class(ratio: float) -> int:
+    """FUN_100194b0: bucket a (3N)/(0.25*3N + S) ratio into 0..5."""
+    for i, edge in enumerate(GRAIN_BUCKETS):
+        if ratio < edge:
+            return i
+    return len(GRAIN_BUCKETS)
+
+
 # ---------------------------------------------------------------------- api
 
 def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
@@ -349,13 +579,16 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
         65535.0 if rgb.dtype == np.uint16 else 1.0)
     info = {"level": level,
             "k": LEVEL_K.get(int(level), level),
-            "floor": LEVEL_FLOOR.get(int(level), 0.0),
+            "coherence_mode": COH_MODE,
+            "floor": None,               # filled in with the measured p3 mean
             "tile": TILE, "hop": HOP, "channels": {}}
     if level == 0:
+        info["floor"] = 1.0
         return rgb.copy(), info
     k = LEVEL_K.get(int(level), level)
-    floor = LEVEL_FLOOR.get(int(level), 0.0)
     out = np.empty_like(rgb)
+    p3_sum = 0.0
+    p3_n = 0
 
     # Per-channel measurement first: density, stage-6 reference, grain curve,
     # noise PSD.  The DLL measures every channel before it reduces any.
@@ -380,6 +613,8 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
     h, w = dens.shape[1:]
     win = _window()
     wgt = radial_weight()
+    t1, t2 = _radial_gain_tables(1.0)
+    p4 = LEVEL_P4.get(int(level), 1e9)
     blk = np.stack([_blocks(np.pad(dens[c], HOP, mode="reflect"))
                     for c in range(3)])
     sblk = np.stack([_blocks(np.pad(sigmas[c], HOP, mode="reflect"))
@@ -395,9 +630,11 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
         sub = blk[:, r0:r1]
         mean = sub.mean(axis=(3, 4), keepdims=True)
         f = sfft.rfft2((sub - mean) * win, axes=(-2, -1))
-        for c in range(3):
-            s = sblk[c, r0:r1].mean(axis=(2, 3)) * float(win.std())
-            f[c] *= _plane_gain(f[c], psds[c], s, k, floor)
+        p3, corr = coherence_scalar(f, mode=COH_MODE)
+        p3_sum += float(p3.sum())
+        p3_n += p3.size
+        g187 = _dll_gain(corr, t1, t2, p4, p3)
+        f = f * _from_centred(_unpack187(g187))
         f = cross_channel_blend(f, wgt)
         rec = sfft.irfft2(f, s=(TILE, TILE), axes=(-2, -1)).astype(np.float32)
         rec_out[:, r0:r1] = rec * win
@@ -416,6 +653,8 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
             out[:, :, c] = np.clip(np.rint(got), 0, 65535).astype(np.uint16)
         else:
             out[:, :, c] = got.astype(rgb.dtype)
+    if p3_n:
+        info["floor"] = p3_sum / p3_n
     return out, info
 
 
