@@ -180,8 +180,9 @@ w[i,j] = 1 / (1 + 0.04 * ((i-8)^2 + (j-8)^2))
 0.04 is 0.2 squared (0x10059ba8 is the double 0.2). It is 1 at DC and about
 0.24 at Nyquist. The same routine also builds two radial tables used by the
 gain: `0.5 * (1 - r)` clamped at 0.3, and `1 + r`, with
-`r = c * sqrt(((i-8)^2 + (j-8)^2) / 10240)` and a mode-dependent c (1.0 for
-the GEM modes; 0.6 is the fallback at 0x3f19999a).
+`r = c * sqrt(((i-8)^2 + (j-8)^2) / 64)` (1/64 is 0x10059be8, so r =
+c*sqrt(dx^2+dy^2)/8) and a mode-dependent c (1.0 for the GEM modes; 0.6 is
+the fallback at 0x3f19999a).
 
 **The estimator** (`FUN_10012da0`) reads the three channels' complex bins in
 parallel (interleaved re/im, one 0x908-byte block each) and, per bin, forms
@@ -255,10 +256,80 @@ sits at 0x10059bfc; it belongs to a sibling branch reached for other modes,
 not to the GEM blend, and is the reason an early reading of this routine had
 the weights wrong.
 
-Not transcribed: the packed real-FFT index permutation in `FUN_1001d090`, and
-the `FUN_100136a0` branch that replaces all of the above for modes
-4/5/0xb..0x12 (the ROC-side family, which is why the tables are built
-differently for them).
+### What the GEM modes actually run: FUN_100136a0
+
+The sequence above (`FUN_10012da0` -> `FUN_10013520` -> `FUN_10013cc0`) is the
+*other* family. `FUN_10013dd0` tests the mode first and branches:
+
+```
+if mode in {4,5,0xb, 6,7,8,0xc,0xd,0xe, 10,0x11,0x12}:  FUN_100136a0
+else:  FUN_10012da0; FUN_10013190; FUN_10013320; FUN_10013520; FUN_10013cc0
+```
+
+GEM is modes 6, 7, 8, 0xc, 0xd, 0xe, so the single function `FUN_100136a0`
+is the whole GEM coring, and it does not call the estimator, the gain or
+the blend. It reads 153 bins (centred rows 0..8 x 17 columns, loop bound
+0x264 = 612 bytes), not the 187 the estimator walks, and it works on all
+three channels together:
+
+```
+cAB = dot(A,B) * w / (|A||B| + 1)     A = R, B = G, C = B, G is the reference
+cAC = dot(A,C) * w / (|A||C| + 1)
+cBC = dot(B,C)       / (|B||C| + 1)          (no w on the G-B term)
+
+|A|' = |A| + 0.9*cAB + 0.9*cAC
+|B|' = |B| + 0.9*cBC + 0.7*cAB
+|C|' = |C| + 0.9*cBC + 0.9*cAC        each clamped at 0
+```
+
+The block scalar is the same shape as the estimator's, but the accumulator
+is the *unnormalised* cross product and it is clamped at 1.0 before scaling:
+
+```
+acc = max( sum_bins (dot(A,B) + dot(C,B)) * w, 1.0 )
+s   = acc * (0.25 / sqrt(sum w)) * 1.2
+p3  = ((s/(1+s)) * b + 1) * a
+```
+
+`(a, b)` is (0.36, 0.5) for the GEM modes, but when the incoming *strength*
+is below 0.1 the DLL blends `a` down to 0.125:
+
+```
+a = strength*10*0.36 + (1 - strength*10)*0.125
+```
+
+(0.125 at 0x10059b30 as a double, 10.0 at 0x10059c20, 0.36 at 0x10059c18.)
+
+Per bin and channel the gain is
+
+```
+t = p3 * 0.5*max(1 - r, 0.6) * |X|'      clamped to 1 + r
+g = t*(1 - strength) + strength
+if g < 1: multiply the complex bin by g
+```
+
+So `strength` is not a free multiplier but the **floor** the gain is blended
+to. It is the float global `0x1032ae40`, written by `SetGrainResidue`
+(0x1000db00) as `(param & 0xff) * 0.01` (0.01 at 0x10059b58 as a double).
+
+In `FUN_10013dd0` the strength is loaded as `0x20(%ebp)` where `ebp` is the
+mode pointer (`&DAT_1032ae20`), i.e. `DAT_1032ae40`. The alternative reading,
+`descriptor + 0x20`, is wrong: GetDRAGProcessInstructions leaves that field
+untouched for the 0x0a descriptor (it is an image-size field in other
+descriptor variants) and the harness confirms it is never populated.
+
+Not transcribed: the packed real-FFT index permutation in `FUN_1001d090`.
+
+**Open: the scale the coring sees.** Ported literally (nkfilm/gem.py,
+`dll_gem_coring`) the coring on a real GEM-0 frame tops out at 72.3 % hi-band
+retention (strength 0.12) and rises again above that (79 % at 0.12 -> 97 % at
+0.0 because `a` drops to 0.125 below the 0.1 knee). Nikon's measured ladder is
+79 / 60 / 46 / 20, so strengths below 60 % are unreachable with these
+magnitudes. The spectrum the coring reads is first put through the two weight
+LUTs the measurement stages build (`FUN_10016dd0` with DAT_1032c188 before and
+DAT_1032cf14 after); that normalisation is part of what sets |X|', and it is
+the missing piece. Until it is transcribed the per-level strength is a
+stand-in.
 
 ## 6. Measured behaviour
 

@@ -83,6 +83,11 @@ LEVEL_FLOOR = {0: 1.00, 1: 0.747, 2: 0.652, 3: 0.570, 4: 0.373}
 #: Fitted so the band-power retention of a real scan lands on that ladder.
 LEVEL_K = {0: 0.0, 1: 4.0, 2: 4.0, 3: 4.0, 4: 4.0}
 
+#: GEM slider -> the incoming grain strength (FUN_100136a0 param_4).  Calibrated:
+#: the descriptor field it is read from (descriptor+0x20) is not written by
+#: GetDRAGProcessInstructions and is never populated in the harness run.
+LEVEL_STRENGTH = {0: 1.0, 1: 0.75, 2: 0.5, 3: 0.25, 4: 0.0}
+
 #: Quantile of the per-tile sigma taken as the grain strength in a density
 #: bin: grain is a property of the stock, so it is the quiet end of each bin
 #: that measures it.  Detail inside a tile can only raise a sigma.
@@ -383,14 +388,10 @@ GRAIN_BUCKETS = (0.2, 0.4, 0.6, 0.8, 1.0)
 #:     T1 = 0.5 * max(1 - r, 0.6)                      (0.6 at 0x10059be0)
 #:     T2 = 1 + r
 #: with c = 1.0 for the GEM family and 0.6 for the other modes.
-GAIN_R_DEN = 10240.0
-GAIN_CLAMP = 0.6
+GAIN_R_DEN = 64.0          # 0x10059be8 = 1/64, so r = c*sqrt(dx^2+dy^2)/8
+GAIN_CLAMP = 0.6           # 0x10059be0, double: max(1-r, 0.6)
 
-#: GEM slider position -> grain strength ``p4``, the multiplier the gain
-#: stage applies to the magnitude (FUN_10013520).  The DLL derives it from
-#: the histogram curve fit of stage 4; until that fit is ported these four
-#: numbers are the only calibrated constants left.
-LEVEL_P4 = {0: 1e9, 1: 1.42, 2: 0.83, 3: 0.42, 4: 0.02}
+
 
 
 def _radial_gain_tables(c: float = 1.0):
@@ -437,6 +438,118 @@ def _dll_gain(corr: np.ndarray, t1: np.ndarray, t2: np.ndarray,
     g = g * (1.0 - p) + p
     return np.minimum(g, 1.0).astype(np.float32)
 
+
+
+#: FUN_100136a0 walks 153 bins: centred rows 0..8, all 17 columns
+#: (loop bound 0x264 = 612 bytes = 153 floats), unlike the 187-bin
+#: estimator that walks rows 0..10.
+CORING_ROWS = 9
+
+#: mode table of FUN_100136a0.  GEM modes 6/7/8/0xc/0xd/0xe and the 0x11/0x12
+#: and 10 paths take (0.36, 0.5); 2 takes (0.36, 0.4); 0/1/3/4 take (0.1, 1.0)
+#: (that last pair is the "no coring" fallback).
+CORING_MODES = {(6, 7, 8, 0xc, 0xd, 0xe, 10, 0x11, 0x12): (0.36, 0.5),
+                (2,): (0.36, 0.4),
+                (0, 1, 3, 4, 5, 0xb): (0.1, 1.0)}
+
+#: when the incoming strength is below 0.1 the DLL blends `a` from 0.125 up
+#: to 0.36:  a = s*10*0.36 + (1 - s*10)*0.125   (0.125 = 0x10059b30 double,
+#: 10.0 = 0x10059c20 double, 0.36 = 0x10059c18 float)
+CORING_A_LOW = 0.125
+CORING_STRENGTH_KNEE = 0.1
+
+
+def coring_ab(mode: int, strength: float = 0.0):
+    """The (a, b) pair FUN_100136a0 picks for a mode, incl. the low-strength blend."""
+    a = b = None
+    for keys, ab in CORING_MODES.items():
+        if mode in keys:
+            a, b = ab
+            break
+    if a is None:
+        a, b = 0.1, 1.0
+    if mode in (6, 7, 8, 0xc, 0xd, 0xe, 10, 0x11, 0x12) and strength < CORING_STRENGTH_KNEE:
+        a = (strength * 10.0 * 0.36
+             + (1.0 - strength * 10.0) * CORING_A_LOW)
+    return a, b
+
+
+def dll_gem_coring(spec: np.ndarray, mode: int = COH_MODE,
+                   strength: float = 0.0):
+    """FUN_100136a0: the GEM coring, transcribed from the disassembly.
+
+    Works on the 153-bin half plane (centred rows 0..8).  Three channels are
+    held together, A = R, B = G, C = B, with B as the coherence reference:
+
+        cAB = dot(A,B) * w / (|A||B| + 1)
+        cAC = dot(A,C) * w / (|A||C| + 1)
+        cBC = dot(B,C)       / (|B||C| + 1)
+        nA  = |A| + 0.9*cAB + 0.9*cAC
+        nB  = |B| + 0.9*cBC + 0.7*cAB
+        nC  = |C| + 0.9*cBC + 0.9*cAC     (each clamped at 0)
+
+    with w the radial Lorentzian of FUN_10012c10.  The block scalar is
+
+        acc = max( sum_bins (dot(A,B) + dot(C,B)) * w, 1.0 )
+        s   = acc * (0.25 / sqrt(sum w)) * 1.2
+        p3  = ((s/(1+s)) * b + 1) * a
+
+    and per bin g = clamp(p3 * T1 * n, 0, T2), blended to the strength:
+    g = g*(1 - strength) + strength, applied only where g < 1.
+
+    Returns (gain17, p3): gain17 is (3, ..., 17, 17) on the centred grid with
+    1.0 outside the 153 bins, so it maps straight back with _from_centred.
+    """
+    k = np.arange(GRID) - (GRID // 2)
+    w17 = (1.0 / (1.0 + (RADIAL_K ** 2) * (k[:, None] ** 2 + k[None, :] ** 2))
+           ).astype(np.float32)
+    w = w17[:CORING_ROWS]
+    sum_w = float(w.sum())
+    t1, t2 = _radial_gain_tables(1.0)
+    t1 = t1[:CORING_ROWS].reshape(-1)
+    t2 = t2[:CORING_ROWS].reshape(-1)
+
+    re17, im17 = _centred_parts(spec)
+    r0 = re17[0][..., :CORING_ROWS, :]
+    i0 = im17[0][..., :CORING_ROWS, :]
+    r1 = re17[1][..., :CORING_ROWS, :]
+    i1 = im17[1][..., :CORING_ROWS, :]
+    r2 = re17[2][..., :CORING_ROWS, :]
+    i2 = im17[2][..., :CORING_ROWS, :]
+
+    mA = np.sqrt(r0 * r0 + i0 * i0)
+    mB = np.sqrt(r1 * r1 + i1 * i1)
+    mC = np.sqrt(r2 * r2 + i2 * i2)
+
+    dotAB = r0 * r1 + i0 * i1
+    dotAC = r0 * r2 + i0 * i2
+    dotBC = r1 * r2 + i1 * i2
+
+    cAB = dotAB * w / (mA * mB + 1.0)
+    cAC = dotAC * w / (mA * mC + 1.0)
+    cBC = dotBC / (mB * mC + 1.0)
+
+    nA = np.maximum(mA + 0.9 * cAB + 0.9 * cAC, 0.0)
+    nB = np.maximum(mB + 0.9 * cBC + 0.7 * cAB, 0.0)
+    nC = np.maximum(mC + 0.9 * cBC + 0.9 * cAC, 0.0)
+
+    acc = ((dotAB + dotBC) * w).sum(axis=(-2, -1), dtype=np.float64)
+    acc = np.maximum(acc, 1.0)
+    a, b = coring_ab(mode, strength)
+    s = acc * ((0.25 / np.sqrt(sum_w)) * 1.2)
+    p3 = ((s / (1.0 + s)) * b + 1.0) * a
+
+    p3f = p3.astype(np.float32)[..., None, None]
+    g = np.stack([
+        np.minimum(p3f * t1.reshape(CORING_ROWS, GRID) * n.reshape(n.shape[:-2] + (CORING_ROWS, GRID)), t2.reshape(CORING_ROWS, GRID))
+        for n in (nA, nB, nC)
+    ])
+    g = g * (1.0 - strength) + strength
+    g = np.where(g < 1.0, g, 1.0).astype(np.float32)
+
+    gain17 = np.ones(spec.shape[:-2] + (GRID, GRID), dtype=np.float32)
+    gain17[..., :CORING_ROWS, :] = g
+    return gain17, np.asarray(p3, dtype=np.float32)
 
 
 def centred_grid(spec: np.ndarray) -> np.ndarray:
@@ -579,6 +692,7 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
         65535.0 if rgb.dtype == np.uint16 else 1.0)
     info = {"level": level,
             "k": LEVEL_K.get(int(level), level),
+            "strength": LEVEL_STRENGTH.get(int(level), 0.0),
             "coherence_mode": COH_MODE,
             "floor": None,               # filled in with the measured p3 mean
             "tile": TILE, "hop": HOP, "channels": {}}
@@ -614,7 +728,7 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
     win = _window()
     wgt = radial_weight()
     t1, t2 = _radial_gain_tables(1.0)
-    p4 = LEVEL_P4.get(int(level), 1e9)
+    strength = LEVEL_STRENGTH.get(int(level), 0.0)
     blk = np.stack([_blocks(np.pad(dens[c], HOP, mode="reflect"))
                     for c in range(3)])
     sblk = np.stack([_blocks(np.pad(sigmas[c], HOP, mode="reflect"))
@@ -630,12 +744,10 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
         sub = blk[:, r0:r1]
         mean = sub.mean(axis=(3, 4), keepdims=True)
         f = sfft.rfft2((sub - mean) * win, axes=(-2, -1))
-        p3, corr = coherence_scalar(f, mode=COH_MODE)
+        gain17, p3 = dll_gem_coring(f, COH_MODE, strength)
         p3_sum += float(p3.sum())
         p3_n += p3.size
-        g187 = _dll_gain(corr, t1, t2, p4, p3)
-        f = f * _from_centred(_unpack187(g187))
-        f = cross_channel_blend(f, wgt)
+        f = f * _from_centred(gain17)
         rec = sfft.irfft2(f, s=(TILE, TILE), axes=(-2, -1)).astype(np.float32)
         rec_out[:, r0:r1] = rec * win
         mout[:, r0:r1] = mean * (win ** 2)
