@@ -483,10 +483,17 @@ lvl   hi%   target
 
 monotonic now, and level 1 lands. Levels 2 and 3 sit high, and level 4
 cannot be reached by any strength: at strength 0 the `a`-blend pins p3 at
-0.1875 and the gain stops short. The suspected reason is the scale the
-spectrum is put on before the coring reads it — the gain is compared against
-absolute thresholds (`|A||B| + 1`, the `1 + r` cap), so a spectrum a factor of
-a few off in scale changes how many bins get attenuated at all.
+0.1875 and the gain stops short.
+
+The likely reason is the scale the spectrum is on when the coring reads it.
+The gain is compared against absolute thresholds (`|A||B| + 1`, the `1 + r`
+cap), so a spectrum a factor of a few out changes how many bins get
+attenuated at all. And the 0x0a opcode shows the FFT is not fed raw pixels:
+`FUN_100167c0` (case 0x0a, first call) replaces each 16-bit sample with
+`LUT[channel][value]`, a 65536-entry per-channel table built at
+ctx+0x2940 — a cumulative-sum table built from the reciprocal square of the
+per-level noise (`FUN_100176b0`), with its own normalisation constant at
+ctx+0x58. Transcription of that LUT is the next piece.
 
 Not implemented: the ROC-side modes (sections 1 and 5), the `FUN_1001d090`
 packed-FFT permutation, and the density domain's film-base offset, which is
