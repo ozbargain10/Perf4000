@@ -92,7 +92,7 @@ LEVEL_STRENGTH = {0: 1.0, 1: 0.75, 2: 0.5, 3: 0.25, 4: 0.0}
 #: FUN_10013520's amplitude multiplier p4 for the mode-3 chain, per GEM
 #: level.  The DLL takes it from the descriptor and never derives it; these
 #: four numbers are what put the ladder on Nikon's 79/60/46/20.
-LEVEL_P4 = {0: 1e9, 1: 5.9, 2: 4.26, 3: 3.23, 4: 1.40}
+LEVEL_P4 = {0: 1e9, 1: 1.678, 2: 1.195, 3: 0.879, 4: 0.322}
 
 #: modes whose 0x0a opcode runs the FUN_10012da0 chain (estimator, gain,
 #: blend) instead of the single FUN_100136a0 coring.  Mode 3 is the plain
