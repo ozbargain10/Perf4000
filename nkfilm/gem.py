@@ -89,6 +89,16 @@ LEVEL_K = {0: 0.0, 1: 4.0, 2: 4.0, 3: 4.0, 4: 4.0}
 WEIGHT_RATIO = 0.0
 LEVEL_STRENGTH = {0: 1.0, 1: 0.75, 2: 0.5, 3: 0.25, 4: 0.0}
 
+#: FUN_10013520's amplitude multiplier p4 for the mode-3 chain, per GEM
+#: level.  The DLL takes it from the descriptor and never derives it; these
+#: four numbers are what put the ladder on Nikon's 79/60/46/20.
+LEVEL_P4 = {0: 1e9, 1: 5.9, 2: 4.26, 3: 3.23, 4: 1.40}
+
+#: modes whose 0x0a opcode runs the FUN_10012da0 chain (estimator, gain,
+#: blend) instead of the single FUN_100136a0 coring.  Mode 3 is the plain
+#: "Apply grain reduction only" program, i.e. Digital GEM on its own.
+CHAIN_MODES = (0, 1, 2, 3, 4, 5, 0xb)
+
 #: Quantile of the per-tile sigma taken as the grain strength in a density
 #: bin: grain is a property of the stock, so it is the quiet end of each bin
 #: that measures it.  Detail inside a tile can only raise a sigma.
@@ -390,7 +400,7 @@ COHERENCE_MODES = {(0, 1, 3, 4, 5, 0xb): (0.1, 1.0),
 
 #: The GEM-family mode the plugin runs for the GEM slider.  It selects the
 #: (0.36, 0.5) curve above and c = 1.0 in the radial gain table.
-COH_MODE = 6
+COH_MODE = 3
 
 #: The estimator's constants: 0.25 / 1.2 in the scale, 1.0 as the accumulator
 #: floor and the |X||Y| + 1 regulariser, 0.9 / 0.7 as the per-channel weights.
@@ -481,6 +491,9 @@ def _dll_gain(corr: np.ndarray, t1: np.ndarray, t2: np.ndarray,
 #: (loop bound 0x264 = 612 bytes = 153 floats), unlike the 187-bin
 #: estimator that walks rows 0..10.
 CORING_ROWS = 9
+
+#: bins the coring and its gain walk: 9 rows of the 17-column centred grid.
+CORING_BINS = CORING_ROWS * GRID
 
 #: mode table of FUN_100136a0.  GEM modes 6/7/8/0xc/0xd/0xe and the 0x11/0x12
 #: and 10 paths take (0.36, 0.5); 2 takes (0.36, 0.4); 0/1/3/4 take (0.1, 1.0)
@@ -587,6 +600,11 @@ def dll_gem_coring(spec: np.ndarray, mode: int = COH_MODE,
 
     gain17 = np.ones(spec.shape[:-2] + (GRID, GRID), dtype=np.float32)
     gain17[..., :CORING_ROWS, :] = g
+    # Hermitian symmetry: the coring only walks the half plane, so the
+    # conjugate rows take the mirrored gain (row 8+k = row 8-k).  The DLL
+    # restores the same symmetry by conjugation after the call
+    # (FUN_10013dd0's `puVar3[1] = -imag` copy loop).
+    gain17[..., CORING_ROWS:, :] = gain17[..., GRID // 2 - 1::-1, :]
     return gain17, np.asarray(p3, dtype=np.float32)
 
 
@@ -716,15 +734,15 @@ def grain_class(ratio: float) -> int:
 # ---------------------------------------------------------------------- api
 
 def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
-               domain: str = "density") -> tuple[np.ndarray, dict]:
+               domain: str = "vst") -> tuple[np.ndarray, dict]:
     """Apply GEM at ``level`` (0..4) to an RGB frame, per channel.
 
     Works on the native dtype of ``rgb`` (uint8 or uint16) and returns the
     same dtype.  Channel order is assumed RGB, matching the rest of nkscan.
 
     ``domain`` chooses the working space the blocks are transformed in:
-    ``"density"`` (default, the port's own curve) or ``"vst"`` (the DLL's
-    variance-stabilising LUT of FUN_100184c0, see ``_vst_lut``).
+    ``"vst"`` (default, the DLL's variance-stabilising LUT of FUN_100184c0,
+    see ``_vst_lut``) or ``"density"`` (the port's older own curve).
     """
     if domain not in ("density", "vst"):
         raise ValueError(f"unknown domain {domain!r}")
@@ -785,6 +803,8 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
     wgt = radial_weight()
     t1, t2 = _radial_gain_tables(1.0)
     strength = LEVEL_STRENGTH.get(int(level), 0.0)
+    t1f = t1.reshape(-1)[:CORING_BINS]
+    t2f = t2.reshape(-1)[:CORING_BINS]
     blk = np.stack([_blocks(np.pad(dens[c], HOP, mode="reflect"))
                     for c in range(3)])
     sblk = np.stack([_blocks(np.pad(sigmas[c], HOP, mode="reflect"))
@@ -822,10 +842,24 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
         # reads is scaled by w = max(ratio * noise, 1), and the gain is then
         # applied to the unscaled spectrum (dividing by w afterwards).
         fw = f * wgt_fac
-        gain17, p3 = dll_gem_coring(fw, COH_MODE, strength)
+        if COH_MODE in CHAIN_MODES:
+            # the FUN_10012da0 chain: estimator -> FUN_10013520 gain ->
+            # FUN_10013cc0 cross-channel blend, the order FUN_10013dd0 runs.
+            p3, corr = coherence_scalar(fw, COH_MODE)
+            g = np.minimum(LEVEL_P4.get(int(level), 1.0) * t1f * corr[..., :CORING_BINS],
+                           t2f)
+            g = g * (1.0 - p3[..., None]) + p3[..., None]
+            g = np.minimum(g, 1.0).astype(np.float32)
+            g17 = np.ones(fw.shape[:-2] + (GRID, GRID), dtype=np.float32)
+            g17[..., :CORING_ROWS, :] = g.reshape(g.shape[:-1]
+                                                  + (CORING_ROWS, GRID))
+            g17[..., CORING_ROWS:, :] = g17[..., GRID // 2 - 1::-1, :]
+            f = cross_channel_blend(f * _from_centred(g17), radial_weight())
+        else:
+            gain17, p3 = dll_gem_coring(fw, COH_MODE, strength)
+            f = f * _from_centred(gain17)
         p3_sum += float(p3.sum())
         p3_n += p3.size
-        f = f * _from_centred(gain17)
         rec = sfft.irfft2(f, s=(TILE, TILE), axes=(-2, -1)).astype(np.float32)
         rec_out[:, r0:r1] = rec * win
         mout[:, r0:r1] = mean * (win ** 2)

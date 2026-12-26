@@ -1347,7 +1347,7 @@ def build_parser():
                    help="GEM slider 0..4 (0 = no change, 4 = strongest)")
     p.add_argument("--out", default=None)
     p.add_argument("--dpi", type=int, default=4000)
-    p.add_argument("--domain", choices=("density", "vst"), default="density",
+    p.add_argument("--domain", choices=("density", "vst"), default="vst",
                    help="working space for the blocks: the port's density "
                         "curve, or the DLL's variance-stabilising LUT")
     p.set_defaults(func=cmd_gem)
