@@ -390,26 +390,39 @@ written under its own name.  `FUN_100185f0` fills the first and
 (which it leaves at 0).
 
 The rule, read from the code and then confirmed by calling `FUN_100185f0`
-directly under Wine and dumping the result (probe81/probe82): with
-`ratio = *(ushort*)(ctx+0x12) / *(ushort*)(ctx+0x10)` and `noise` the
-per-bin array at ctx+0x9c,
+directly under Wine and dumping the result (probe81/probe82):
 
-    w[k] = max(ratio * noise[k], 1.0)
+    w[k] = max(ratio * noise[k], 1.0)         ratio = ctx+0x12 / ctx+0x10
 
 checked exactly over all 867 bins at ratio 1 (max error 0.0) and at
-ratio 0.5, where every bin falls back to 1.0.  The floor array at
-ctx+0x51c never bound in either run.  Because w >= 1 the stage can only
-*raise* the spectrum the coring reads; the division afterwards puts the
-gain back on the unscaled spectrum, so the net effect is
-`X * gain(X * w)`.  That matters because the coring's thresholds
-(`|A||B|+1`, the `1+r` clamp) are absolute.
+ratio 0.5, where every bin falls back to 1.0.
 
-Implemented in `native/gem.py` as `WEIGHT_RATIO` (default 0.0, which
-makes w = 1 and the stage a no-op).  Swept at the 500-px crop: levels 1-3
-get *weaker* as ratio grows (80.8 / 67.4 / 59.2 at ratio 0, 90.4 / 82.3 /
-75.7 at ratio 8) while level 4 gets stronger (74.4 down to 58.1), so the
-stage is real and affects the ladder, but with this normalisation of
-`noise` it does not land on 79 / 60 / 46 / 20.
+`noise` is `FUN_100184c0`'s, and it is not the frame's PSD.  The disassembly
+gives `noise[k] = ST1 / max((u_k * C * sqrt(...))^2, floor)` with the two
+x87 operands the decompiler calls extraout_ST0/ST1; ST1 turns out to be the
+same quantity for the reference bin.  So
+
+    noise[k] = (u[0] / u[k])^2        u[k] = round(T[ch][perm[k]])
+
+with `T` the 3x289 table at 0x100bf520 (written at 0x10018340 by scanning
+the 500-entry per-bin measurement, i.e. the histogram bin index of the
+grain magnitude in each bin) and `perm` the 289-entry index permutation at
+0x1005dd78.  Verified against the live ctx dump: max error 5e-8 over all
+867 bins, i.e. float rounding.  Over the 17x17 centred grid that is simply
+the reciprocal square of the measured magnitude, referenced to flat index
+0 -- not the power-spectrum shape.
+
+`ratio` is set outside the DLL: `InitDRAGImageProcess` copies it from its
+argument struct at +0x10, and the harness leaves it at 0, which makes w = 1
+for every bin.  It is not derivable from the DLL alone.
+
+Implemented in `native/gem.py` as `WEIGHT_RATIO` (default 0.0, which makes
+w = 1 and the stage a no-op), with `noise` built by that rule from
+`measure_noise_psd` (`_psd_centred` puts it on the 17x17 grid).  Swept at
+the 500-px crop: 82.0 / 69.5 / 62.3 / 82.6 at ratio 1, 90.7 / 83.2 / 77.6 /
+63.9 at ratio 6.  The stage is real and moves the ladder, but since the
+ratio itself comes from the host, it cannot be the whole story of the
+79 / 60 / 46 / 20 fit.
 
 
 ## 8. The native implementation in this repo

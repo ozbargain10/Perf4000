@@ -417,6 +417,17 @@ def _unpack187(vals: np.ndarray) -> np.ndarray:
     return full
 
 
+
+def _psd_centred(psd: np.ndarray) -> np.ndarray:
+    """A (TILE, TILE//2+1) rfft2-plane array on the 17x17 centred grid."""
+    out = np.zeros((GRID, GRID), dtype=psd.dtype)
+    for i in range(GRID):
+        fy = (i - GRID // 2) % TILE
+        out[i, :TILE // 2 + 1] = psd[fy]
+        out[i, TILE // 2 + 1:] = psd[fy, :TILE // 2][::-1]
+    return out
+
+
 def _from_centred(g17: np.ndarray) -> np.ndarray:
     """Map a 17x17 centred grid back onto this module's rfft2 half plane."""
     rows = np.arange(TILE)
@@ -735,15 +746,22 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
     sblk = np.stack([_blocks(np.pad(sigmas[c], HOP, mode="reflect"))
                      for c in range(3)])
     nh, nw = blk.shape[1], blk.shape[2]
-    # Spectrum weight of FUN_100185f0, in this module's rfft layout:
-    # w = max(ratio * noise, 1).  noise is the per-bin noise ratio the DLL
-    # keeps at ctx+0x9c; here the frame's own PSD / its mean.  ratio is the
-    # DLL's ctx+0x12 / ctx+0x10.  WEIGHT_RATIO 0 disables the stage.
+    # Spectrum weight of FUN_100185f0.  The DLL keeps noise at ctx+0x9c
+    # and builds w = max(ratio * noise, 1) (ratio = ctx+0x12 / ctx+0x10,
+    # which comes from the host via InitDRAGImageProcess, not the DLL).
+    # noise itself is FUN_100184c0: noise[k] = (u0 / u[k])^2 where u is
+    # the measured per-bin charge rounded to an integer, so over the
+    # 17x17 centred grid it is (mag0 / mag[k])^2 with flat index 0 as the
+    # reference.  WEIGHT_RATIO 0 makes w = 1 and the stage a no-op.
     if WEIGHT_RATIO:
-        wgt_fac = np.stack([
-            np.maximum(WEIGHT_RATIO
-                       * (psds[c] / max(float(psds[c].mean()), 1e-12)), 1.0)
-            for c in range(3)])[:, None, None].astype(np.float32)
+        wgt = []
+        for c in range(3):
+            g17 = _psd_centred(psds[c])
+            flat = g17.reshape(-1).astype(np.float64)
+            u = np.maximum(np.rint(np.sqrt(flat)), 1.0)
+            noise = (u[0] / u) ** 2
+            wgt.append(np.maximum(WEIGHT_RATIO * noise.reshape(GRID, GRID), 1.0))
+        wgt_fac = np.stack([_from_centred(w) for w in wgt])[:, None, None].astype(np.float32)
     else:
         wgt_fac = np.float32(1.0)
     nf = TILE // 2 + 1
