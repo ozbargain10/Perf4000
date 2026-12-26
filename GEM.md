@@ -177,12 +177,17 @@ magnitude grid, DC at (8, 8):
 w[i,j] = 1 / (1 + 0.04 * ((i-8)^2 + (j-8)^2))
 ```
 
-0.04 is 0.2 squared (0x10059ba8 is the double 0.2). It is 1 at DC and about
-0.24 at Nyquist. The same routine also builds two radial tables used by the
+0.04 is 0.2 squared (0x10059ba8 is the double 0.2). It is about 0.24 at
+Nyquist and **0 at DC** -- the DLL writes a zero there; the 153-bin table
+dumped from a live run has w[8,8] = 0.0 and agrees with this formula in
+every other bin to the bit. The same routine also builds two radial tables used by the
 gain: `0.5 * (1 - r)` clamped at 0.3, and `1 + r`, with
 `r = c * sqrt(((i-8)^2 + (j-8)^2) / 64)` (1/64 is 0x10059be8, so r =
 c*sqrt(dx^2+dy^2)/8) and a mode-dependent c (1.0 for the GEM modes; 0.6 is
-the fallback at 0x3f19999a).
+the fallback at 0x3f19999a). Note the cap table is `1 + r`, not `1 + T1`:
+`fstps` pops the scaled value, so the `faddl 1.0` that follows adds to the
+radius still on the stack. Both tables were dumped from a live run and
+match these formulas exactly, as does the coherence weight table.
 
 **The estimator** (`FUN_10012da0`) reads the three channels' complex bins in
 parallel (interleaved re/im, one 0x908-byte block each) and, per bin, forms
@@ -277,9 +282,9 @@ cAB = dot(A,B) * w / (|A||B| + 1)     A = R, B = G, C = B, G is the reference
 cAC = dot(A,C) * w / (|A||C| + 1)
 cBC = dot(B,C)       / (|B||C| + 1)          (no w on the G-B term)
 
-|A|' = |A| + 0.9*cAB + 0.9*cAC
+|A|' = |A| + 0.9*cAB + 0.7*cAC
 |B|' = |B| + 0.9*cBC + 0.7*cAB
-|C|' = |C| + 0.9*cBC + 0.9*cAC        each clamped at 0
+|C|' = |C| + 0.9*cBC + 0.7*cAC        each clamped at 0
 ```
 
 The block scalar is the same shape as the estimator's, but the accumulator
@@ -438,31 +443,50 @@ chain is implemented in the module too (`coherence_scalar`, `_dll_gain`,
 `cross_channel_blend`) because it is what the non-GEM modes run, but GEM does
 not go through it.
 
-One calibrated input is left: `LEVEL_STRENGTH`, the per-slider grain strength
-(a single scalar per level standing in for the per-block value the
-500-bin histogram curve fit produces). The reason is in section 5's open
-paragraph — the word "strength" means the floor the gain is blended to, and
-the coring as ported tops out at ~72 % hi-band retention, so strengths below
-that cannot be reached from these magnitudes.
+### Verified against the DLL, function for function
 
-`native/gem_ladder.py` applies the native filter to the GEM 0 frame and
-measures the same radial bands. At the 800-px crop with the default
-`LEVEL_STRENGTH` it prints
+`native/test_coring_vs_dll.py` runs the port against vectors dumped from a
+live DRAGNKL1.dll under Wine (`testdata/`, produced by `harness/probe84.c`,
+which calls `FUN_10012c10` for the tables and then `FUN_100136a0` itself on
+a synthetic 3 x 289 complex buffer at strengths 0.0, 0.3, 0.5 and 1.0):
+
+```
+tab_w.bin    max|dll-mine| = 0.000e+00  ok
+tab_t1.bin   max|dll-mine| = 0.000e+00  ok
+tab_t2.bin   max|dll-mine| = 0.000e+00  ok
+strength 0.00  max|gDLL-gMine| = 5.960e-08  ok      (float32 rounding)
+strength 0.30  max|gDLL-gMine| = 0.000e+00  ok
+strength 0.50  max|gDLL-gMine| = 0.000e+00  ok
+strength 1.00  max|gDLL-gMine| = 0.000e+00  ok
+all vectors match
+```
+
+Three discrepancies that comparison found, all now fixed in the port: the
+coherence weight must be 0 at DC (the DLL zeroes it), the `cAC` terms carry
+0.7 in all three channels (not 0.9 in A and C), and the cap table is `1 + r`
+rather than `1 + T1`.
+
+### The slider, and what is still missing
+
+`LEVEL_STRENGTH` is the one input still calibrated rather than taken from the
+binary (per slider level, a single scalar standing in for the per-block value
+the 500-bin histogram curve fit produces). With the verified coring the
+ladder at the 2000-px crop is
 
 ```
 lvl   hi%   target
-  1   86.7    79.0
-  2   77.8    60.0
-  3   73.2    46.0
-  4   97.4    20.0
+  1   80.5    79.0
+  2   65.3    60.0
+  3   54.4    46.0
+  4   44.3    20.0
 ```
 
-which is a diagnostic, not a match: it shows the response is non-monotonic
-in strength (§5: at strength 0 the `a`-blend drives p3 to 0.125 and most
-bins stop being attenuated at all). Fitting the four strengths to the ladder
-at the 2000-px crop reproduced it to within a point in an earlier build that
-was the wrong branch; with the real coring the fit does not close, and the
-missing piece is the scale the spectrum is put on before the coring reads it.
+monotonic now, and level 1 lands. Levels 2 and 3 sit high, and level 4
+cannot be reached by any strength: at strength 0 the `a`-blend pins p3 at
+0.1875 and the gain stops short. The suspected reason is the scale the
+spectrum is put on before the coring reads it — the gain is compared against
+absolute thresholds (`|A||B| + 1`, the `1 + r` cap), so a spectrum a factor of
+a few off in scale changes how many bins get attenuated at all.
 
 Not implemented: the ROC-side modes (sections 1 and 5), the `FUN_1001d090`
 packed-FFT permutation, and the density domain's film-base offset, which is

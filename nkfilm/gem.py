@@ -496,9 +496,9 @@ def dll_gem_coring(spec: np.ndarray, mode: int = COH_MODE,
         cAB = dot(A,B) * w / (|A||B| + 1)
         cAC = dot(A,C) * w / (|A||C| + 1)
         cBC = dot(B,C)       / (|B||C| + 1)
-        nA  = |A| + 0.9*cAB + 0.9*cAC
+        nA  = |A| + 0.9*cAB + 0.7*cAC
         nB  = |B| + 0.9*cBC + 0.7*cAB
-        nC  = |C| + 0.9*cBC + 0.9*cAC     (each clamped at 0)
+        nC  = |C| + 0.9*cBC + 0.7*cAC     (each clamped at 0)
 
     with w the radial Lorentzian of FUN_10012c10.  The block scalar is
 
@@ -515,6 +515,7 @@ def dll_gem_coring(spec: np.ndarray, mode: int = COH_MODE,
     k = np.arange(GRID) - (GRID // 2)
     w17 = (1.0 / (1.0 + (RADIAL_K ** 2) * (k[:, None] ** 2 + k[None, :] ** 2))
            ).astype(np.float32)
+    w17[GRID // 2, GRID // 2] = 0.0        # DC carries no weight in the DLL
     w = w17[:CORING_ROWS]
     sum_w = float(w.sum())
     t1, t2 = _radial_gain_tables(1.0)
@@ -541,9 +542,9 @@ def dll_gem_coring(spec: np.ndarray, mode: int = COH_MODE,
     cAC = dotAC * w / (mA * mC + 1.0)
     cBC = dotBC / (mB * mC + 1.0)
 
-    nA = np.maximum(mA + 0.9 * cAB + 0.9 * cAC, 0.0)
+    nA = np.maximum(mA + 0.9 * cAB + 0.7 * cAC, 0.0)
     nB = np.maximum(mB + 0.9 * cBC + 0.7 * cAB, 0.0)
-    nC = np.maximum(mC + 0.9 * cBC + 0.9 * cAC, 0.0)
+    nC = np.maximum(mC + 0.9 * cBC + 0.7 * cAC, 0.0)
 
     acc = ((dotAB + dotBC) * w).sum(axis=(-2, -1), dtype=np.float64)
     acc = np.maximum(acc, 1.0)
