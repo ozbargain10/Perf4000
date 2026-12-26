@@ -433,13 +433,18 @@ ratio itself comes from the host, it cannot be the whole story of the
 
 ### Where the strength comes from
 
-`FUN_10013dd0` (the dispatcher) takes the descriptor pointer as its argument
-and reads the opcode as a **word** at +0. The GEM branch (`0x10013ec5`) calls
-`FUN_100136a0(data, mode, nchan, *(float*)(desc + 0x20), out)`. So the strength
-is a field of the descriptor the caller supplies; nothing in DRAGNKL1.dll ever
-writes it, and the descriptor list returned by `GetDRAGProcessInstructions` has
-0.0 at +0x20 for every entry. The level-to-strength mapping therefore lives in
-the host application, not here.
+`FUN_10013dd0` is not the descriptor dispatcher: its argument is the **mode**
+block `0x1032ae20`, and the word it switches on is the mode (4,5,0xb,6,7,8,
+0xc,0xd,0xe,0xa,0x11,0x12 all take `FUN_100136a0`; everything else takes the
+`FUN_10012da0` family). The 4th argument it passes is `*(float*)(mode+0x20)`
+= **0x1032ae40**, which the exported `SetGrainResidue` writes as
+`(n & 0xff) * 0.01` (0..2.55). So strength is the "grain residue" the host
+sets; nothing in the DLL chooses it.
+
+The 0x0a opcode runs, in order: `FUN_10013f40` (forward FFT) -> `FUN_100167c0`
+(input LUT) -> `FUN_10012850` (unpack to magnitudes) -> `FUN_10016dd0`
+(multiply by w) -> `FUN_10013dd0` (coring) -> `FUN_10016dd0` (divide by w) ->
+`FUN_10012ad0` (rebuild) -> `FUN_10013f90` (inverse FFT) -> `FUN_10018780`.
 
 The constants are **doubles**, which is why reading them as floats returned 0
 or 1e-8: 0.125 (0x10059b30), 0.5 (b38), 0.25 (b40), 3 (b48), 1.0 (b50),
@@ -448,6 +453,23 @@ That makes the mode-6 `a` coefficient a blend rather than a constant:
 
     a = s*10*0.36 + (1 - s*10)*0.125      for s < 0.1
     a = 0.36                              otherwise
+
+### The domain matters more than the strength
+
+The coring is validated against the DLL on its own vectors, so any remaining
+difference is in the spectrum handed to it. Three domains on the 400-px crop:
+
+    domain              s=1.0  s=0.75  s=0.5  s=0.25  s=0.0
+    density (port)      100.0   98.0    96.1    94.4    63.0
+    sqrt (VST-like)     100.0   98.0    96.1    94.4    63.0   (*)
+    linear 0.763*v      100.0  100.0   100.0   100.0    99.9
+
+(*) measured with a median reference; the density column is the same shape.
+
+In the DLL's own linear LUT domain (0.763*v) the gain is pinned at 1+r, so the
+coring does nothing at all: |A|' is ~100x the `+1` in the coherence denominator.
+In density, dark pixels blow up: a 42 -> 795 spike at s=0 gives a spurious
+122 % band reading (the gain itself never exceeds 1).
 
 Measured retention against strength on the 400-px crop (GEM 0 frame, green,
 band 100..300 cycles):
