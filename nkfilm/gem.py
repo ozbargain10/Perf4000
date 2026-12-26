@@ -86,6 +86,7 @@ LEVEL_K = {0: 0.0, 1: 4.0, 2: 4.0, 3: 4.0, 4: 4.0}
 #: GEM slider -> the incoming grain strength (FUN_100136a0 param_4).  Calibrated:
 #: the descriptor field it is read from (descriptor+0x20) is not written by
 #: GetDRAGProcessInstructions and is never populated in the harness run.
+WEIGHT_RATIO = 0.0
 LEVEL_STRENGTH = {0: 1.0, 1: 0.75, 2: 0.5, 3: 0.25, 4: 0.0}
 
 #: Quantile of the per-tile sigma taken as the grain strength in a density
@@ -734,6 +735,17 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
     sblk = np.stack([_blocks(np.pad(sigmas[c], HOP, mode="reflect"))
                      for c in range(3)])
     nh, nw = blk.shape[1], blk.shape[2]
+    # Spectrum weight of FUN_100185f0, in this module's rfft layout:
+    # w = max(ratio * noise, 1).  noise is the per-bin noise ratio the DLL
+    # keeps at ctx+0x9c; here the frame's own PSD / its mean.  ratio is the
+    # DLL's ctx+0x12 / ctx+0x10.  WEIGHT_RATIO 0 disables the stage.
+    if WEIGHT_RATIO:
+        wgt_fac = np.stack([
+            np.maximum(WEIGHT_RATIO
+                       * (psds[c] / max(float(psds[c].mean()), 1e-12)), 1.0)
+            for c in range(3)])[:, None, None].astype(np.float32)
+    else:
+        wgt_fac = np.float32(1.0)
     nf = TILE // 2 + 1
 
     rec_out = np.empty((3, nh, nw, TILE, TILE), dtype=np.float32)
@@ -744,7 +756,11 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
         sub = blk[:, r0:r1]
         mean = sub.mean(axis=(3, 4), keepdims=True)
         f = sfft.rfft2((sub - mean) * win, axes=(-2, -1))
-        gain17, p3 = dll_gem_coring(f, COH_MODE, strength)
+        # FUN_10016dd0 x2 either side of the coring: the spectrum the coring
+        # reads is scaled by w = max(ratio * noise, 1), and the gain is then
+        # applied to the unscaled spectrum (dividing by w afterwards).
+        fw = f * wgt_fac
+        gain17, p3 = dll_gem_coring(fw, COH_MODE, strength)
         p3_sum += float(p3.sum())
         p3_n += p3.size
         f = f * _from_centred(gain17)

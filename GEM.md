@@ -320,16 +320,16 @@ descriptor variants) and the harness confirms it is never populated.
 
 Not transcribed: the packed real-FFT index permutation in `FUN_1001d090`.
 
-**Open: the scale the coring sees.** Ported literally (nkfilm/gem.py,
+**The scale the coring sees.** Ported literally (nkfilm/gem.py,
 `dll_gem_coring`) the coring on a real GEM-0 frame tops out at 72.3 % hi-band
-retention (strength 0.12) and rises again above that (79 % at 0.12 -> 97 % at
-0.0 because `a` drops to 0.125 below the 0.1 knee). Nikon's measured ladder is
+retention (strength 0.12) and rises again above that (97 % at 0.0 because
+`a` drops to 0.125 below the 0.1 knee).  Nikon's measured ladder is
 79 / 60 / 46 / 20, so strengths below 60 % are unreachable with these
-magnitudes. The spectrum the coring reads is first put through the two weight
-LUTs the measurement stages build (`FUN_10016dd0` with DAT_1032c188 before and
-DAT_1032cf14 after); that normalisation is part of what sets |X|', and it is
-the missing piece. Until it is transcribed the per-level strength is a
-stand-in.
+magnitudes.  The spectrum the coring reads is scaled first: see the weight
+subsection above for the rule (w = max(ratio * noise, 1), lifted and put
+back by the two FUN_10016dd0 calls).  What remains open is the
+normalisation of the `noise` array at ctx+0x9c, built by FUN_100184c0 --
+until that is transcribed the per-level strength is a stand-in.
 
 ## 6. Measured behaviour
 
@@ -365,6 +365,52 @@ structure.
   This is how the descriptors in section 2 were read out of a live run.
 - The measured ladder: five scans through the Windows-only Nikon Scan 4 GUI,
   which is the only way to get a GEM-0..4 ladder from the real product.
+
+
+### The weight either side of the coring
+
+The 0x0a opcode runs (DRAGCore, case '\n'):
+
+```
+FUN_10013f40    forward FFT of the block
+FUN_100167c0    unpack to the 17x17 centred grid
+FUN_10012850    magnitudes and phases
+FUN_10016dd0  x DAT_1032c188      scale the complex spectrum
+FUN_10013dd0    the coring (FUN_100136a0 for GEM)
+FUN_10016dd0  x DAT_1032cf14      scale back
+FUN_10012ad0    repack, inverse FFT
+```
+
+`FUN_10016dd0` is an elementwise multiply: `spec[k] *= w[k]` for 289
+bins per channel.  The two tables are context fields, not symbols with
+their own storage: `DAT_1032c188 = ctx + 0xe28` and `DAT_1032cf14 =
+ctx + 0x1bb4` (ctx = the 0x1032b360 block), which is why neither is ever
+written under its own name.  `FUN_100185f0` fills the first and
+`FUN_100186c0` the second, the latter as `1/w` for every bin except DC
+(which it leaves at 0).
+
+The rule, read from the code and then confirmed by calling `FUN_100185f0`
+directly under Wine and dumping the result (probe81/probe82): with
+`ratio = *(ushort*)(ctx+0x12) / *(ushort*)(ctx+0x10)` and `noise` the
+per-bin array at ctx+0x9c,
+
+    w[k] = max(ratio * noise[k], 1.0)
+
+checked exactly over all 867 bins at ratio 1 (max error 0.0) and at
+ratio 0.5, where every bin falls back to 1.0.  The floor array at
+ctx+0x51c never bound in either run.  Because w >= 1 the stage can only
+*raise* the spectrum the coring reads; the division afterwards puts the
+gain back on the unscaled spectrum, so the net effect is
+`X * gain(X * w)`.  That matters because the coring's thresholds
+(`|A||B|+1`, the `1+r` clamp) are absolute.
+
+Implemented in `native/gem.py` as `WEIGHT_RATIO` (default 0.0, which
+makes w = 1 and the stage a no-op).  Swept at the 500-px crop: levels 1-3
+get *weaker* as ratio grows (80.8 / 67.4 / 59.2 at ratio 0, 90.4 / 82.3 /
+75.7 at ratio 8) while level 4 gets stronger (74.4 down to 58.1), so the
+stage is real and affects the ladder, but with this normalisation of
+`noise` it does not land on 79 / 60 / 46 / 20.
+
 
 ## 8. The native implementation in this repo
 
