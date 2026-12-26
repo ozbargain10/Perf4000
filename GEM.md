@@ -135,32 +135,68 @@ FUN_10013f90  write block back
 FUN_10018780  scatter rows to the host
 ```
 
-`FUN_10012da0` is the estimator. Per frequency bin it has the three
-channels' complex coefficients; it computes each channel's magnitude, the
-pairwise normalised cross-products, and then rebuilds each channel's
-magnitude as
+`FUN_10012da0` is the coherence estimator; `FUN_10013520` is the magnitude gain;
+`FUN_10013cc0` is the cross-channel blend. Read in that order they are the
+whole coring.
+
+**The per-bin weight** (`FUN_10012c10`) is a radial Lorentzian on the 17x17
+magnitude grid, DC at (8, 8):
 
 ```
-|c1|' = |c1| * (1 - w) + w * (cross(c1,c2)/|c2|) * 0.9 + w * (cross(c1,c3)/|c3|) * 0.7
+w[i,j] = 1 / (1 + 0.04 * ((i-8)^2 + (j-8)^2))
 ```
 
-(clamped at zero), with `w` the normalised grain-strength weight for that
-bin. The blend weights 0.9 and 0.7 are literals at 0x10059bfc and 0x10059c00.
-The per-block scalar that comes back out of `FUN_10012da0` is an LLMMSE-style
-factor
+0.04 is 0.2 squared (0x10059ba8 is the double 0.2). It is 1 at DC and about
+0.24 at Nyquist. The same routine also builds two radial tables used by the
+gain: `0.5 * (1 - r)` clamped at 0.3, and `1 + r`, with
+`r = c * sqrt(((i-8)^2 + (j-8)^2) / 10240)` and a mode-dependent c (1.0 for
+the GEM modes; 0.6 is the fallback at 0x3f19999a).
+
+**The estimator** (`FUN_10012da0`) accumulates, over all bins and channels,
+the cross-channel products
 
 ```
-g = ((r*s) / (1 + r*s)) * b + 1) * a
+cross(X,Y) = X_re*Y_im + X_im*Y_re        (a symmetric bilinear form)
+term       = cross(X,Y) * w / (|X|*|Y| + 1)
 ```
 
-with `a = 0.36`, `b = 0.5` for modes 6/7/8/0xc/0xd (the GEM family), and
-`a = 0.1`, `b = 1.0` for the ROC-side modes. `FUN_10012da0` also pins two
-more per-mode constants, 0.36/0.5 and 0.1/1.0, on entry.
+What it returns is a single scalar for the block, in 0.36..0.54:
 
-Not yet transcribed: the exact packed real-FFT index permutation in
-`FUN_1001d090`, the two 16x16 LUTs (`DAT_1032a620`, `DAT_1032aa20`) once
-they are built at runtime rather than loaded from `.rdata`, and the
-`FUN_100136a0` branch used by modes 4/5/0xb..0x12.
+```
+p3 = ((acc * s / (1 + acc * s)) * 0.5 + 1.0) * 0.36,   s = 0.25 / sqrt(sum w) * 1.2
+```
+
+**The gain** (`FUN_10013520`), per bin per channel, with M the magnitude:
+
+```
+g = min(p4 * 0.5*(1 - r) * M, 1 + r)      then   g = g*(1 - p3) + p3
+if 0 <= g < 1: multiply the complex bin by g
+```
+
+(so the gain can only attenuate, never amplify).
+
+**The cross-channel blend** (`FUN_10013cc0`), per bin, on the complex bins:
+
+```
+A' = (A*w + (0.4*C + 0.7*B) * (1-w)) / ((1-w) + w^2)
+```
+
+with B the next channel and C the one after, and the symmetric rotations for
+the other two. At DC w = 1 and the bin is untouched; at high frequency the
+channel is replaced by a weighted mix of the other two. This is the step that
+makes GEM multi-channel: grain is shared between the dye layers, real detail
+is not, so the shared part survives the mix and the rest does not.
+
+The three radial tables are built in `FUN_10012c10`: `DAT_10328fa0` is w,
+`DAT_10328b00` is w^2 and `DAT_103298e0` is 1-w, so the divisor is
+`(1-w) + w^2` exactly as shown. The blend weights are 0.7 and 0.4
+(0x10059c00 and 0x10059c30 as floats, read from the section bytes rather
+than inferred).
+
+Not transcribed: the packed real-FFT index permutation in `FUN_1001d090`, and
+the `FUN_100136a0` branch that replaces all of the above for modes
+4/5/0xb..0x12 (the ROC-side family, which is why the tables are built
+differently for them).
 
 ## 6. Measured behaviour
 
@@ -199,23 +235,36 @@ structure.
 
 ## 8. The native implementation in this repo
 
-`nkfilm/gem.py` follows the structure above: density domain, a grain
+`native/gem.py` follows the structure above: density domain, a grain
 strength vs density curve measured per frame against a median-filtered
 downsized reference (stage 6), a per-bin noise PSD measured through the same
 16x16 windowed transform with the same 3x3 binomial smoothing, and a
-per-block coring gain with a per-slider residual floor. `tests/gem_ladder.py`
-reproduces the table in section 6 with the native filter applied to the GEM 0
-frame:
+per-block coring gain with a per-slider residual floor. All three channels
+are transformed in lockstep so the cross-channel blend of section 5 runs on
+real data, not on a placeholder.
+
+`native/gem_ladder.py` applies the native filter to the GEM 0 frame and
+measures the same radial bands:
 
 ```
-lvl   hi%   target   mean0->1  std0->1
-  1   78.9    79.0    132.6->132.2  56.77->56.64
-  2   60.3    60.0    132.6->131.7  56.77->56.58
-  3   45.6    46.0    132.6->131.3  56.77->56.61
-  4   20.4    20.0    132.6->130.5  56.77->56.72
+lvl   hi%   target   vhi%   target   mean0->1      std0->1
+  0  100.0   100.0   100.0   100.0   132.6->132.6  56.77->56.77
+  1   79.1    79.0    71.5   155.0   132.6->131.4  56.77->57.34
+  2   59.9    60.0    53.8   102.0   132.6->131.1  56.77->57.20
+  3   45.8    46.0    40.8    66.0   132.6->130.8  56.77->57.10
+  4   20.5    20.0    17.3    21.0   132.6->130.4  56.77->56.92
 ```
 
-What it does not yet do, and section 5 explains: the cross-channel
-prediction that mixes the other two channels' coefficients into each one.
-That is the next piece of arithmetic to port, and the reason the notes above
-are written down in this much detail.
+The hi band, which is the band GEM is specified on, tracks the Nikon ladder
+to within half a point at every step. The very-high band does not: the
+implementation attenuates it slightly more than the hi band, while the
+measured ladder has it rising 55% at GEM 1 and 2% at GEM 2 before falling.
+That column is from five separate scans and is not pixel-registered, and no
+attenuation-only filter can produce a rise, so it is recorded as an open
+question rather than fitted. Standard deviation moves the same way as the
+measured ladder (up a little, then back), which is the blend restoring
+high-frequency amplitude in the direction the real product does.
+
+Not implemented: the ROC-side modes (sections 1 and 5), and the density
+domain's film-base offset, which is taken from the frame's own minimum.
+

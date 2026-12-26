@@ -23,21 +23,23 @@ pixels: the DLL computes the magnitude plane of a 16x16 block, squares it
 and smooths it with [0.25, 0.5, 0.25] on each axis (constants read from
 ``.rdata`` 0x10059bf0 / 0x10059b84).
 
-This module follows that structure, not yet its every constant:
+This module follows that structure:
 
   * density domain, because film grain is a density fluctuation;
   * a grain strength vs density curve measured on the frame itself, from a
     median-filtered, downsized, re-expanded copy (stage 6);
   * a grain noise PSD measured per frequency bin on the residual, by the
     same 16x16 windowed transform and the same 3x3 binomial smoothing;
-  * a per-block, per-bin coring gain, applied per channel, blended across
-    channels with the DLL's 0.9 / 0.7 weights.
+  * a per-block, per-bin coring gain, applied per channel, followed by the
+    DLL's cross-channel blend: each bin becomes a radial-weighted mix of the
+    channel and its correlation with the other two (0.7 / 0.4), normalised by
+    (1-w) + w^2.
 
-What is deliberately *not* claimed here: the exact multi-channel estimator
-in ``FUN_10012da0`` (the DLL predicts each channel's coefficient partly from
-the cross-correlations with the other two), the packed real-FFT layout, and
-the 500-bin magnitude histogram that feeds its curve fit.  The reverse
-engineering notes describe those; this is the working approximation.
+Still not matched to the binary: the exact multi-channel coherence scalar
+(FUN_10012da0), the packed real-FFT layout, and the 500-bin magnitude
+histogram that feeds its curve fit.  The reverse engineering notes describe
+those; the gain constants here are calibrated against Nikon's measured ladder
+instead of taken from them.
 
 The slider is 0..4 (the Nikon Scan GEM slider range).  ``LEVEL_FLOOR`` and
 ``LEVEL_K`` hold the two per-step constants, calibrated so that the
@@ -57,21 +59,29 @@ HOP = TILE // 2
 #: Frequency-plane smoothing kernel (DLL .rdata 0.25 / 0.5 / 0.25).
 FREQ_KERNEL = np.array([0.25, 0.5, 0.25], dtype=np.float32)
 
-#: Inter-channel blend weights the DLL uses when it mixes the cross-channel
-#: prediction into a channel's own coefficient.
-CROSS_WEIGHT_A = 0.9
-CROSS_WEIGHT_B = 0.7
+#: Radial grain-frequency weight, from FUN_10012c10: the DLL builds
+#:     w[i,j] = 1 / (1 + 0.04 * ((i-8)^2 + (j-8)^2))
+#: on its 17x17 magnitude grid (double arithmetic, .rdata 0x10059ba8 = 0.2 as
+#: the spacing, 0x10059b50 = 1.0 as a *double*).  r is the distance in bins
+#: from DC, so w is 1 at DC and falls as a Lorentzian with radius.
+RADIAL_K = 0.2
+
+#: Cross-channel blend weights, FUN_10013cc0: the other two channels enter the
+#: blend at 0.7 and 0.4 (.rdata 0x10059c00, 0x10059c30).  This is the DLL's
+#: multi-channel step - grain is correlated between layers, real detail is not.
+CROSS_A = 0.7
+CROSS_B = 0.4
 
 #: GEM slider position -> residual grain floor.  The floor is the fraction of
 #: grain *amplitude* the filter never removes: the square root of the
 #: high-frequency band-power retention measured on Nikon Scan's own ladder
 #: (GEM 1..4 -> 79 / 60 / 46 / 20 % of the GEM 0 high-band power).
-LEVEL_FLOOR = {0: 1.00, 1: 0.89, 2: 0.78, 3: 0.68, 4: 0.45}
+LEVEL_FLOOR = {0: 1.00, 1: 0.747, 2: 0.652, 3: 0.570, 4: 0.373}
 
 #: GEM slider position -> coring constant ``k`` in
 #: gain = clip(1 - k * N(f)/P(f), LEVEL_FLOOR, 1).
 #: Fitted so the band-power retention of a real scan lands on that ladder.
-LEVEL_K = {0: 0.0, 1: 0.4, 2: 1.0, 3: 2.0, 4: 5.0}
+LEVEL_K = {0: 0.0, 1: 4.0, 2: 4.0, 3: 4.0, 4: 4.0}
 
 #: Quantile of the per-tile sigma taken as the grain strength in a density
 #: bin: grain is a property of the stock, so it is the quiet end of each bin
@@ -139,6 +149,42 @@ def _fold(blocks: np.ndarray, hop: int = HOP) -> np.ndarray:
 def _window(bs: int = TILE) -> np.ndarray:
     one = np.hanning(bs + 2)[1:-1].astype(np.float32)
     return one[:, None] * one[None, :]
+
+
+def radial_weight(bs: int = TILE) -> np.ndarray:
+    """The DLL's per-bin radial weight, on this module's rfft2 grid.
+
+    ``w(f) = 1 / (1 + k^2 r^2)`` with k = ``RADIAL_K`` and r in bins from DC,
+    which is FUN_10012c10's ``1 / (1 + 0.04 ((i-8)^2 + (j-8)^2))`` written in
+    frequency-index terms.  DC gets 1, Nyquist about 0.24.
+    """
+    fy = np.fft.fftfreq(bs, d=1.0 / bs)          # bins, -8..7
+    fx = np.fft.rfftfreq(bs, d=1.0 / bs)         # bins, 0..8
+    r2 = fy[:, None] ** 2 + fx[None, :] ** 2
+    return (1.0 / (1.0 + (RADIAL_K ** 2) * r2)).astype(np.float32)
+
+
+def cross_channel_blend(spec: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """FUN_10013cc0: blend each channel with the other two, per bin.
+
+    ``spec`` is (3, nh, nw, TILE, TILE//2+1) complex.  For each channel:
+
+        A' = (A*w + (CROSS_B*C + CROSS_A*B) * (1-w)) / ((1-w) + w^2)
+
+    where B is the next channel and C the one after it.  At DC w = 1 so the
+    bin is untouched; where grain lives (w small) the channel is pulled toward
+    the other two, which are carrying the same grain and different detail.
+    """
+    one_minus = (1.0 - w)[None, None, :, :].astype(np.float32)
+    ww = (w ** 2)[None, None, :, :].astype(np.float32)
+    den = one_minus + ww
+    wb = w[None, None, :, :].astype(np.float32)
+    out = np.empty_like(spec)
+    for c in range(3):
+        nxt = spec[(c + 1) % 3]
+        nxt2 = spec[(c + 2) % 3]
+        out[c] = (spec[c] * wb + (CROSS_B * nxt2 + CROSS_A * nxt) * one_minus) / den
+    return out
 
 
 def _smooth_freq(power: np.ndarray) -> np.ndarray:
@@ -307,7 +353,15 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
             "tile": TILE, "hop": HOP, "channels": {}}
     if level == 0:
         return rgb.copy(), info
+    k = LEVEL_K.get(int(level), level)
+    floor = LEVEL_FLOOR.get(int(level), 0.0)
     out = np.empty_like(rgb)
+
+    # Per-channel measurement first: density, stage-6 reference, grain curve,
+    # noise PSD.  The DLL measures every channel before it reduces any.
+    dens = np.empty((3,) + rgb.shape[:2], dtype=np.float32)
+    psds = []
+    sigmas = []
     for c in range(3):
         plane = rgb[:, :, c].astype(np.float32)
         d = _to_density(plane, white)
@@ -317,7 +371,45 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0) -> tuple[np.ndarray, dict]:
             "sigma_density": float(np.median(curve)),
             "sigma_min": float(curve.min()), "sigma_max": float(curve.max()),
         }
-        got = reduce_plane(plane, level, white)
+        dens[c] = d
+        psds.append(measure_noise_psd(d, ref))
+        sigmas.append(_strength_lookup(edges, curve, d))
+
+    # Reduction: blocks in lockstep across the three channels, gain then
+    # cross-channel blend, exactly the DLL's order.
+    h, w = dens.shape[1:]
+    win = _window()
+    wgt = radial_weight()
+    blk = np.stack([_blocks(np.pad(dens[c], HOP, mode="reflect"))
+                    for c in range(3)])
+    sblk = np.stack([_blocks(np.pad(sigmas[c], HOP, mode="reflect"))
+                     for c in range(3)])
+    nh, nw = blk.shape[1], blk.shape[2]
+    nf = TILE // 2 + 1
+
+    rec_out = np.empty((3, nh, nw, TILE, TILE), dtype=np.float32)
+    mout = np.empty((3, nh, nw, TILE, TILE), dtype=np.float32)
+    chunk = max(1, int(4_000_000 // (3 * nw * TILE * nf)))
+    for r0 in range(0, nh, chunk):
+        r1 = min(nh, r0 + chunk)
+        sub = blk[:, r0:r1]
+        mean = sub.mean(axis=(3, 4), keepdims=True)
+        f = sfft.rfft2((sub - mean) * win, axes=(-2, -1))
+        for c in range(3):
+            s = sblk[c, r0:r1].mean(axis=(2, 3)) * float(win.std())
+            f[c] *= _plane_gain(f[c], psds[c], s, k, floor)
+        f = cross_channel_blend(f, wgt)
+        rec = sfft.irfft2(f, s=(TILE, TILE), axes=(-2, -1)).astype(np.float32)
+        rec_out[:, r0:r1] = rec * win
+        mout[:, r0:r1] = mean * (win ** 2)
+
+    den = _fold(np.broadcast_to((win ** 2)[None, None],
+                                (nh, nw, TILE, TILE)).astype(np.float64))
+    den = np.maximum(den, 1e-9)
+    for c in range(3):
+        res = (_fold(rec_out[c]) + _fold(mout[c])) / den
+        res = res[HOP:HOP + h, HOP:HOP + w]
+        got = _from_density(res.astype(np.float32), white)
         if rgb.dtype == np.uint8:
             out[:, :, c] = np.clip(np.rint(got), 0, 255).astype(np.uint8)
         elif rgb.dtype == np.uint16:
