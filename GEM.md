@@ -696,6 +696,22 @@ on the mode-3 chain + fitted `LEVEL_P4` (the only combination that puts the
 ladder on Nikon's numbers) until the scale question is settled; the mode-6 path
 is the verified-exact one against the DLL vectors (`test_coring_vs_dll.py`).
 
+### The scale, measured on both sides
+
+Live coring input (the `data:` dump) has |F| of order 0.24 at the first bins.
+That is exactly what the chain predicts: a 16x16 FFT of the frame's LUT-mapped
+values (LUT slope 0.00127 per 16-bit unit) divided by 256 (the 1/256 constant
+in FUN_10012850). The port's VST domain, measured the same way on gx0.tif,
+gives median |F| 0.44 (R) / 0.95 (G) / 0.52 (B) - the same order, about 1.5-2x
+larger, because its LUT is steeper (0.00165-0.00334 per 8-bit unit) and it does
+not divide the spectrum by 256.
+
+With those magnitudes the port's mode-6 coring at strength 0.20 (the measured
+GEM-3 value) gives mean p3 = 0.45, hence a gain around 0.25 - i.e. it takes the
+hi band to ~19% (measured), while Nikon's GEM 3 keeps 46%, which needs an
+amplitude gain of ~0.68. A 1.5-2x difference in |F| moves p3 only slightly
+(it is dominated by `a`), so the gap is in the gain, not in the spectrum scale.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
