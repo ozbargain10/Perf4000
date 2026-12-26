@@ -443,6 +443,16 @@ GEM 1 / GEM 0  103%   95%     82%     74%     75%     85%    102%    129%    170
   band is either a later stage or the reconstruction, and it is the clearest
   known difference between the port and Nikon's output.
 
+The port's own numbers, same crop, GEM 1, both working domains, confirm the
+direction is one-sided: hi / vhi retention is 72.8/73.1 (R), 79.0/48.5 (G),
+69.4/34.5 (B) in the VST domain and 47.6/54.0, 42.9/16.9, 42.6/37.1 in the
+density domain - vhi never exceeds 100 % in any channel or domain, while the
+measured Nikon ladder has 163 % green at the same step. The apply loop in
+FUN_100136a0 is the gate: the gain is written back only inside
+`if (gain < 1.0)` (the 1.0 is _DAT_10059b88), so a bin can be left alone but
+never amplified. That rules out the coring as the source of the rise and
+leaves the reconstruction (block window, overlap-add) or a stage after it.
+
 ## 9. The native implementation in this repo
 
 `native/gem.py` follows the binary. Measurement: density domain, a grain
