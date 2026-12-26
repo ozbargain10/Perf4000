@@ -579,8 +579,8 @@ info[0x108] (byte, 0..100, "grain reduction")  ->  100 - v  ->  (100 - v) * 0.01
 
 and p4 is therefore bounded by [0, 1]. The field is filled in the host
 (NikonScan4.ds) by the virtual method that populates the info block before
-`DRAGInit`; the literal slider-to-`info[0x108]` table has not been located in
-the host yet.
+`DRAGInit`; the table was then measured directly from a live Nikon Scan
+session (below).
 
 Read from the host's disassembly, the binding is exact: `FUN_10019890` (the
 routine that builds the info block and calls `DRAGInit`) writes
@@ -606,33 +606,54 @@ found no other candidate. Closing this needs a live capture of the 284-byte
 block at GEM 1-4 (the same capture that gave the mode), or a debugger step of
 the host; it is not obtainable from the two images alone.
 
-The `LEVEL_P4` values in the port (1.678 / 1.195 / 0.879 / 0.322) are the
-slider-to-multiplier mapping fitted at the 2000-px crop. They are not the raw
-0..1 residue - level 1 and 2 exceed 1, which the DLL's p4 cannot do. That is a
-scale statement, not an error: the port's M is in the VST domain it builds
-itself, so the fitted number carries the domain's scale as well as the
-residue. If the level-1 residue is 1.00 then the port's magnitude is 0.596x the
-DLL's, and the implied residues are 1.00 : 0.712 : 0.524 : 0.192 - close to a
-100 / 70 / 50 / 20 % slider. Nothing in the DLL confirms those numbers.
+**The slider table, measured.** The residue the DLL receives for each slider
+setting was read out of a live Nikon Scan 4.0 session on the LS-4000 (the VM
+with the FireWire controller passed through): a debugger was attached to
+`Nikon Scan.exe`, breakpoints armed on `DRAGInit` (DRAGNKL1+0x1140, 0x1190,
+0x11d0), and the 284-byte info block dumped at each hit. The slider was moved
+1 -> 2 -> 3 -> 4 with a Preview after each, so each hit is one setting:
+
+| Digital GEM slider | `info[0x108]` | residue = 100 - v | p4 = residue * 0.01 |
+|---:|---:|---:|---:|
+| off (Post Processing unchecked) | 0 | 100 | 1.00 |
+| 1 | 40 (0x28) | 60 | 0.60 |
+| 2 | 60 (0x3c) | 40 | 0.40 |
+| 3 | 80 (0x50) | 20 | 0.20 |
+| 4 | 95 (0x5f) | 5 | 0.05 |
+
+So the slider is `v = 100 * (1 - (level - 1 + 1) / 5)` at the ends: 40, 60, 80,
+95 - and p4 = 0.60 / 0.40 / 0.20 / 0.05, linear from 0.60 down to 0.05, with
+1.00 when GEM is off. Nothing in the DLL derived these; they are the host's
+table, and this is the value the DLL's FUN_100136a0 actually gets.
+
+**Test: plugging the measured p4 in.** With LEVEL_P4 = 0.60 / 0.40 / 0.20 /
+0.05 the port's chain, at the 2000-px crop, gives (hi-band retention):
+
+| domain | GEM 1 | GEM 2 | GEM 3 | GEM 4 |
+|---|---:|---:|---:|---:|
+| VST (`_vst_lut`) | 33.2 | 23.8 | 13.5 | 7.0 |
+| density | 19.5 | 14.5 | 8.8 | 4.9 |
+| Nikon's ladder | 79 | 60 | 46 | 20 |
+
+So the measured p4 does not reproduce the ladder in the port. The reason is
+scale, not the table: the gain is `min(p4 * T1 * |A|', T2)` and T1 tops out at
+0.5, so p4 = 0.60 caps the gain at 0.30 for any bin whose |A|' is not large
+enough to hit the T2 clamp. Nikon's ladder has 79% retained at GEM 1, so in the
+DLL's own scale the magnitudes must be large enough that most of the band
+escapes the cap - the port's domains are not on that scale.
+
+Trying the DLL's own LUT (the `lut_1.bin` dumped from the live session, as the
+input transform) makes the inverse mapping blow up (139 / 139 / 136 / 89) -
+that LUT is nearly linear with a 0.0014 slope and the port's `np.interp` inverse
+is not a faithful inverse for it.
+
+The port's fitted `LEVEL_P4` values (1.678 / 1.195 / 0.879 / 0.322) are
+therefore still a stand-in: fitted so the ladder matches, not derived. The
+ratio to the true p4 is 2.8, 3.0, 4.4, 6.4 across the levels - not a constant,
+so it is not a simple domain-scale factor either.
 
 ### Not done
 
-- The host-side table: what `info[0x108]` (the byte the DLL turns into the
-  grain residue) is set to for GEM slider 1..4. `NikonScan4.ds` fills the
-  info block through a virtual method before `DRAGInit`; that method's
-  grain field has not been located. Ghidra headless has decompiled the host
-  (3398 functions) but the field is set through a pointer, so the access is
-  not a literal `+0x108` store in the dump. The block is built in
-  `FUN_10019140` at 0x48(%esp) (size 0x11c at +0, 1 at +8, 0x10 at +12,
-  callbacks at +0x20/+0x28) and handed to the caller's vtable slot 0 at
-  0x1001957c (`mov (%esi),%eax; call *(%eax)`); nothing in that function
-  writes block+0x108 (stack 0x150), so the write is inside the callee. No
-  pointer to `FUN_10019140` or its two thunks (0x10019fd0, 0x1001a010) exists
-  in the file, so the class vtable cannot be located by scan, and the object
-  itself is `*(this+0x20)` of the DRAG control object created at runtime.
-  `NikonScan4.ds` imports DRAGInit/Begin/Process/End/... but not
-  `SetGrainResidue`, so `info[0x108]` is indeed the only host channel into the
-  residue.
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
   the DLL reads it - ROC is not implemented here).
 - The `FUN_1001d090` packed-FFT permutation is documented (section 3) but the
