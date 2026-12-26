@@ -191,7 +191,10 @@ The three radial tables are built in `FUN_10012c10`: `DAT_10328fa0` is w,
 `DAT_10328b00` is w^2 and `DAT_103298e0` is 1-w, so the divisor is
 `(1-w) + w^2` exactly as shown. The blend weights are 0.7 and 0.4
 (0x10059c00 and 0x10059c30 as floats, read from the section bytes rather
-than inferred).
+than inferred, and both `fmuls` inside `FUN_10013cc0`'s range). A 0.9 literal
+sits at 0x10059bfc; it belongs to a sibling branch reached for other modes,
+not to the GEM blend, and is the reason an early reading of this routine had
+the weights wrong.
 
 Not transcribed: the packed real-FFT index permutation in `FUN_1001d090`, and
 the `FUN_100136a0` branch that replaces all of the above for modes
