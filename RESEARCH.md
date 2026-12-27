@@ -892,3 +892,35 @@ GUI restarted on the CRD display.
   in the capture loop doesn't hang the process.
 - Tests: 34 pass, incl. writer order/overlap, error propagation, and a fake
   scan with `--compress jxl` writing tag 52546 + _IR.tif.
+
+## Why --clean rebuilds 61% of a frame on the LS-4000: the gate, not the profile, 2026-12-27 20:30 AEDT
+
+Traced the `nkscan --clean` mask on frame 1 of the new strip (raw_1.tif + raw_1_IR.tif
+in ~/AIWorkspace/gem-ice-demo2/scan) by porting dust.rs calibrate + gate + decide to
+Python (diag_clean2.py next to those files).
+
+- Reproduction: calibrate gives c 0.1100, ir_ref 61378; gate g = (D(ir) - c D(red))/(1-c) - theta;
+  w = clamp(1 + (ramp_bias - gmin) * (1/-960.42), 0.02, 1) with ramp_bias = ir_ref - 119.4;
+  gmin = min of 3 horizontal gates (min3, on above 550 dpi); rebuild = clear & w < 1.
+  This gives 61.64% of the frame rebuilt against the 60.9% nkscan reported (14,317,998 of
+  23,514,314) - so the model is right.
+- What drives it: the w < 1 test. g has IQR 60836..61630 (ir_ref 61378) - the IR density
+  scatter of ordinary film grain is ~800 units wide, and the ramp anchor sits only 119
+  units below clear film, so ~40% of single-pixel gates are below the anchor and 68.5%
+  after the 3-pixel min. 61% rebuilt = 93% "clear" x 68.5% "w<1".
+- What does NOT drive it:
+  * theta (the LS-9000 0.0 vs LS-5000 1.0 difference): 68.45% vs 68.52% - 0.07 points.
+    The "LS-4000 is run on the LS-5000 profile" guess is irrelevant to the mask.
+  * c: 0.1100 measured -> 68.5%; c=0.17 (NEGATIVE_LEAKAGE fallback) -> 55.4%;
+    c=0.0446 (our ice.py cross-talk) -> 79.4%; c=0 -> 82.9%. The calibration is not at fault.
+  * the ramp width (-960.42) and B_ANCHOR (0.98) are global, not per-profile.
+- What it would take to bring the mask to a dust-sized number: the anchor would have to
+  sit ~1600-2000 density units below clear film (11.7% at 1600, 9.1% at 2000) - no profile
+  constant in dust.rs can do that. So a "correct LS-4000 profile" would not fix --clean.
+- Reading: either Nikon's ICE really is that aggressive on a grainy negative (its softening
+  is well known), or the transcription of the ramp anchor in dust.rs is wrong. Distinguishing
+  the two needs the Nikon Scan ICE oracle on the same frame (VM, ICE on vs off) - the one
+  measurement not yet done.
+- The profile tables were also checked against nkscan's own comment: only LS-9000, LS-5000
+  and LS-50 are in pipeline.md; LS-4000 -> LS-5000 is a guess. It does not matter for the
+  mask, as above.
