@@ -955,6 +955,45 @@ still the open part: applied as a straight multiplier on the port's spectra
 it gives gain 1.63 mean (band ratios 1.21..3.80), i.e. the normalisation by
 |A| is missing.
 
+### Opcode survey: no sharpening or grain-synthesis stage in DRAGProcess
+
+The process dispatch is one big switch on the opcode (28 cases, `case 0x00` to
+`0x1b` in `decomp_dragnkl1.c` around lines 10918-12150).  What they do:
+
+- 0x09 - pixel range -> 16-bit rescale (density/linearisation), statistics
+- 0x0a, 0x0b - the spectral chain (FFT -> coring -> iFFT -> overlap-add)
+- 0x0c-0x0e - the mode-3 coherence chain
+- 0x0f - segment histograms, 0x10/0x12/0x14 - histogram/curve fitting
+- 0x11/0x13/0x15 - statistics accumulation
+- 0x16-0x1b - boundary/edge fixups and the 16-bit write
+
+None of them is a sharpening filter or a noise generator.  The DLL imports only
+KERNEL32 (no rand/srand); the two LCG sites (0x1000131c, 0x10001385) belong to
+FUN_100012e0 / FUN_100013b0, a byte-scrambling table builder (0x42 initial
+state, 0x1c3f table) - not grain synthesis.
+
+### The high band is new content, not amplified signal
+
+Absolute mean power per band (1024 crop, Hann, green):
+
+    band        gx0         gx3      P3/P0
+    0.05-0.10  3.28e+08   2.82e+08    0.86
+    0.20-0.25  5.44e+07   2.11e+07    0.39
+    0.40-0.45  1.99e+07   1.54e+07    0.78
+    0.50-0.55  1.40e+07   1.92e+07    1.37
+    0.60-0.65  9.93e+06   2.13e+07    2.15
+    0.65-0.71  9.55e+06   2.21e+07    2.32
+
+gx0's spectrum falls monotonically across the band; gx3's flattens at about
+2e7 from 0.45 cyc/px up.  The transfer estimate H = Re<Sxy>/Sxx after sub-pixel
+alignment is ~0 in 0.2-0.5 (grain replaced, decorrelated) and rises again to
+0.8 at 0.6-0.71; with P3/P0 = 2.3 and coherence 0.62 the coherent part is about
+1.2x the input amplitude and the rest is new (decorrelated) content.
+
+Caveat: the gx2-gx4 scans are displaced about 1 px horizontally relative to
+gx0 (gx1 is not), so any phase-sensitive transfer estimate is contaminated by
+sub-pixel registration error.  Power ratios are shift-invariant and stand.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
