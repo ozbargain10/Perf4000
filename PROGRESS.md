@@ -471,3 +471,11 @@ Retractions now written into GEM.md section 8 and 9:
   stage; GEM 4 shows it most (0.196 / 0.348);
 - the open gap is a missing SUPPRESSION at the top: port 0.413 vs Nikon 0.200
   at level 1, and the port's grain-band numbers are within ~1.4x of Nikon's.
+
+## Weight stage is a sub-17% effect and cannot close the gap (28 Dec, 08:51 AEDT)
+
+- WEIGHT_RATIO = (dpi-12)/dpi = 0.997 at 4000 dpi (TIFF tag XResolution 4000) tried on the g0 crop: L1 0.562 0.479 0.447 0.420 0.413 -> 0.565 0.483 0.453 0.430 0.413, rms to Nikon 0.1389 -> 0.1424; L2-L4 unchanged.
+- DLL's own noise table (probe85 ctx+0x9c, 3x17x17) spans 0.658..1.172, radial means 1.000/0.996/0.954/0.918/0.922 -> u/u0 within 0.92..1.23; w = max(0.997*noise,1) tops out at 1.168.
+- Substituting the DLL's noise table directly into the port's weight gives the unweighted numbers exactly (L1 0.562 0.479 0.447 0.420 0.413): the weight cannot move the ladder.
+- Port's own u = round(sqrt(frame PSD)) spans 1..4875 (wrong in kind; the DLL's is a 500-bin histogram quantile) - left at WEIGHT_RATIO 0.
+- Recorded in GEM.md section 6 and the Not-done list.

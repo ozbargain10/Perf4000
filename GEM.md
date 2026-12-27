@@ -372,6 +372,21 @@ argument struct at +0x10, and the harness leaves it at 0, which makes w = 1
 for every bin. It is not derivable from the DLL alone. Implemented in
 `native/gem.py` as `WEIGHT_RATIO` (default 0.0 = no-op).
 
+Measured on the DLL's own run (probe85, ctx+0x9c): `noise` spans 0.658..1.172
+and its radial means are 1.000 (r<2), 0.996 (2-4), 0.954 (4-5.5), 0.918
+(5.5-7), 0.922 (7-10), so `u/u0` stays inside 0.92..1.23 across the whole
+grid - the 500-bin histogram saturates (`FUN_1001a210`/`FUN_10017820`), which
+is why u is a bin index bounded to 0..499 and not a magnitude. At the host's
+ratio `(dpi-12)/dpi` (0.997 at 4000 dpi) that makes `w` at most 1.168, a
+sub-17 % amplitude effect.
+
+The weight cannot close the port-versus-scan gap (section 8): with the DLL's
+own noise table substituted into the port (instead of the frame PSD - the
+port's `u = round(sqrt(PSD))` is wrong in kind, it spans 1..4875), the band
+gains on g0 are unchanged to three decimals at every level (L1 0.562 0.479
+0.447 0.420 0.413). The weight is a few-percent correction to the coring, not
+the missing term.
+
 ## 7. The input transform (`FUN_100167c0`, ctx+0x2940)
 
 Every 16-bit sample is replaced by `LUT[channel][value]` before the block is
@@ -1240,7 +1255,10 @@ matched the port is a verified coring and not a verified GEM.
 - `WEIGHT_RATIO` (the host-supplied spectrum weight) is a parameter, not
   derived: the DLL takes `ctx+0x10/0x12` from its init argument (object fields
   0x350/0x354, set from the static job templates) and hands them to
-  `InitDRAGImageProcess`.
+  `InitDRAGImageProcess`. The port's `noise` is the frame PSD, not the DLL's
+  500-bin histogram quantile (section 6), so its weight would lift the low
+  band by up to 1.75x where the DLL's is a sub-17 % correction; the weight is
+  left at 0 until that table is ported.
 - The size of the top-band suppression in Nikon's output (section 8): the
   port is short there by 1.8x at level 1 rising to 13x at level 4, while its
   grain-band numbers are within ~1.4x.  The shape is the coring's (the DLL's
