@@ -652,7 +652,6 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
     dens = np.empty((3,) + rgb.shape[:2], dtype=np.float32)
     luts = []
     psds = []
-    sigmas = []
     for c in range(3):
         plane = rgb[:, :, c].astype(np.float32)
         d = _to_density(plane, white)
@@ -674,7 +673,6 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
         }
         dens[c] = d
         psds.append(measure_noise_psd(d, ref))
-        sigmas.append(_strength_lookup(edges, curve, d))
 
     # Reduction: blocks in lockstep across the three channels, coring the
     # spectrum of each, then overlap-add back to the image.
@@ -683,8 +681,6 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
     strength = LEVEL_STRENGTH.get(int(level), 0.0)
     blk = np.stack([_blocks(np.pad(dens[c], HOP, mode="reflect"))
                     for c in range(3)])
-    sblk = np.stack([_blocks(np.pad(sigmas[c], HOP, mode="reflect"))
-                     for c in range(3)])
     nh, nw = blk.shape[1], blk.shape[2]
     # Spectrum weight of FUN_100185f0.  The DLL keeps noise at ctx+0x9c
     # and builds w = max(ratio * noise, 1) (ratio = ctx+0x12 / ctx+0x10,
