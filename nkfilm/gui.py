@@ -550,32 +550,40 @@ class NKFilmWindow(Gtk.Window):
         bar.pack_end(self.scanner_label, False, False, 6)
         outer.pack_start(bar, False, False, 0)
 
-        # settings
+        # ---- right-hand sidebar: every option, grouped by what it changes
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        side.set_size_request(430, -1)
+
         f_scan = Gtk.Frame(label="The scan")
         opts = Gtk.Grid(column_spacing=8, row_spacing=4)
         opts.set_margin_top(2)
-        opts.set_border_width(2)
-        opts.attach(Gtk.Label(label="Roll"), 0, 0, 1, 1)
+        opts.set_border_width(4)
+        row = 0
+        opts.attach(Gtk.Label(label="Roll"), 0, row, 1, 1)
         self.roll_entry = Gtk.Entry()
         self.roll_entry.set_text("roll01")
-        self.roll_entry.set_width_chars(8)
-        opts.attach(self.roll_entry, 1, 0, 1, 1)
-        opts.attach(Gtk.Label(label="Strip (0 auto)"), 2, 0, 1, 1)
+        self.roll_entry.set_width_chars(10)
+        opts.attach(self.roll_entry, 1, row, 1, 1)
+        row += 1
+        opts.attach(Gtk.Label(label="Strip (0 auto)"), 0, row, 1, 1)
         self.strip_spin = Gtk.SpinButton.new_with_range(0, 99, 1)
-        opts.attach(self.strip_spin, 3, 0, 1, 1)
-        opts.attach(Gtk.Label(label="Target"), 4, 0, 1, 1)
+        opts.attach(self.strip_spin, 1, row, 1, 1)
+        row += 1
+        opts.attach(Gtk.Label(label="Target"), 0, row, 1, 1)
         self.target_combo = Gtk.ComboBoxText()
         for t in outputs.TARGETS:
             self.target_combo.append_text(t)
         self.target_combo.set_active(1 if "negpy" in outputs.TARGETS else 0)
-        opts.attach(self.target_combo, 5, 0, 1, 1)
-        opts.attach(Gtk.Label(label="DPI"), 6, 0, 1, 1)
+        opts.attach(self.target_combo, 1, row, 1, 1)
+        row += 1
+        opts.attach(Gtk.Label(label="DPI"), 0, row, 1, 1)
         self.dpi_combo = Gtk.ComboBoxText()
         for d in ("4000", "2000", "1333", "1000"):
             self.dpi_combo.append_text(d)
         self.dpi_combo.set_active(0)
-        opts.attach(self.dpi_combo, 7, 0, 1, 1)
-        opts.attach(Gtk.Label(label="Samples"), 8, 0, 1, 1)
+        opts.attach(self.dpi_combo, 1, row, 1, 1)
+        row += 1
+        opts.attach(Gtk.Label(label="Samples"), 0, row, 1, 1)
         self.samples_spin = Gtk.SpinButton.new_with_range(1, 16, 1)
         self.samples_spin.set_value(1)
         self.samples_spin.set_tooltip_text(
@@ -583,14 +591,16 @@ class NKFilmWindow(Gtk.Window):
             "More samples means less electronic fizz, and a slower scan.\n"
             "Lab measurement on colour negative: 2 and 4 samples gave no measurable "
             "noise gain - film grain dominates, so this may be useless.")
-        opts.attach(self.samples_spin, 9, 0, 1, 1)
-        opts.attach(Gtk.Label(label="Measure dpi"), 10, 0, 1, 1)
+        opts.attach(self.samples_spin, 1, row, 1, 1)
+        row += 1
+        opts.attach(Gtk.Label(label="Measure dpi"), 0, row, 1, 1)
         self.measure_dpi = Gtk.ComboBoxText()
         for d in ("250", "100 (fast)", "1000"):
             self.measure_dpi.append_text(d)
         self.measure_dpi.set_active(0)
-        opts.attach(self.measure_dpi, 11, 0, 1, 1)
-        opts.attach(Gtk.Label(label="Out dpi"), 12, 0, 1, 1)
+        opts.attach(self.measure_dpi, 1, row, 1, 1)
+        row += 1
+        opts.attach(Gtk.Label(label="Out dpi"), 0, row, 1, 1)
         self.out_dpi_combo = Gtk.ComboBoxText()
         for d in outputs.OUT_DPIS:
             self.out_dpi_combo.append_text(str(d))
@@ -598,8 +608,9 @@ class NKFilmWindow(Gtk.Window):
         self.out_dpi_combo.set_tooltip_text(
             "Size of the saved picture. 4000 keeps every pixel the scanner captured; "
             "3000 shrinks the saved file to three quarters on the way out.")
-        opts.attach(self.out_dpi_combo, 13, 0, 1, 1)
-        opts.attach(Gtk.Label(label="Compress"), 14, 0, 1, 1)
+        opts.attach(self.out_dpi_combo, 1, row, 1, 1)
+        row += 1
+        opts.attach(Gtk.Label(label="Compress"), 0, row, 1, 1)
         self.compress_combo = Gtk.ComboBoxText()
         for c in outputs.COMPRESSIONS:
             self.compress_combo.append_text(c)
@@ -614,53 +625,41 @@ class NKFilmWindow(Gtk.Window):
             "deflate - plain zip-style, the most widely readable\n"
             "zstd - about the same size as deflate, faster\n"
             "none - the bare pixels, biggest file.")
-        opts.attach(self.compress_combo, 15, 0, 1, 1)
-        opts.attach(Gtk.Label(label="Frames"), 16, 0, 1, 1)
+        opts.attach(self.compress_combo, 1, row, 1, 1)
+        row += 1
+        opts.attach(Gtk.Label(label="Frames"), 0, row, 1, 1)
         self.frames_entry = Gtk.Entry()
-        self.frames_entry.set_width_chars(8)
+        self.frames_entry.set_width_chars(10)
         self.frames_entry.set_placeholder_text("all")
         self.frames_entry.set_tooltip_text(
             "Which frames to scan, as their numbers on the strip. Leave it empty "
             "for every frame, or type one frame (3), a list (1,4) or a range "
             "with a dash (1-2,4). Frames you leave out are not touched.")
-        opts.attach(self.frames_entry, 17, 0, 1, 1)
+        opts.attach(self.frames_entry, 1, row, 1, 1)
         f_scan.add(opts)
-        outer.pack_start(f_scan, False, False, 0)
-
-        # ---- options, grouped by what they change (stacked: the frames are wide)
+        side.pack_start(f_scan, False, False, 0)
 
         # exposure and scan quality
         g_exp = Gtk.Grid(column_spacing=8, row_spacing=4)
-        col = 0
-        adv_exposure = Gtk.Label(label="Exposure")
-        g_exp.attach(adv_exposure, col, 0, 1, 1)
+        g_exp.set_border_width(4)
+        row = 0
+        g_exp.attach(Gtk.Label(label="Exposure"), 0, row, 1, 1)
         self.exposure_spin = Gtk.SpinButton.new_with_range(0.1, 4.0, 0.05)
         self.exposure_spin.set_digits(2)
         self.exposure_spin.set_value(1.0)
         self.exposure_spin.set_tooltip_text(
             "Brightness multiplier on top of what the scanner measured. 1.00 is the "
             "scanner's own choice; 0.50 is one stop darker, 2.00 is one stop brighter.")
-        g_exp.attach(self.exposure_spin, col + 1, 0, 1, 1)
-        col += 2
+        g_exp.attach(self.exposure_spin, 1, row, 1, 1)
+        row += 1
         self.clip_guard_check = Gtk.CheckButton(label="Clip guard")
         self.clip_guard_check.set_active(True)
         self.clip_guard_check.set_tooltip_text(
             "Automatically scan a frame a little darker when the quick look showed its "
             "brightest parts were burnt out.")
-        g_exp.attach(self.clip_guard_check, col, 0, 1, 1)
-        col += 1
-        g_exp.attach(Gtk.Label(label="Passes"), col, 0, 1, 1)
-        self.passes_spin = Gtk.SpinButton.new_with_range(1, 9, 1)
-        self.passes_spin.set_value(1)
-        self.passes_spin.set_tooltip_text(
-            "How many times each frame is scanned and the results averaged. More passes "
-            "means less noise and cleaner colour, and a scan that takes that many times "
-            "longer.\n"
-            "Lab measurement on colour negative: 4 passes gave no measurable noise gain - "
-            "film grain dominates, so this may be useless.")
-        g_exp.attach(self.passes_spin, col + 1, 0, 1, 1)
-        col += 2
-        g_exp.attach(Gtk.Label(label="HDR"), col, 0, 1, 1)
+        g_exp.attach(self.clip_guard_check, 0, row, 2, 1)
+        row += 1
+        g_exp.attach(Gtk.Label(label="HDR"), 0, row, 1, 1)
         self.hdr_combo = Gtk.ComboBoxText()
         # PyGObject: append(id, text) - the first argument is the id
         for stops, label in ((0.0, "off"), (1.0, "\u00b11 EV"), (1.5, "\u00b11.5 EV"),
@@ -670,34 +669,26 @@ class NKFilmWindow(Gtk.Window):
         self.hdr_combo.set_tooltip_text(
             "Also scan a darker and a brighter copy of each frame and merge them, so the "
             "brightest and darkest parts of the negative both keep their detail. Slow.")
-        g_exp.attach(self.hdr_combo, col + 1, 0, 1, 1)
-        col += 2
-        self.superfine_check = Gtk.CheckButton(label="Superfine")
-        self.superfine_check.set_tooltip_text(
-            "Read each line once with a single row of the sensor instead of twice. "
-            "A little sharper, a little slower.\n"
-            "Lab measurement: no measurable noise gain - may be useless.")
-        g_exp.attach(self.superfine_check, col, 0, 1, 1)
-        col += 1
+        g_exp.attach(self.hdr_combo, 1, row, 1, 1)
         f_exp = Gtk.Frame(label="Exposure and scan")
         f_exp.add(g_exp)
-        outer.pack_start(f_exp, False, False, 0)
+        side.pack_start(f_exp, False, False, 0)
 
         # cleanup: dust, nkscan ICE, GEM
         g_clean = Gtk.Grid(column_spacing=8, row_spacing=4)
-        col = 0
+        g_clean.set_border_width(4)
+        row = 0
         self.dust_check = Gtk.CheckButton(label="Dust removal")
         self.dust_check.set_active(True)
         self.dust_check.set_tooltip_text(
             "Our own dust removal, from the infrared picture: only the dust pixels are "
             "rebuilt, everything else is untouched. On by default; skipped for black-and-"
             "white film and when nkscan ICE is ticked.")
-        g_clean.attach(self.dust_check, col, 0, 1, 1)
-        col += 1
+        g_clean.attach(self.dust_check, 0, row, 1, 1)
         self.dust_combo = Gtk.ComboBoxText()
-        for val, label in (("0.25", "gentle"), ("0.32", "light"),
-                           ("0.40", "default"), ("0.45", "stronger"),
-                           ("0.50", "max - takes grain")):
+        for val, label in (("0.25", "gentle (0.25)"), ("0.32", "light (0.32)"),
+                           ("0.40", "default (0.40)"), ("0.45", "stronger (0.45)"),
+                           ("0.50", "max - takes grain (0.50)")):
             self.dust_combo.append(val, label)
         self.dust_combo.set_active_id("0.40")
         self.dust_combo.set_tooltip_text(
@@ -705,60 +696,62 @@ class NKFilmWindow(Gtk.Window):
             "film level. 0.40 is the default: 2.5x the dust of 0.25 with no grain "
             "taken. Above 0.45 the mask starts to catch grain; 0.50 is the limit.\n"
             "Only the dust pixels are rebuilt - the rest of the picture is untouched.")
-        g_clean.attach(self.dust_combo, col, 0, 1, 1)
-        col += 1
+        g_clean.attach(self.dust_combo, 1, row, 2, 1)
+        row += 1
         self.hwice_check = Gtk.CheckButton(label="nkscan ICE")
         self.hwice_check.set_tooltip_text(
             "nkscan's own infrared dust removal (its --clean, following the openICE "
             "project - not Nikon's Digital ICE in the scanner hardware). Off by "
             "default: measured, it rewrites the whole frame and costs about 40% of "
             "fine detail - dust removal above does the job without that.")
-        g_clean.attach(self.hwice_check, col, 0, 1, 1)
-        col += 1
-        g_clean.attach(Gtk.Label(label="GEM"), col, 0, 1, 1)
+        g_clean.attach(self.hwice_check, 0, row, 3, 1)
+        row += 1
+        g_clean.attach(Gtk.Label(label="GEM"), 0, row, 1, 1)
         self.gem_combo = Gtk.ComboBoxText()
         for val, label in (("0", "off"), ("1", "1 - lightest"), ("2", "2"),
                            ("3", "3"), ("4", "4 - strongest")):
             self.gem_combo.append(val, label)
         self.gem_combo.set_active(0)
         self.gem_combo.set_tooltip_text(PLAIN_TIPS["GEM"])
-        g_clean.attach(self.gem_combo, col + 1, 0, 1, 1)
+        g_clean.attach(self.gem_combo, 1, row, 2, 1)
         f_clean = Gtk.Frame(label="Cleanup")
         f_clean.add(g_clean)
-        outer.pack_start(f_clean, False, False, 0)
+        side.pack_start(f_clean, False, False, 0)
 
         # output labels
         g_lab = Gtk.Grid(column_spacing=8, row_spacing=4)
-        col = 0
-        g_lab.attach(Gtk.Label(label="WB"), col, 0, 1, 1)
+        g_lab.set_border_width(4)
+        row = 0
+        g_lab.attach(Gtk.Label(label="WB"), 0, row, 1, 1)
         self.wb_combo = Gtk.ComboBoxText()
         for val, label in (("default", "default"), ("lock", "lock"), ("unlock", "unlock")):
             self.wb_combo.append(val, label)
         self.wb_combo.set_active(0)
         self.wb_combo.set_tooltip_text(PLAIN_TIPS["WB"])
-        g_lab.attach(self.wb_combo, col + 1, 0, 1, 1)
-        col += 2
-        g_lab.attach(Gtk.Label(label="Film stock"), col, 0, 1, 1)
+        g_lab.attach(self.wb_combo, 1, row, 1, 1)
+        row += 1
+        g_lab.attach(Gtk.Label(label="Film stock"), 0, row, 1, 1)
         self.stock_entry = Gtk.Entry()
-        self.stock_entry.set_width_chars(12)
+        self.stock_entry.set_width_chars(16)
         self.stock_entry.set_text("Aerocolor 100")
         self.stock_entry.set_tooltip_text(
             "The film make and type. Only a label: it is written into the note beside "
             "the image and into the file's own details. It does not change the scan.")
-        g_lab.attach(self.stock_entry, col + 1, 0, 1, 1)
-        col += 2
+        g_lab.attach(self.stock_entry, 1, row, 1, 1)
+        row += 1
         self.overwrite_check = Gtk.CheckButton(label="Overwrite")
         self.overwrite_check.set_tooltip_text(
             "Let a new scan replace a file of the same name. Off by default: the app "
             "stops instead of quietly overwriting a picture you already have.")
-        g_lab.attach(self.overwrite_check, col, 0, 1, 1)
+        g_lab.attach(self.overwrite_check, 0, row, 2, 1)
         f_lab = Gtk.Frame(label="Labels and files")
         f_lab.add(g_lab)
-        outer.pack_start(f_lab, False, False, 0)
+        side.pack_start(f_lab, False, False, 0)
 
 
-        # preview + frames
-        pane = Gtk.Box(spacing=8)
+        # preview + frame offset + log on the left, the option panels on the right
+        body = Gtk.Box(spacing=8)
+        pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.preview = PreviewArea()
         self.preview.on_moved = self._on_box_moved
         frame = Gtk.Frame(label="Strip")
@@ -791,15 +784,13 @@ class NKFilmWindow(Gtk.Window):
         self.zoom_in.connect("clicked", lambda *_: self._zoom_by(+1))
 
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        right.set_size_request(430, -1)
-        right.pack_start(Gtk.Label(label="Frames (offset in mm)"), False, False, 0)
+        right.pack_start(Gtk.Label(label="Frame offset (mm)"), False, False, 0)
         self.frame_list = Gtk.ListBox()
         sw = Gtk.ScrolledWindow()
-        sw.set_vexpand(True)
+        sw.set_size_request(-1, 120)
         sw.add(self.frame_list)
         right.pack_start(sw, True, True, 0)
         pane.pack_start(right, False, False, 0)
-        outer.pack_start(pane, True, True, 0)
 
         # log
         log_frame = Gtk.Frame(label="Log")
@@ -810,7 +801,11 @@ class NKFilmWindow(Gtk.Window):
         sw2.set_size_request(-1, 170)
         sw2.add(self.log_view)
         log_frame.add(sw2)
-        outer.pack_start(log_frame, False, False, 0)
+        pane.pack_start(log_frame, False, False, 0)
+
+        body.pack_start(pane, True, True, 0)
+        body.pack_start(side, False, False, 0)
+        outer.pack_start(body, True, True, 0)
 
         self.btn_status.connect("clicked", self.on_status)
         self.btn_preview.connect("clicked", self.on_preview)
@@ -1348,9 +1343,9 @@ class NKFilmWindow(Gtk.Window):
         return dict(
             exposure=round(float(self.exposure_spin.get_value()), 2),
             clip_guard=bool(self.clip_guard_check.get_active()),
-            passes=int(self.passes_spin.get_value()),
+            passes=1,
             hdr=hdr,
-            superfine=bool(self.superfine_check.get_active()),
+            superfine=False,
             overwrite=bool(self.overwrite_check.get_active()),
             dust=bool(self.dust_check.get_active()),
             ice_frac=float(self.dust_combo.get_active_id() or 0.40),
