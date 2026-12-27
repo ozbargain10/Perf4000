@@ -791,6 +791,56 @@ DRAGProcess calls so far in the log (about 11.5 per call), and the 5th
 argument `a5` alternates 1/0 over successive calls (first channel vs the
 rest); a3 (the channel mask) is 0x101 for the first block and 0xfa0 later.
 
+### What the real GEM output's filter looks like, block by block
+
+16x16 block spectra (hop 8, Hann window, green, 400x400 crop at 1000,1500) of
+gx1..gx4 divided by gx0, band by band (radial sum of |F|^2 in the 16x16 block
+DFT, so the top band is 0.6-0.8 cyc/px):
+
+    band cyc/px    0.02-0.1  0.1-0.2  0.2-0.3  0.3-0.4  0.4-0.6  0.6-0.8
+    GEM 1            0.94     0.81     0.83     1.19     2.40     4.93
+    GEM 2            0.95     0.72     0.64     0.88     1.78     3.52
+    GEM 3            0.93     0.62     0.46     0.60     1.21     2.38
+    GEM 4            0.80     0.35     0.19     0.22     0.45     0.88
+
+Not a low-pass: attenuation peaks around 0.2-0.3 cyc/px and *recovers* above
+it, exceeding 1.0 (power) from ~0.3 cyc/px up for GEM 1-3, 4.9x at the top
+band for GEM 1.  4x more top-band power at GEM 1 than GEM 4, so it tracks the
+GEM amount (inversely).  Median 64x64 local std  gx3/gx0 = 0.79, whole-image
+std identical (73.50 vs 73.51), brightest-patch std identical.
+
+Row by row (horizontal 2nd-difference energy, green, rows of 200):
+0.60 0.78 0.86 0.89 0.90 0.90 0.87 0.91 0.86 0.83 0.79 0.78 0.72 0.65 0.55
+0.45 0.34 0.31 - so the attenuation is much weaker in the bright upper part of
+the frame and much stronger in the dark lower edge: it follows density.
+
+### The stages after the coring in opcode 0x0a (GEM) and what they do
+
+    FUN_10016dd0(...,DAT_1032cf14)   divide the spectrum by w
+    FUN_10012ad0(...)                iFFT (FUN_1001d090 + FUN_10020470), then
+                                     multiply the 16x16 block by W (DAT_1032a220)
+                                     and add the previous block's tail
+                                     (overlap-add)
+    FUN_10013f90(&DAT_1007db10,...)  "unnormalise": per channel multiply by
+                                     full-module gain (ctx+0x58), zero <= 0
+    FUN_10018780(&DAT_1007db10,...)  round to 16-bit; first block overwrites,
+                                     later blocks ADD (overlap accumulation)
+    FUN_10016c40(param_2,...)        per-channel histogram/LUT remap of the
+                                     16-bit row buffer (binary search)
+
+The analysis side (FUN_10012850) does not transform x*W. It computes the block
+mean m, writes (x-m)*W to a temp array and replaces the block with m*W^2
+(pedestal), then transforms both.  W comes from FUN_100127c0:
+W(i,j)=sqrt((1+cos(pi*x_i))*0.125*(1+cos(pi*x_j))), x=(i-7.5)/8, i.e.
+W=0.7071*cos(pi*x_i/2)*cos(pi*x_j/2).  sum(W^2) over one block = 32; over the
+four blocks that cover a pixel with hop 8 the accumulated W^2 = 0.5.
+The Hermitian mirror in FUN_10013dd0 is bin[288-k]=conj(bin[k]), k=0..143
+(DC at 144 untouched, bins 145..288 written from the coring's 0..143).
+A naive reconstruction of gx0 with G=1 and division by the W^2 accumulator
+comes out at 0.5x the input (mean 31 vs 61), so the chain's own scaling
+includes a further factor (the ctx+0x58 gain / the 1/256 in FUN_10012850);
+not fully reconstructed yet.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
