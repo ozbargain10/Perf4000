@@ -479,3 +479,26 @@ Retractions now written into GEM.md section 8 and 9:
 - Substituting the DLL's noise table directly into the port's weight gives the unweighted numbers exactly (L1 0.562 0.479 0.447 0.420 0.413): the weight cannot move the ladder.
 - Port's own u = round(sqrt(frame PSD)) spans 1..4875 (wrong in kind; the DLL's is a 500-bin histogram quantile) - left at WEIGHT_RATIO 0.
 - Recorded in GEM.md section 6 and the Not-done list.
+
+## Coring amount per crop: p3 flat, n drives it; DLL capture cross-check (28 Dec, 09:20 AEDT)
+
+- sblk/sigmas removed from the vst path in nkfilm/gem.py (dead; mis-paired lookup) - tests pass.
+- Per crop (g0, green, L3, strength 0.2): p3 median 0.4909/0.5015/0.5296; nB mean 0.694/0.982/3.221; p3*T1*n mean 0.110/0.161/0.543; g mean 0.109/0.155/0.485; gblend mean 0.287/0.324/0.588; T2 cap binds on 0.06%/0.7%/6.7% of bins.
+- Port's coring run on the DLL's own captures (live_gem1..4_in): g mean 0.634/0.452/0.252/0.107 vs DLL actual out/in 0.634/0.451/0.255/0.106, mean|diff| 0.005-0.014. Transcription verified on the real captures too; the captures' nB mean is 0.405-0.539 (quiet blocks).
+- So on g0 the port gives exactly what the DLL formula gives for these magnitudes; Nikon's region-uniform 0.52/0.56/0.55 is not produced by the coring on this data.
+
+## DLL input LUT closes the GEM-3 gap (28 Dec, 10:27 AEDT)
+
+- Confirmed Ultron's numbers: applying `lutg_*.bin` (DLL FUN_100183a0 LUT for g0) to the g0
+  crops gives block median |F| 2.33/2.71/2.07 (c0), 1.84/1.85/1.27 (c1), 2.05/2.34/1.83 (c2)
+  on (600,600) (1400,1600) (2200,2400) - spread 1.34x, level ~2.0.  The port's own VST path
+  gives 0.56-1.37 on the same crops.
+- Root cause in `_vst_lut`: f(v)=1/(sigma_d v ln10)^2 diverges at the dark end where sigma_d is
+  clamped; the LUT reaches ~40-55 by v=4 and moves only ~4 more units to v=255 -> near
+  constant, contrast destroyed.
+- With the DLL LUT + proper inverse interpolation, port GEM 3 on full g0: 0.559/0.289/0.162,
+  0.682/0.331/0.194, 0.550/0.279/0.168 vs Nikon 0.516/0.263/0.157, 0.563/0.224/0.119,
+  0.551/0.316/0.223 -> ratio 1.08/1.10/1.03, 1.21/1.48/1.63, 1.00/0.88/0.75.
+- Flooring sigma_v at frac * histogram-weighted median (0.3/0.5/0.7/1.0) gives band-1 ratios
+  0.56/0.91/1.39, 0.56/0.91/1.09, 0.56/0.90/0.86, 0.55/0.87/0.65 at GEM 3 - better than the
+  0.57/0.99/1.70 baseline but not the DLL's own result.

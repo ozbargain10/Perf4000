@@ -453,6 +453,15 @@ the coring is capped at 1.000 exactly.  The gx-derived numbers later in this
 section are kept as the record of how the shape was first seen; where they
 say the top band rises above GEM 0, they are superseded by the ladder above.
 
+**GEM 3 against Nikon, full frame.**  `reduce_rgb(g0, 3)` on the 3946x5959
+frame, per-200x200-block median band ratios on three 1000x1000 crops
+(green): with the port's own VST LUT it gives 0.296 / 0.555 / 0.938 in the
+0.075-0.15 band against Nikon's 0.516 / 0.563 / 0.551 - a 3.2x spread.  With
+the DLL's own input LUT in its place the same coring gives 0.559 / 0.682 /
+0.550, i.e. inside 0.75-1.63x of Nikon across all three bands and all three
+crops.  The coring and the radial tables were never the gap; the input
+transform is.  (Details and the `_vst_lut` divergence in "Not done" below.)
+
 ## 9. The native implementation in this repo
 
 `native/gem.py` follows the binary. Measurement: density domain, a grain
@@ -1259,11 +1268,26 @@ matched the port is a verified coring and not a verified GEM.
   500-bin histogram quantile (section 6), so its weight would lift the low
   band by up to 1.75x where the DLL's is a sub-17 % correction; the weight is
   left at 0 until that table is ported.
-- The size of the top-band suppression in Nikon's output (section 8): the
-  port is short there by 1.8x at level 1 rising to 13x at level 4, while its
-  grain-band numbers are within ~1.4x.  The shape is the coring's (the DLL's
-  own gain map shows the mid-minimum with the top lifted relative to it); the
-  magnitude is what is still missing.
+- The per-block strength map (`sblk`, from `_strength_lookup`) is built and
+  never read in the `vst` path - the coring takes only `p3`, `n` and the
+  radial tables - and its lookup was mis-paired (post-LUT density against
+  density-unit edges, so it was a constant 0).  Removed 2026-12-28.  What
+  makes the port's amount differ across the frame is `n`, the block
+  magnitude: `p3` is flat (0.49-0.53) over three crops of g0 while `nB` runs
+  0.69 / 0.98 / 3.22 and the blended gain 0.287 / 0.324 / 0.588.
+- The port's own VST LUT (`_vst_lut`) is the wrong input transform: its
+  `f(v) = 1/(sigma_d(v) v ln 10)^2` diverges at the dark end where `sigma_d`
+  is clamped, so the LUT jumps ~40 units by v=4 and is near-constant across
+  the tone range; the coring then sees block magnitudes of 0.56-1.37 instead
+  of the DLL's ~1.3-2.7.  With the DLL's own LUT (`lutg_*.bin`, FUN_100183a0)
+  fed in, GEM 3 gives 0.559/0.289/0.162, 0.682/0.331/0.194 and
+  0.550/0.279/0.168 against Nikon's 0.516/0.263/0.157, 0.563/0.224/0.119 and
+  0.551/0.316/0.223 - ratios 1.08/1.10/1.03, 1.21/1.48/1.63, 1.00/0.88/0.75
+  across the three 1000x1000 crops.  Flooring `sigma_v` at 0.5-1.0x its
+  histogram-weighted median (a first approximation of the DLL's flat
+  `sigma_v ~ 9` codes) already moves the spread from 0.57/0.99/1.70 to
+  0.56/0.91/1.09 at GEM 3; the exact DLL variance table is what is still
+  missing.
 
 ## 10. Reproducing this
 
