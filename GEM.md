@@ -1081,6 +1081,35 @@ with all of this: its weight is nearly flat across 0.2-0.7, so the mid-band
 attenuation (0.39) and the top-band boost (2.6) nearly cancel in that one number.
 Use band-resolved ratios for any future claim, not the Laplacian alone.
 
+### Repeat-scan test: the level-1 high-band boost is real
+
+Two fresh full scans at the same setting (Digital GEM 1, Post Processing on,
+same frame, same film position, same UI slider) were captured back to back:
+`gem_pairs/rep1_gem1.tif`, `gem_pairs/rep2_gem1.tif`.  Band power, 1024 crop,
+green (rep crops at y=1000,x=1500; gx0/gx1 at y=1005,x=1488 - rep1 is offset
+from gx0 by dy=5, dx=-12):
+
+    band         gx1/gx0   rep1/gx0   rep2/gx0   rep2/rep1
+    0.05-0.10     0.949      0.907      0.911      1.004
+    0.10-0.20     0.819      0.684      0.689      1.007
+    0.20-0.30     0.853      0.627      0.629      1.003
+    0.30-0.40     1.253      0.849      0.854      1.006
+    0.40-0.50     2.174      1.401      1.408      1.005
+    0.50-0.55     3.145      1.976      1.983      1.004
+    0.55-0.60     4.086      2.503      2.495      0.997
+    0.60-0.65     4.959      2.966      2.981      1.005
+    0.65-0.68     5.012      3.463      3.421      0.988
+    0.68-0.71     5.365      3.586      3.544      0.988
+
+- The two repeats agree to within 1.5% in every band (ratio 0.988-1.007): at a
+  fixed GEM setting, scan-to-scan variability is negligible.
+- Both repeats still show the U-shape: attenuation to 0.63 at 0.2-0.3 cyc/px,
+  then a rise to 3.5x at the top band relative to GEM 0.
+- The boost is therefore a real effect of the GEM 1 setting, not autofocus
+  noise.  (The two GEM-1 sessions differ from each other - gx1 shows 5.4x at
+  the top band, the repeats 3.5x - so there is session-to-session variation,
+  but it is a factor of 1.5, an order below the 3.5-5.4x boost itself.)
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
