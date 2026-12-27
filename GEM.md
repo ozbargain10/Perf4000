@@ -733,6 +733,64 @@ That is the first time the coring has been validated against data the DLL
 produced itself, rather than against a synthetic buffer built to match the
 port's own conventions.
 
+### Scan-level coring blocks: the floor gain does NOT explain the ladder
+
+`attachdbg11` dumps the coring input/output at a chosen hit index
+(`attachdbg11.exe <pid> <hit>`).  Two full scans at GEM 3 (slider 3,
+strength 0.20) were captured, 6936 bytes each (3 x 289 complex):
+
+* hit 1   - magnitude mean 0.015 (ch0/ch1) / 0.247 (ch2); gain map = 0.20016
+  to 0.2029 everywhere on the 153-bin coring half plane - i.e. the gain
+  collapsed to the strength floor 0.2 (`g = min(p3*T1*n, T2)*(1-s) + s`,
+  with n so small the clamped term is ~0).  Data: live_scan_hit1_in/out.bin.
+* hit 6000 and hit 12000 (the last of ~12000 coring calls a scan makes) -
+  the block is all zeros (edge/padding blocks).  Data:
+  live_scan_hit6000_in/out.bin.
+
+A flat gain s over the coring half plane does NOT give the Nikon ladder:
+
+    s=0.60 -> 36.1%    s=0.40 -> 16.8%
+    s=0.20 ->  5.6%    s=0.05 ->  2.3%     (Nikon: 79 / 60 / 46 / 20)
+
+(measured by feeding a constant gain map through reduce_rgb with COH_MODE=6,
+2000-px crop, green hi band).  An earlier 46.0% reading of the same test was
+an artefact: COH_MODE was left at 3, so the chain branch ran and the fake
+coring was never called.
+
+So neither the preview block's graded map (19%) nor the scan's flat floor
+map (5.6%) accounts for the 46% hi-band retention the Nikon GEM 3 scan
+actually shows.  What remains unexplained is why the scan coring receives
+block magnitudes ~15x smaller than the preview one (0.02 vs 0.31) - the
+scan blocks are at or near the floor, so by themselves they would over-
+smooth.  Interior block (hit 2000, GEM 3 scan): magnitudes 0.31 / 0.32 / 0.28
+(like the preview), gain map 0.20-0.34 over the half plane with DC 1.0,
+mean 0.253.  Data: live_scan_hit2000_in/out.bin.  Feeding that measured
+map (tiled over every block) through reduce_rgb gives 9.2% hi-band
+retention - still not 46%.  So the coring gain alone, however it is
+sampled, is about five times stronger in power than the Nikon GEM 3 scan
+actually is; something either before or after the coring (a grain
+re-synthesis, or the way the block result is recombined) must put part of
+the hi band back.  That is the next thing to find.
+
+### The filter shape: Nikon vs the coring
+
+Radial PSD ratio of the real Nikon output (gx3 / gx0, 512x512 crop, green),
+against the port's mode-6 coring at strength 0.20 (same crop, VST domain):
+
+    cycles/px      0.02-0.07  0.07-0.12  0.12-0.17  0.17-0.21  0.21-0.26  0.26-0.31  0.31-0.36  0.36-0.41  0.41-0.46  0.46-0.51
+    Nikon GEM 3       0.937      0.659      0.464      0.371      0.371      0.411      0.490      0.627      0.854      1.186
+    port coring       0.667      0.321      0.209      0.154      0.125      0.102      0.086      0.070      0.055      0.049
+
+Nikon's is a shallow band-limited dip: strongest around 0.17-0.21 cyc/px,
+recovering both below and above, back past 1.0 at Nyquist.  The port's is a
+monotonic low-pass that keeps falling.  The two shapes disagree in kind, not
+just in depth - so the difference is not a strength setting.
+
+Also measured this turn: real CORING calls per scan = 20082 against 1753
+DRAGProcess calls so far in the log (about 11.5 per call), and the 5th
+argument `a5` alternates 1/0 over successive calls (first channel vs the
+rest); a3 (the channel mask) is 0x101 for the first block and 0xfa0 later.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
