@@ -1110,6 +1110,44 @@ from gx0 by dy=5, dx=-12):
   the top band, the repeats 3.5x - so there is session-to-session variation,
   but it is a factor of 1.5, an order below the 3.5-5.4x boost itself.)
 
+### The band ramp does not reconcile with the coring: the gain is capped at 1
+
+Port (reduce_rgb, default config, 384 window, green) band power ratios vs gx0:
+
+    band           0.05-0.10 0.10-0.20 0.20-0.30 0.30-0.40 0.40-0.50 0.50-0.60 0.60-0.71
+    Nikon gx3/gx0     0.92      0.63      0.44      0.58      1.05      1.63      2.41
+    port L1           1.02      0.77      0.43      0.33      0.32      0.34      0.39
+    port L2           0.91      0.58      0.30      0.25      0.24      0.26      0.30
+    port L3           0.77      0.42      0.22      0.20      0.18      0.20      0.23
+    port L4           0.27      0.14      0.09      0.09      0.08      0.08      0.08
+
+The port's curve has the same *shape* (a trough at 0.4-0.5 followed by a rise to the
+top band - the WOLA side-lobe floor leaves a 1.3x relative upturn at L3) but it never
+exceeds 1.0.  It cannot: `dll_gem_coring` ends with `g = where(g < 1, g, 1.0)` and
+the DLL itself only stores a gain when it is below 1.0 (one branch in FUN_100136a0);
+the mode-3 chain's `min(g, 1.0)` cap in reduce_rgb caps that path too.  A band ratio
+above 1 therefore needs high-frequency energy *added* after the coring.
+
+Tried and rejected:
+- uniform unsharp mask after GEM (sigma 0.8-1.2, amount 0.5-1.0): the ratio is
+  unchanged (USM scales both scans alike) - 0.77/0.42/0.22 ... 0.23.
+- normalising by total power (gx3 total power is 0.91x gx0): ratios become
+  1.01 / 0.69 / 0.48 / 0.64 / 1.15 / 1.79 / 2.64 - shape unchanged.
+- scale/level: gx3 mean 58.5 vs gx0 56.1, std 29.8 vs 31.0 - not a brightness
+  rescale.
+
+Session spread, for honesty: the two GEM-1 repeats (rep1/rep2) sit 3.5x at the top
+band vs gx0 while the earlier gx1 sits 5.4x, so the top-band value carries a ~1.5x
+scan-to-scan spread.  gx0 and gx3 are from the same ladder session, though, so the
+2.4x is not a cross-session artefact.
+
+Conclusion: the ramp reconciles in shape (WOLA floor + coring) but not in
+magnitude; the >1 part needs a stage that adds high-frequency energy, and no such
+stage has been found in DRAGNKL1 (all 28 opcodes, no sharpening, no grain
+synthesis, no rand).  Next step if the work resumes: capture a GEM-0 scan in the
+same session as a GEM-3 scan (the same repeated-capture method as rep1/rep2) and
+re-measure the ramp - that removes the last confound.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
