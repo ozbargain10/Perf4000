@@ -444,3 +444,30 @@ LS-4000 reporting no film, so the film holder has to be re-seated).
 - Ladder state from the read-back-verified session: g1 / g2 / g3 at one tone
   family (mean 91, p50 80) and n0 == g1 to 0.7 percent in every band, so n0
   is the repeat; g2 carries no top-band boost where g1 and g3 do - open.
+
+## In-session GEM ladder; the gx boost retracted (28 Dec, 08:30 AEDT)
+
+Film re-seated, scanner readable again.  One Preview, auto focus and auto
+exposure off, then GEM 0 -> 4 -> 3 -> 2 -> 1 on the same frame with the Tool
+Palette field read back between scans (the Palette is grey until the document
+is closed; that was why earlier typed numbers did not commit).  Files
+gem-re/up/g0.tif, h1, h2, h3, g4.
+
+Band power relative to g0, 1500x1500 at (2000,1200), green, bands 0.075-0.15 /
+.15-.225 / .225-.30 / .375-.525 / .525-.75:
+  g0  1.000 x5
+  h1  0.605 0.432 0.346 0.229 0.200
+  h2  0.477 0.280 0.193 0.097 0.064
+  h3  0.399 0.196 0.121 0.053 0.032
+  g4  0.247 0.125 0.105 0.196 0.348
+Tone flat (mean 169.8-172.4).  Monotonic 1>2>3>4 in the grain bands; nothing
+above 1.000 anywhere.
+
+Retractions now written into GEM.md section 8 and 9:
+- the gx family is retired (Preview-per-level -> autofocus drift);
+- GEM never adds energy: the >1 readings (2.0-2.7x at GEM 1-2) were the drift.
+  Every stage in the opcode path attenuates, or lifts by <= ~1.17 (pre-weight);
+- the mid-minimum / top-lift shape is the coring's own profile, not a later
+  stage; GEM 4 shows it most (0.196 / 0.348);
+- the open gap is a missing SUPPRESSION at the top: port 0.413 vs Nikon 0.200
+  at level 1, and the port's grain-band numbers are within ~1.4x of Nikon's.

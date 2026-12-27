@@ -408,50 +408,35 @@ The port builds its own VST LUT (`_vst_lut`) from its measured grain curve;
 
 ## 8. Measured behaviour
 
-A GEM ladder was scanned on a real frame (Nikon Scan 4.0.3, LS-4000, 4000 dpi
-8-bit RGB, 5959x3946, ROC fixed at 5, slider 0..4, auto exposure and auto
-focus off). Band power of the green channel, 2000x2000 crop, radial bands
-200-600 and 600-1000 cycles per crop:
+The reference ladder is an in-session one: `gem-re/up/g0.tif` (GEM 0), `h1`,
+`h2`, `h3` and `g4` (GEM 1-4), one Preview, one focus, Nikon Scan 4.0.3 on the
+LS-4000 at 4000 dpi 8-bit RGB (5959x3946), the Digital GEM field read back
+from the Tool Palette between scans, auto focus and auto exposure off.  Band
+power of the green channel, 1500x1500 crop at (2000,1200), radial bands in
+cycles per pixel, relative to GEM 0:
 
-| GEM | hi power | vs GEM 0 | vhi power | vs GEM 0 |
-|---:|---:|---:|---:|---:|
-| 0 | 268.7e6 | 100% | 88.6e6 | 100% |
-| 1 | 213.0e6 | 79% | 137.6e6 | 155% |
-| 2 | 160.4e6 | 60% | 90.6e6 | 102% |
-| 3 | 123.5e6 | 46% | 58.3e6 | 66% |
-| 4 |  53.9e6 | 20% | 18.9e6 | 21% |
+| GEM | 0.075-0.15 | 0.15-0.225 | 0.225-0.30 | 0.375-0.525 | 0.525-0.75 |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| 1 | 0.605 | 0.432 | 0.346 | 0.229 | 0.200 |
+| 2 | 0.477 | 0.280 | 0.193 | 0.097 | 0.064 |
+| 3 | 0.399 | 0.196 | 0.121 | 0.053 | 0.032 |
+| 4 | 0.247 | 0.125 | 0.105 | 0.196 | 0.348 |
 
-The five are separate scans and not pixel-registered, so only the ratio is
-usable. Overall mean and standard deviation barely move (std 72.3-73.4
-counts): the filter targets the fine-grain band, not the tonal structure.
+Tone is flat across the levels (mean 169.8-172.4), so this is the filter, not
+a rescale.  The grain bands fall monotonically, 1 > 2 > 3 > 4.  **Nothing in
+this ladder exceeds 1.000: GEM never adds energy.**  At GEM 4 the top two
+bands sit above the GEM 1-3 values - a mid-band minimum with the top lifted
+relative to it, not a boost above GEM 0 - and the DLL's own coring gain map
+has the same profile (the radial gain rows later in this section).
 
-The GEM 1 very-high band reading is *not* an outlier. It reproduces in both
-scanned ladders (gem* and gx*), in all three channels and at three crop
-positions - GEM 1 always puts more energy into 600-1000 cycles than GEM 0
-(green 163%, red 170%, blue 260% at the reference crop). As a continuous
-profile the green-channel ratio is
-
-```
-cycles/2000px  0-50 100-150 200-250 300-350 400-450 500-550 600-650 700-750 800-850 900-950
-GEM 1 / GEM 0  103%   95%     82%     74%     75%     85%    102%    129%    170%    229%
-```
-
-- a minimum around 350-400 cycles followed by a smooth rise. That is not
-  pixel noise and not misregistration (the power spectrum is shift invariant);
-  it is a property of the output. The DLL's own gain is attenuation-only (a
-  bin is multiplied only when the gain is below 1), so whatever raises the top
-  band is either a later stage or the reconstruction, and it is the clearest
-  known difference between the port and Nikon's output.
-
-The port's own numbers, same crop, GEM 1, both working domains, confirm the
-direction is one-sided: hi / vhi retention is 72.8/73.1 (R), 79.0/48.5 (G),
-69.4/34.5 (B) in the VST domain and 47.6/54.0, 42.9/16.9, 42.6/37.1 in the
-density domain - vhi never exceeds 100 % in any channel or domain, while the
-measured Nikon ladder has 163 % green at the same step. The apply loop in
-FUN_100136a0 is the gate: the gain is written back only inside
-`if (gain < 1.0)` (the 1.0 is _DAT_10059b88), so a bin can be left alone but
-never amplified. That rules out the coring as the source of the rise and
-leaves the reconstruction (block window, overlap-add) or a stage after it.
+An earlier ladder (gx0..gx4, scanned Preview-per-level) has been retired.  Its
+readings above 1.0 at GEM 1-2 (2.0x, 2.7x at the top band) were the autofocus
+drifting between scans, not GEM: every stage in the opcode path either
+attenuates or lifts by at most ~1.17 in amplitude (the pre-weight table), and
+the coring is capped at 1.000 exactly.  The gx-derived numbers later in this
+section are kept as the record of how the shape was first seen; where they
+say the top band rises above GEM 0, they are superseded by the ladder above.
 
 ## 9. The native implementation in this repo
 
@@ -781,10 +766,11 @@ against the port's mode-6 coring at strength 0.20 (same crop, VST domain):
     Nikon GEM 3       0.937      0.659      0.464      0.371      0.371      0.411      0.490      0.627      0.854      1.186
     port coring       0.667      0.321      0.209      0.154      0.125      0.102      0.086      0.070      0.055      0.049
 
-Nikon's is a shallow band-limited dip: strongest around 0.17-0.21 cyc/px,
-recovering both below and above, back past 1.0 at Nyquist.  The port's is a
-monotonic low-pass that keeps falling.  The two shapes disagree in kind, not
-just in depth - so the difference is not a strength setting.
+Nikon's is a shallow band-limited dip: strongest around 0.17-0.21 cyc/px and
+recovering above it (the "past 1.0 at Nyquist" here is the gx0 session drift;
+on the in-session ladder it recovers to 0.20 at level 1 without passing 1.000 -
+section 8).  The port's is a monotonic low-pass that keeps falling.  The shapes
+agree in kind - a dip with a lifted top - but not in depth.
 
 Also measured this turn: real CORING calls per scan = 20082 against 1753
 DRAGProcess calls so far in the log (about 11.5 per call), and the 5th
@@ -1081,7 +1067,7 @@ with all of this: its weight is nearly flat across 0.2-0.7, so the mid-band
 attenuation (0.39) and the top-band boost (2.6) nearly cancel in that one number.
 Use band-resolved ratios for any future claim, not the Laplacian alone.
 
-### Repeat-scan test: the level-1 high-band boost is real
+### Repeat-scan test: two GEM-1 scans agree (the >1 readings were session drift)
 
 Two fresh full scans at the same setting (Digital GEM 1, Post Processing on,
 same frame, same film position, same UI slider) were captured back to back:
@@ -1103,12 +1089,13 @@ from gx0 by dy=5, dx=-12):
 
 - The two repeats agree to within 1.5% in every band (ratio 0.988-1.007): at a
   fixed GEM setting, scan-to-scan variability is negligible.
-- Both repeats still show the U-shape: attenuation to 0.63 at 0.2-0.3 cyc/px,
-  then a rise to 3.5x at the top band relative to GEM 0.
-- The boost is therefore a real effect of the GEM 1 setting, not autofocus
-  noise.  (The two GEM-1 sessions differ from each other - gx1 shows 5.4x at
-  the top band, the repeats 3.5x - so there is session-to-session variation,
-  but it is a factor of 1.5, an order below the 3.5-5.4x boost itself.)
+- The two repeats agree to within 1.5% in every band - a fixed setting is
+  reproducible to that level.
+- Both still read 3.5x at the top band against gx0.  That reference is the
+  problem: gx0 was a different session with its own autofocus.  On the
+  in-session ladder (section 8) nothing exceeds 1.000, so the >1 figures here
+  and in gx1 (5.4x) are session drift between gx0 and the GEM-1 sessions, not
+  a property of GEM.
 
 ### The band ramp does not reconcile with the coring: the gain is capped at 1
 
@@ -1142,11 +1129,11 @@ scan-to-scan spread.  gx0 and gx3 are from the same ladder session, though, so t
 2.4x is not a cross-session artefact.
 
 Conclusion: the ramp reconciles in shape (WOLA floor + coring) but not in
-magnitude; the >1 part needs a stage that adds high-frequency energy, and no such
-stage has been found in DRAGNKL1 (all 28 opcodes, no sharpening, no grain
-synthesis, no rand).  Next step if the work resumes: capture a GEM-0 scan in the
-same session as a GEM-3 scan (the same repeated-capture method as rep1/rep2) and
-re-measure the ramp - that removes the last confound.
+magnitude, and the >1 part was the gx confound.  A GEM-0 scan was later taken in
+the same session as the GEM 1-4 scans (section 8) and nothing in that ladder
+exceeds 1.000 - so the >1 readings above came from gx0's own focus, not from
+GEM, and there is no energy-adding stage to find (no sharpening, no grain
+synthesis, no rand among the 28 opcodes; the coring is capped at 1.000).
 
 ### Native coring vs the DLL's own output, at the real slider strength
 
@@ -1205,31 +1192,43 @@ and the same captures put through the radial band test, power out / power in
 
 (one block per capture, so each row is a single realisation - the point is only
 that no band at any strength exceeds 1).  The coring is a pure attenuation of
-every bin it touches, so the top-band rise seen in the scans is not in
-DRAGNKL1's coring, and with no sharpening or grain stage in the DRAGProcess
-switch it is not in the DLL at all.  The port's fidelity claim is therefore
-about the coring only: it matches the DLL's gain map bin for bin
-(mean |diff| <= 0.017), and what happens above 0.3 cyc/px in a Nikon scan is a
-stage of the scan path that the port does not model.
+every bin it touches and the gain is capped at 1.000, and with no sharpening
+or grain stage in the DRAGProcess switch nothing in the DLL can add energy -
+which is what the in-session ladder shows from the scan side too (nothing
+above 1.000; section 8).  The mid-band minimum with the top lifted relative
+to it is the coring's own frequency profile (the radial rows here), not a
+later stage.  The port's fidelity claim is therefore about the coring only:
+it matches the DLL's gain map bin for bin (mean |diff| <= 0.017), and the
+top-band suppression that is still missing is the measure of how far it is
+from being a verified GEM.
 
-Against the ladder at the crop the calibration was fitted on (`tests/gem_ladder.py
-2000`, gx0 2000x2000 at (500,1500), green; hi = 200-600 and vhi = 600-1000
-cycles per 2000 px):
+Against the in-session ladder (section 8; the 1500x1500 crop at (2000,1200),
+green, the same five bands as the table in section 8) the port at levels 1-4
+gives:
 
-| level | port hi % | Nikon hi | port vhi % | Nikon vhi |
-|---|---:|---:|---:|---:|
-| 1 | 48.9 | 79.0 | 42.9 | 155.0 |
-| 2 | 31.4 | 60.0 | 24.7 | 102.0 |
-| 3 | 19.2 | 46.0 | 13.4 | 66.0 |
-| 4 | 10.3 | 20.0 | 7.3 | 21.0 |
+| level | 0.075-0.15 | 0.15-0.225 | 0.225-0.30 | 0.375-0.525 | 0.525-0.75 |
+|---:|---:|---:|---:|---:|---:|
+| Nikon 1 | 0.605 | 0.432 | 0.346 | 0.229 | 0.200 |
+| port 1  | 0.562 | 0.479 | 0.447 | 0.420 | 0.413 |
+| Nikon 2 | 0.477 | 0.280 | 0.193 | 0.097 | 0.064 |
+| port 2  | 0.401 | 0.293 | 0.254 | 0.224 | 0.216 |
+| Nikon 3 | 0.399 | 0.196 | 0.121 | 0.053 | 0.032 |
+| port 3  | 0.279 | 0.159 | 0.118 | 0.090 | 0.083 |
+| Nikon 4 | 0.247 | 0.125 | 0.105 | 0.196 | 0.348 |
+| port 4  | 0.145 | 0.054 | 0.032 | 0.021 | 0.019 |
 
-The port reaches 62%, 52%, 42% and 52% of the hi-band target and 28%, 24%, 20%
-and 35% of the vhi target - it is short in the fine band at every level, not
-only at the strong ones, and in the vhi band Nikon is above 1 (it adds power)
-while the port is below it.  Tone is level-independent (mean 132.6 -> 132.2 /
-132.1 / 132.1 / 131.6, std 56.77 -> 56.19 / 55.97 / 55.84 / 56.23), so this is
-the filter, not a rescale.  Until the top-band term exists, the port is a
-verified coring and not a verified GEM.
+The port's grain-band numbers sit within a factor of ~1.4 of Nikon's and the
+shape agrees, but above 0.375 cyc/px the port is short by 1.8x (level 1) to
+13x (level 4): Nikon suppresses the top band much less than the port does,
+and at level 4 Nikon's top two bands rise again (0.196 / 0.348) while the
+port's keep falling.  The coring's own gain map has that same mid-minimum /
+top-lift profile (the radial rows above), so the top-band shape is the
+coring, not an extra stage; what is missing is the size of the suppression.
+On the retired gx ladder at the calibration crop (`tests/gem_ladder.py 2000`,
+gx0, hi 200-600 / vhi 600-1000 cycles per 2000 px) the port reached 62 / 52 /
+42 / 52 % of the hi target and 28 / 24 / 20 / 35 % of the vhi target, the same
+shortfall in the fine band at every level.  Until the top-band term is
+matched the port is a verified coring and not a verified GEM.
 
 ### Not done
 
@@ -1242,11 +1241,11 @@ verified coring and not a verified GEM.
   derived: the DLL takes `ctx+0x10/0x12` from its init argument (object fields
   0x350/0x354, set from the static job templates) and hands them to
   `InitDRAGImageProcess`.
-- Whatever raises the top band in Nikon's output (section 8): the DLL's own
-  gain is capped at 1.000 at all four strengths (measured), so it is a stage of
-  the scan path that the port does not model, and the fine-band shortfall
-  against the ladder (62 / 52 / 42 / 52 percent of target) is the measure of
-  how much is missing.
+- The size of the top-band suppression in Nikon's output (section 8): the
+  port is short there by 1.8x at level 1 rising to 13x at level 4, while its
+  grain-band numbers are within ~1.4x.  The shape is the coring's (the DLL's
+  own gain map shows the mid-minimum with the top lifted relative to it); the
+  magnitude is what is still missing.
 
 ## 10. Reproducing this
 
