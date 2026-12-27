@@ -228,3 +228,68 @@ the DLL call (a4) - i.e. the scan ladder behaves as if the strength
 sequence were closer to linear in the slider.  Not adopted: the a4 values
 were measured at the call site and the coring reproduces the DLL exactly
 at them.
+
+
+## Shipped defaults switched to the DLL's real settings (27 Dec)
+
+`nkfilm/gem.py`: `COH_MODE = 6` and
+`LEVEL_STRENGTH = {0: 1.0, 1: 0.60, 2: 0.40, 3: 0.20, 4: 0.05}` - the mode
+and the strengths the DLL is actually called with (a4, measured at the
+coring call).  reduce_rgb now runs dll_gem_coring, the verified path.
+
+Tests on the checkout:
+
+- `tests/test_core.py` - 43 tests passed.
+- `python -m tests.test_gem_live_reference` - PASS (worst mean|diff| 0.0363,
+  tol 0.05) - per-bin gain map vs the DLL captures at all four strengths.
+- `python -m tests.test_gem_end_to_end` - PASS: band gain 0.4-0.5 cyc/px
+  dll vs port: 0.3814/0.3800, 0.1816/0.1814, 0.0695/0.0609, 0.0074/0.0066;
+  reduce_rgb band gain 0.406 / 0.218 / 0.093 / 0.028.
+
+## The scanned ladder is an observation, not a target
+
+Two scans at the same GEM setting differ by 34% in HF band power
+(rep1 vs gx1), so the scanned ladder is confounded by autofocus and is not
+used as ground truth.  The DLL captures are the ground truth.
+
+## The residual that is still open
+
+Near DC the port's gain sits below the DLL's: radius 0.05-0.15 cyc/px, mean
+gain dll vs port = 0.775/0.715 (L1), 0.662/0.570 (L2), 0.479/0.392 (L3),
+0.340/0.248 (L4); at radius > 0.25 they agree to ~0.005.  Consequently
+|pred - dll| / |dll| over the half plane is 0.10 / 0.18 / 0.14 / 0.28.
+The band-power agreement is unaffected (<= 0.009), and the band gain test
+passes, but the complex output comparison is not clean, so the port should
+not yet be described as reproducing the DLL's captured output end to end.
+Next candidate: the radial/frequency tables or the noise weight near the
+lowest bins (the port's t1/n at r < 0.15).
+
+
+## Near-DC residual: bounded finding - it is the capture mapping, not the formula (27 Dec)
+
+Ultron asked two questions: (1) is the low-bin residual material or a
+boundary effect of the capture, (2) if stable, test a weight function.
+
+(1) SPREAD.  DLL low-bin gain (radius<0.16) by channel within a capture:
+L1 0.751/0.774/0.801 (6% spread), L2 0.625/0.665/0.696 (11%),
+L3 0.483/0.482/0.472 (2%), L4 0.298/0.343/0.378 (24%); per-bin std/mean
+over the band is 32% (L1).  So the band is noisy at the ~25% level.
+
+(2) WHERE THE RESIDUAL ACTUALLY LIVES.  Residual by row of the port's
+centred grid (mean |dll gain - port gain|, L1..L4):
+row 4 0.009-0.013, row 5 0.011-0.017, row 6 0.022-0.037,
+row 7 0.053/0.082/0.065/0.085, row 8 (DC row) 0.007-0.038.
+Complex output error, all bins vs excluding row 7 and the DC bin:
+L1 0.104 -> 0.019, L2 0.177 -> 0.031, L3 0.138 -> 0.016, L4 0.282 -> 0.054.
+
+So the whole residual sits in row 7 (f = -1) and the DC bin.  Row 7 is
+exactly the row the 17x17 -> 16x9 half-plane mapping cannot represent:
+the DLL's block is 17 frequencies (-8..+8), the port's rfft2 grid has 16
+(-8..+7); ifftshift(...)[:16,:9] drops the f = -1 row and feeds row 7 from
+f = -2 instead.  The DC bin has |in| = 0, so its gain ratio is undefined.
+
+Verdict: no weight/n change is warranted - the port's gain formula matches
+the DLL to 1.6-5.4% complex error on every row where the input mapping is
+sound.  The remaining near-DC discrepancy is a boundary artefact of
+comparing a 17x17 capture to the 16x16 rfft2 convention; not visible as a
+defect in the image (one radial bin at f = -1).
