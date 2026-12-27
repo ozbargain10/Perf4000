@@ -293,3 +293,33 @@ the DLL to 1.6-5.4% complex error on every row where the input mapping is
 sound.  The remaining near-DC discrepancy is a boundary artefact of
 comparing a 17x17 capture to the 16x16 rfft2 convention; not visible as a
 defect in the image (one radial bin at f = -1).
+
+
+## Strength handling: closed (27 Dec)
+
+Decision after the four-strength comparison: no strength handling remains in
+the shipped (mode 6) path.
+
+* Slider -> strength: level 0 is identity (reduce_rgb returns the input
+  unchanged - test verified), levels 1..4 map to the live-measured
+  0.60 / 0.40 / 0.20 / 0.05 (FUN_100136a0 param_4, p4 = (100-info[0x108])*0.01).
+* Applied once, as one scalar, inside dll_gem_coring (g = g*(1-s)+s, clamped
+  to <= 1) - the same single application point as the DLL.
+* Fractional levels floor to the slider position below (level 2.5 behaves as
+  2.0).  The Nikon slider is integer 1..4 plus off, so this is documented
+  behaviour, not a gap.
+* LEVEL_P4 (the old fitted 1.678/1.195/0.879/0.322) is used only by the legacy
+  CHAIN_MODES (mode 3) branch, which is off by default.  Not in the shipped
+  path.
+
+Four-strength evidence (tests/test_gem_live_reference.py, PASS worst
+mean|diff| 0.0363 tol 0.05; end-to-end band gain PASS worst 0.0086 tol 0.02):
+
+  GEM  strength  dll mean gain   port mean gain   mean|diff|
+   1     0.60     0.624-0.634     0.621-0.628      0.0149-0.0188
+   2     0.40     0.440-0.454     0.431-0.442      0.0188-0.0246
+   3     0.20     0.232-0.243     0.237-0.242      0.0297-0.0363
+   4     0.05     0.096-0.113     0.083-0.096      0.0178-0.0233
+
+Only open item is the test's 17->16 centred-grid mapping (row 7 / f=-1), which
+affects the complex-output metric, not the gain formula.
