@@ -89,16 +89,6 @@ LEVEL_K = {0: 0.0, 1: 4.0, 2: 4.0, 3: 4.0, 4: 4.0}
 WEIGHT_RATIO = 0.0
 LEVEL_STRENGTH = {0: 1.0, 1: 0.60, 2: 0.40, 3: 0.20, 4: 0.05}
 
-#: FUN_10013520's amplitude multiplier p4 for the mode-3 chain, per GEM
-#: level.  The DLL takes it from the descriptor and never derives it; these
-#: four numbers are what put the ladder on Nikon's 79/60/46/20.
-LEVEL_P4 = {0: 1e9, 1: 1.678, 2: 1.195, 3: 0.879, 4: 0.322}
-
-#: modes whose 0x0a opcode runs the FUN_10012da0 chain (estimator, gain,
-#: blend) instead of the single FUN_100136a0 coring.  Mode 3 is the plain
-#: "Apply grain reduction only" program, i.e. Digital GEM on its own.
-CHAIN_MODES = (0, 1, 2, 3, 4, 5, 0xb)
-
 #: Quantile of the per-tile sigma taken as the grain strength in a density
 #: bin: grain is a property of the stock, so it is the quiet end of each bin
 #: that measures it.  Detail inside a tile can only raise a sigma.
@@ -190,42 +180,6 @@ def _fold(blocks: np.ndarray, hop: int = HOP) -> np.ndarray:
 def _window(bs: int = TILE) -> np.ndarray:
     one = np.hanning(bs + 2)[1:-1].astype(np.float32)
     return one[:, None] * one[None, :]
-
-
-def radial_weight(bs: int = TILE) -> np.ndarray:
-    """The DLL's per-bin radial weight, on this module's rfft2 grid.
-
-    ``w(f) = 1 / (1 + k^2 r^2)`` with k = ``RADIAL_K`` and r in bins from DC,
-    which is FUN_10012c10's ``1 / (1 + 0.04 ((i-8)^2 + (j-8)^2))`` written in
-    frequency-index terms.  DC gets 1, Nyquist about 0.24.
-    """
-    fy = np.fft.fftfreq(bs, d=1.0 / bs)          # bins, -8..7
-    fx = np.fft.rfftfreq(bs, d=1.0 / bs)         # bins, 0..8
-    r2 = fy[:, None] ** 2 + fx[None, :] ** 2
-    return (1.0 / (1.0 + (RADIAL_K ** 2) * r2)).astype(np.float32)
-
-
-def cross_channel_blend(spec: np.ndarray, w: np.ndarray) -> np.ndarray:
-    """FUN_10013cc0: blend each channel with the other two, per bin.
-
-    ``spec`` is (3, nh, nw, TILE, TILE//2+1) complex.  For each channel:
-
-        A' = (A*w + (CROSS_B*C + CROSS_A*B) * (1-w)) / ((1-w) + w^2)
-
-    where B is the next channel and C the one after it.  At DC w = 1 so the
-    bin is untouched; where grain lives (w small) the channel is pulled toward
-    the other two, which are carrying the same grain and different detail.
-    """
-    one_minus = (1.0 - w)[None, None, :, :].astype(np.float32)
-    ww = (w ** 2)[None, None, :, :].astype(np.float32)
-    den = one_minus + ww
-    wb = w[None, None, :, :].astype(np.float32)
-    out = np.empty_like(spec)
-    for c in range(3):
-        nxt = spec[(c + 1) % 3]
-        nxt2 = spec[(c + 2) % 3]
-        out[c] = (spec[c] * wb + (CROSS_B * nxt2 + CROSS_A * nxt) * one_minus) / den
-    return out
 
 
 def _smooth_freq(power: np.ndarray) -> np.ndarray:
@@ -470,23 +424,6 @@ def _from_centred(g17: np.ndarray) -> np.ndarray:
     return g17[..., fy + GRID // 2, GRID // 2:GRID // 2 + TILE // 2 + 1]
 
 
-def _dll_gain(corr: np.ndarray, t1: np.ndarray, t2: np.ndarray,
-              p4: float, p3: np.ndarray) -> np.ndarray:
-    """FUN_10013520: g = min(p4 * T1 * M, T2), blended toward p3.
-
-    ``corr`` is the coherence-corrected magnitude over the 187 bins and
-    ``p3`` the block's coherence scalar.  Only bins whose blended gain is
-    below 1 are attenuated, as the DLL only multiplies then.
-    """
-    t1f = t1.reshape(-1)[:UNIQUE_BINS]
-    t2f = t2.reshape(-1)[:UNIQUE_BINS]
-    g = np.minimum(p4 * t1f * corr, t2f)
-    p = np.asarray(p3, dtype=np.float32)[..., None]
-    g = g * (1.0 - p) + p
-    return np.minimum(g, 1.0).astype(np.float32)
-
-
-
 #: FUN_100136a0 walks 153 bins: centred rows 0..8, all 17 columns
 #: (loop bound 0x264 = 612 bytes = 153 floats), unlike the 187-bin
 #: estimator that walks rows 0..10.
@@ -634,63 +571,6 @@ def _centred_parts(spec: np.ndarray):
     return re17, im17
 
 
-def coherence_scalar(spec: np.ndarray, mode: int = 6):
-    """FUN_10012da0: the multi-channel coherence scalar for each block.
-
-    ``spec`` is (3, ..., TILE, TILE//2+1) complex -- the three channels of a
-    block in R, G, B order.  Returns ``p3`` per block, the value the gain is
-    blended toward:
-
-        s   = max( sum_bins w * (dot01 + dot12), 1.0 )
-        acc = s * (0.25 / sqrt(sum w)) * 1.2
-        p3  = ((acc / (1 + acc)) * b + 1) * a
-
-    with dot01 = R.G and dot12 = G.B (the green channel is the reference),
-    the sum over the 187 unique bins, and (a, b) from the mode table.  The
-    magnitude correction the same routine writes into its output arrays is
-    returned as the second value; the DLL builds it before the gain sees the
-    spectrum.
-    """
-    k = np.arange(GRID) - (GRID // 2)
-    w = (1.0 / (1.0 + (RADIAL_K ** 2) * (k[:, None] ** 2 + k[None, :] ** 2))
-         ).astype(np.float32)
-    w1 = w.reshape(-1)[:UNIQUE_BINS]
-
-    re17, im17 = _centred_parts(spec)
-    flat = spec.shape[:-2] + (GRID * GRID,)
-    re17 = re17.reshape(flat)[..., :UNIQUE_BINS]
-    im17 = im17.reshape(flat)[..., :UNIQUE_BINS]
-
-    r0, i0 = re17[0], im17[0]
-    r1, i1 = re17[1], im17[1]
-    r2, i2 = re17[2], im17[2]
-
-    m0 = np.sqrt(r0 * r0 + i0 * i0)
-    m1 = np.sqrt(r1 * r1 + i1 * i1)
-    m2 = np.sqrt(r2 * r2 + i2 * i2)
-
-    dot01 = r0 * r1 + i0 * i1
-    dot02 = r0 * r2 + i0 * i2
-    dot12 = r1 * r2 + i1 * i2
-
-    acc = ((dot01 + dot12) * w1).sum(axis=-1, dtype=np.float64)
-    acc = np.maximum(acc, 1.0)
-    scale = (COH_SCALE_K / np.sqrt(float(w1.sum()))) * COH_SCALE_M
-    a, b = _mode_curve(mode)
-    s = acc * scale
-    p3 = ((s / (1.0 + s)) * b + 1.0) * a
-
-    # the same routine's magnitude correction (written to its param_2)
-    raw01 = dot01 * w1 / (m0 * m1 + COH_REG)
-    raw02 = dot02 * w1 / (m0 * m2 + COH_REG)
-    rat12 = dot12 / (m1 * m2 + COH_REG)
-    n0 = np.maximum(m0 + COH_W_SELF * raw01 + COH_W_CROSS * raw02, 0.0)
-    n1 = np.maximum(m1 + COH_W_CROSS * raw01 + COH_W_SELF * rat12, 0.0)
-    n2 = np.maximum(m2 + COH_W_CROSS * raw02 + COH_W_SELF * rat12, 0.0)
-    corr = np.stack([n0, n1, n2])
-    return p3, corr
-
-
 def _mode_curve(mode: int):
     for keys, ab in COHERENCE_MODES.items():
         if mode in keys:
@@ -796,15 +676,11 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
         psds.append(measure_noise_psd(d, ref))
         sigmas.append(_strength_lookup(edges, curve, d))
 
-    # Reduction: blocks in lockstep across the three channels, gain then
-    # cross-channel blend, exactly the DLL's order.
+    # Reduction: blocks in lockstep across the three channels, coring the
+    # spectrum of each, then overlap-add back to the image.
     h, w = dens.shape[1:]
     win = _window()
-    wgt = radial_weight()
-    t1, t2 = _radial_gain_tables(1.0)
     strength = LEVEL_STRENGTH.get(int(level), 0.0)
-    t1f = t1.reshape(-1)[:CORING_BINS]
-    t2f = t2.reshape(-1)[:CORING_BINS]
     blk = np.stack([_blocks(np.pad(dens[c], HOP, mode="reflect"))
                     for c in range(3)])
     sblk = np.stack([_blocks(np.pad(sigmas[c], HOP, mode="reflect"))
@@ -842,22 +718,8 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
         # reads is scaled by w = max(ratio * noise, 1), and the gain is then
         # applied to the unscaled spectrum (dividing by w afterwards).
         fw = f * wgt_fac
-        if COH_MODE in CHAIN_MODES:
-            # the FUN_10012da0 chain: estimator -> FUN_10013520 gain ->
-            # FUN_10013cc0 cross-channel blend, the order FUN_10013dd0 runs.
-            p3, corr = coherence_scalar(fw, COH_MODE)
-            g = np.minimum(LEVEL_P4.get(int(level), 1.0) * t1f * corr[..., :CORING_BINS],
-                           t2f)
-            g = g * (1.0 - p3[..., None]) + p3[..., None]
-            g = np.minimum(g, 1.0).astype(np.float32)
-            g17 = np.ones(fw.shape[:-2] + (GRID, GRID), dtype=np.float32)
-            g17[..., :CORING_ROWS, :] = g.reshape(g.shape[:-1]
-                                                  + (CORING_ROWS, GRID))
-            g17[..., CORING_ROWS:, :] = g17[..., GRID // 2 - 1::-1, :]
-            f = cross_channel_blend(f * _from_centred(g17), radial_weight())
-        else:
-            gain17, p3 = dll_gem_coring(fw, COH_MODE, strength)
-            f = f * _from_centred(gain17)
+        gain17, p3 = dll_gem_coring(fw, COH_MODE, strength)
+        f = f * _from_centred(gain17)
         p3_sum += float(p3.sum())
         p3_n += p3.size
         rec = sfft.irfft2(f, s=(TILE, TILE), axes=(-2, -1)).astype(np.float32)

@@ -347,3 +347,18 @@ band gain is right to 0.0025.
 
 Nothing in the shipped path depends on the mapping or the captures: the DLL
 captures are test fixtures only.
+
+## Legacy fitted branch removed; full-frame timing (27 Dec, local)
+
+The mode-3 fitted path is gone from `nkfilm/gem.py`: `LEVEL_P4`, `CHAIN_MODES`,
+`coherence_scalar`, `_dll_gain`, `cross_channel_blend` and `radial_weight`
+were deleted, and `reduce_rgb` now has one strength path - the mode-6 coring
+with the measured `LEVEL_STRENGTH` (0.60/0.40/0.20/0.05).  Nothing in the tree
+can now route to the ladder-fitted constants that later proved confounded.
+Tests after the removal: test_core 43 passed, live reference PASS (0.0128),
+end-to-end PASS (band 0.0025, complex 0.2232).
+
+Full-frame timing on M90q (one thread-bound numpy pass, GEM 3, domain vst,
+gx0.tif 3946x5959x3 uint8): **59.4 s wall, peak RSS 6.4 GB**.  The memory is
+the dense per-channel float32 block stacks; a chunked measure pass would bring
+it down if it ever matters.
