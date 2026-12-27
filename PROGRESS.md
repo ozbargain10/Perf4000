@@ -102,10 +102,66 @@ coring gain only ever written for g<1; WOLA is identity at gain 1; ROC needs
 Digital ICE (off in the ladder); channel-order permutations do not fix it;
 brightness/scale (means 58.5 vs 56.1, std 29.8 vs 31.0) do not.
 
-**Next candidate:** a Nikon Scan host-level stage outside DRAGNKL1 (the 8-bit
-output conversion / auto-levels / the Tools palette's Unsharp Mask option,
-which is enabled in the palette on the test VM), i.e. not part of the GEM
-algorithm and not to be ported into the native implementation.
+**4. Host-stage test (USM off) and the GEM-0 baseline problem - resolves the HF question**
+
+Nikon Scan palette: Unsharp Mask unticked, Enable Post Processing unticked
+(GEM off), scan at 5959x3946 -> `serve/nousm_gem1.clean.tif` (same session as
+rep1/rep2 = GEM 1 with USM on).
+
+- nousm (USM off, GEM off) vs rep1 (USM on, GEM 1): band ratios within 3%
+  (1.00 0.99 0.98 0.99 0.97 0.98 1.00).  USM has no measurable effect.
+- But the same comparison says GEM 1 vs GEM off (in that session) is also
+  within 3% - i.e. the GEM-0 state is not the bottom of the ladder.
+
+Re-measured the ladder over both GEM sessions (gem0..gem4 00:24-00:56 and
+gx0..gx4 01:05-01:17), band power at 1024 crop, green:
+
+| ratio to GEM1 | 0.05-0.10 | 0.10-0.20 | 0.20-0.30 | 0.30-0.40 | 0.40-0.50 | 0.50-0.60 | 0.60-0.71 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| gem2/gem1 | 0.94 | 0.80 | 0.66 | 0.64 | 0.66 | 0.67 | 0.65 |
+| gem3/gem1 | 0.93 | 0.69 | 0.45 | 0.40 | 0.42 | 0.42 | 0.40 |
+| gem4/gem1 | 0.74 | 0.37 | 0.16 | 0.14 | 0.14 | 0.14 | 0.15 |
+| gx2/gx1 | 0.95 | 0.82 | 0.69 | 0.66 | 0.67 | 0.66 | 0.67 |
+| gx3/gx1 | 0.91 | 0.68 | 0.46 | 0.42 | 0.42 | 0.43 | 0.44 |
+| gx4/gx1 | 0.72 | 0.37 | 0.16 | 0.14 | 0.14 | 0.14 | 0.14 |
+
+The two sessions agree to ~0.02 in every band.  Relative to GEM 1 the ladder
+is a **flat HF attenuation from 0.2 cyc/px up** (0.67 / 0.44 / 0.14).
+
+GEM 0 is off the ladder: gem0, gem0b and gx0 agree with each other
+(gem0b/gx0 = 1.00 0.99 0.98 0.98 0.99 0.98 0.99) and all have 4-6x LESS HF
+than GEM 1.  So the earlier "GEM 3 keeps 2.4x more HF than the coring allows"
+came from using gx0 as the base - the GEM-off state is not the bottom of the
+GEM curve (Nikon Scan's GEM-off path is not the same processing pipeline).
+
+**5. The DLL coring against the corrected ladder**
+
+The live GEM-3 capture (`testdata/live_gem3_in/out.bin`, strength 0.20, mode 6)
+power-weighted band ratio out/in: 0.95, 0.27, 0.54, 0.45, 0.48, 0.50, 0.54
+(17x17 grid, ch1; total power 0.80/0.90/0.85 for R/G/B).  The scan's
+gx3/gx1 HF ratio is 0.42-0.46.  Same magnitude -> the DLL's own coring IS
+consistent with the measured ladder; there is no missing HF stage to port.
+
+**6. The residual: the native port at the real strengths is ~2x too strong per level**
+
+`nkfilm.gem.reduce_rgb` with the measured strengths (0.60/0.40/0.20/0.05) and
+mode 6 coring, on the gx1 crop, band ratios vs its own input:
+
+| level | 0.05-0.10 | 0.10-0.20 | 0.20-0.30 | 0.30-0.40 | 0.40-0.50 | 0.50-0.60 | 0.60-0.71 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| L1 vs input | 0.87 | 0.70 | 0.60 | 0.58 | 0.58 | 0.59 | 0.60 |
+| L2/L1 | 0.86 | 0.68 | 0.54 | 0.51 | 0.51 | 0.51 | 0.53 |
+| L3/L1 | 0.73 | 0.46 | 0.25 | 0.21 | 0.21 | 0.21 | 0.23 |
+| L4/L1 | 0.17 | 0.12 | 0.02 | 0.01 | 0.01 | 0.01 | 0.01 |
+
+Against the scan ladder (0.67 / 0.44 / 0.14 HF) the port is about the square:
+(0.67)^2=0.45 vs 0.51; (0.44)^2=0.19 vs 0.21; (0.14)^2=0.02 vs 0.01.  i.e. the
+port's amplitude response per level is as strong as the scan's power response.
+
+**Next:** capture the DLL coring at the other three measured strengths
+(0.60/0.40/0.05) with the debugger (same method as live_gem3) and check
+`dll_gem_coring` against them; then find the missing factor (~square root in
+power, i.e. amplitude vs power) in the strength/gain application.
 
 ## Where things are
 
