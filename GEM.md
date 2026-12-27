@@ -1037,6 +1037,50 @@ realisations per scan (or focus variation) rather than one fixed pattern.
 Open: a repeat scan at the same setting is needed to separate scan-to-scan
 variability (autofocus) from a real level-1 high-frequency boost.
 
+### High-band content of a GEM 3 scan: not synthetic, not content-driven
+
+Fine radial band power ratio gx3/gx0 (green, 1024 crop, Hann, whole-image FFT):
+
+    band         gx3/gx0
+    0.05-0.10     0.860
+    0.10-0.20     0.560
+    0.20-0.30     0.394
+    0.30-0.40     0.522
+    0.40-0.50     0.923
+    0.50-0.55     1.365
+    0.55-0.60     1.745
+    0.60-0.65     2.148
+    0.65-0.68     2.272
+    0.68-0.70     2.474
+    0.70-0.71     2.615
+
+The ratio is a monotone ramp from 0.39 at 0.25 cyc/px to 2.6 at Nyquist; there is
+no separate 'boost stage' - it is one band-dependent gain curve.
+
+Residual test (high-pass = image minus 4x4 box mean, i.e. everything above
+~0.25 cyc/px; d = h3 - h0):
+
+    channel   hp RMS gx0  hp RMS gx3  d RMS   corr(d,brightness)  corr(d,gradient)  d=a*h0
+    R            16.70       14.28     20.27         0.002              0.019          a=-0.871 r=-0.717
+    G            13.90       11.69     16.63         0.002              0.024          a=-0.861 r=-0.720
+    B            12.08       13.33     16.00         0.002              0.019          a=-0.769 r=-0.580
+
+The residual is uncorrelated with local brightness (0.002) and with local
+gradient (0.019) in all three channels: the change GEM 3 makes is NOT
+edge-driven sharpening and NOT brightness-driven.  Blockwise RMS of the residual
+tracks local brightness with corr -0.86 (G), -0.91 (R), -0.50 (B) - the ordinary
+grain-variance relation (darker = more grain).  The residual is the input's own
+noise scaled: d ~ -0.87*h0, i.e. gx3 carries ~13% of gx0's 0.25+ cyc/px content.
+
+Not synthetic grain: the top-band coherence between gx0 and gx3 is 0.62, so the
+high-band content of the GEM scan is coherent with the GEM-0 scan's own detail.
+Not content-driven: no correlation with gradient or brightness.
+
+The broad-band Laplacian (5-point, variance ratio gx3/gx0 = 1.049) is consistent
+with all of this: its weight is nearly flat across 0.2-0.7, so the mid-band
+attenuation (0.39) and the top-band boost (2.6) nearly cancel in that one number.
+Use band-resolved ratios for any future claim, not the Laplacian alone.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
