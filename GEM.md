@@ -994,6 +994,49 @@ Caveat: the gx2-gx4 scans are displaced about 1 px horizontally relative to
 gx0 (gx1 is not), so any phase-sensitive transfer estimate is contaminated by
 sub-pixel registration error.  Power ratios are shift-invariant and stand.
 
+### The near-Nyquist band is level-ordered and cannot be attenuation
+
+Mean power per band, green, 1024 crop, Hann, all five scans (e+7):
+
+    band       gx0     gx1     gx2     gx3     gx4
+    0.10-0.30  6.56    5.47    4.17    3.19    1.50
+    0.30-0.50  2.24    3.75    2.48    1.58    0.52
+    0.50-0.60  1.31    4.53    2.97    1.96    0.64
+    0.60-0.71  0.98    4.91    3.29    2.16    0.68
+
+At the top band the order is 4.91 (GEM 1) > 3.29 > 2.16 > 0.68 - monotone in the
+GEM level, and GEM 1 is 5x the GEM 0 power.  A gain that only attenuates can
+never exceed the input; so either GEM at level 1 adds near-Nyquist content, or
+the gx0 scan itself is anomalously soft.
+
+Laplacian RMS (peaks at Nyquist) by content region, gx0 vs gx1:
+
+    region     gx0    gx1    ratio
+    smooth    47.84  73.52   1.537
+    mid       50.02  77.08   1.541
+    edge      56.24  85.63   1.523
+    dark      60.94  92.03   1.510
+    mid-lum   43.79  67.88   1.550
+    bright    48.37  75.12   1.553
+
+The ratio is flat across content (1.51-1.55): not a content-adaptive
+sharpening, a uniform multiplicative factor on whatever is there.  For gx3 the
+same measure is ~0.98 (smooth) to 1.06 (edge), i.e. unity.
+
+Laplacian RMS per level (green): gx0 51.47, gx1 78.89, gx2 64.92, gx3 52.72,
+gx4 30.83.  Blockwise correlation of the Laplacian std with local brightness is
+-0.81 for gx1 and -0.85 for gx0 - the same grain-variance relation, so the GEM 1
+content is grain-like rather than flat dither.
+
+Per channel at GEM 3: R 1.07x, G 1.02x, B 1.41x vs gx0.
+
+Top-band coherence between scans is low and irregular (gx0-gx1 0.12, gx1-gx2
+0.44, gx0-gx3 0.62, gx2-gx3 0.34), consistent with different noise
+realisations per scan (or focus variation) rather than one fixed pattern.
+
+Open: a repeat scan at the same setting is needed to separate scan-to-scan
+variability (autofocus) from a real level-1 high-frequency boost.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
