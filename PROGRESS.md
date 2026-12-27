@@ -425,3 +425,22 @@ of the scan itself and of the GTK app:
 - test: `test_fake_scan_gem_applies_to_each_frame` in tests/test_core.py runs
   the fake-scanner scan with and without `--gem 2`, checks the meta block and
   that the green-channel high-frequency energy drops. 44 tests pass.
+
+## The DLL gain cannot raise the top band; the ladder gap stated (28 Dec, 01:40 AEDT)
+
+On-disk work while the scanner is parked (the aborted GEM-0 scan left the
+LS-4000 reporting no film, so the film holder has to be re-seated).
+
+- The four live coring captures (`testdata/live_gem{1..4}_*`) give a gain map
+  with max 1.000 and zero bins above 1.001 at every strength, and the radial
+  band test on the same captures puts every band below 1.  So the top-band
+  rise in the Nikon scans is not in DRAGNKL1's coring, and the DRAGProcess
+  switch has no stage that adds energy either: it belongs to the scan path.
+- The port against the ladder at the documented crop (`tests/gem_ladder.py
+  2000`, gx0 2000x2000 at (500,1500)): hi 48.9 / 31.4 / 19.2 / 10.3 percent
+  against the targets 79 / 60 / 46 / 20, vhi 42.9 / 24.7 / 13.4 / 7.3 percent
+  against 155 / 102 / 66 / 21.  Fine band short at every level, and in vhi
+  Nikon goes up where the port goes down.
+- Ladder state from the read-back-verified session: g1 / g2 / g3 at one tone
+  family (mean 91, p50 80) and n0 == g1 to 0.7 percent in every band, so n0
+  is the repeat; g2 carries no top-band boost where g1 and g3 do - open.

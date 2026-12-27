@@ -1181,6 +1181,56 @@ than the coring's own gain map permits.  The DLL has no sharpening stage in
 the DRAGProcess switch, so the extra must enter outside DRAGNKL1 (the scan
 path) or through the parts of the chain that are not yet reproduced.
 
+### The two numbers that close the gap statement
+
+The coring's own gain, from the four live captures (`testdata/live_gem{1..4}_*`),
+over all 3 x 289 bins:
+
+| strength | mean gain | max gain | bins above 1.001 |
+|---|---:|---:|---:|
+| GEM 1 (0.60) | 0.804 | 1.000 | 0 |
+| GEM 2 (0.40) | 0.708 | 1.000 | 0 |
+| GEM 3 (0.20) | 0.571 | 1.000 | 0 |
+| GEM 4 (0.05) | 0.526 | 1.000 | 0 |
+
+and the same captures put through the radial band test, power out / power in
+(three-channel mean, 17x17 block spectrum, bands in cycles per pixel):
+
+| strength | 0.0-0.1 | 0.1-0.2 | 0.2-0.3 | 0.3-0.4 | 0.4-0.5 | 0.5-0.71 |
+|---|---:|---:|---:|---:|---:|---:|
+| GEM 1 | 0.776 | 0.814 | 0.673 | 0.654 | 0.684 | 0.686 |
+| GEM 2 | 0.683 | 0.735 | 0.558 | 0.536 | 0.581 | 0.585 |
+| GEM 3 | 0.959 | 0.360 | 0.480 | 0.483 | 0.523 | 0.516 |
+| GEM 4 | 0.435 | 0.427 | 0.380 | 0.395 | 0.434 | 0.437 |
+
+(one block per capture, so each row is a single realisation - the point is only
+that no band at any strength exceeds 1).  The coring is a pure attenuation of
+every bin it touches, so the top-band rise seen in the scans is not in
+DRAGNKL1's coring, and with no sharpening or grain stage in the DRAGProcess
+switch it is not in the DLL at all.  The port's fidelity claim is therefore
+about the coring only: it matches the DLL's gain map bin for bin
+(mean |diff| <= 0.017), and what happens above 0.3 cyc/px in a Nikon scan is a
+stage of the scan path that the port does not model.
+
+Against the ladder at the crop the calibration was fitted on (`tests/gem_ladder.py
+2000`, gx0 2000x2000 at (500,1500), green; hi = 200-600 and vhi = 600-1000
+cycles per 2000 px):
+
+| level | port hi % | Nikon hi | port vhi % | Nikon vhi |
+|---|---:|---:|---:|---:|
+| 1 | 48.9 | 79.0 | 42.9 | 155.0 |
+| 2 | 31.4 | 60.0 | 24.7 | 102.0 |
+| 3 | 19.2 | 46.0 | 13.4 | 66.0 |
+| 4 | 10.3 | 20.0 | 7.3 | 21.0 |
+
+The port reaches 62%, 52%, 42% and 52% of the hi-band target and 28%, 24%, 20%
+and 35% of the vhi target - it is short in the fine band at every level, not
+only at the strong ones, and in the vhi band Nikon is above 1 (it adds power)
+while the port is below it.  Tone is level-independent (mean 132.6 -> 132.2 /
+132.1 / 132.1 / 131.6, std 56.77 -> 56.19 / 55.97 / 55.84 / 56.23), so this is
+the filter, not a rescale.  Until the top-band term exists, the port is a
+verified coring and not a verified GEM.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
@@ -1192,9 +1242,11 @@ path) or through the parts of the chain that are not yet reproduced.
   derived: the DLL takes `ctx+0x10/0x12` from its init argument (object fields
   0x350/0x354, set from the static job templates) and hands them to
   `InitDRAGImageProcess`.
-- Whatever raises the top band in Nikon's output (section 8): the DLL's gain
-  cannot, so it is a stage or a reconstruction detail that the port does not
-  have.
+- Whatever raises the top band in Nikon's output (section 8): the DLL's own
+  gain is capped at 1.000 at all four strengths (measured), so it is a stage of
+  the scan path that the port does not model, and the fine-band shortfall
+  against the ladder (62 / 52 / 42 / 52 percent of target) is the measure of
+  how much is missing.
 
 ## 10. Reproducing this
 
