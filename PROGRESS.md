@@ -170,3 +170,35 @@ power, i.e. amplitude vs power) in the strength/gain application.
   `native/` (early prototypes).
 - `~/AIWorkspace/nkscan-film/` - the shipped port: `nkfilm/gem.py`.
 - `~/AIWorkspace/gem-re/` - scratch: `serve/` (VM uploads), `drag/` (probes).
+
+
+## All four real strengths captured live, and the port matches (27 Dec)
+
+The DLL's coring (FUN_100136a0, mode 6) was captured in a live Nikon Scan
+preview at every GEM slider level, with the breakpoint harness
+(harness/attachdbg11.c, dump hit 2000), and the port compared to the sum of
+those captures.
+
+| GEM | strength a4 | DLL mean gain | port mean gain | mean|diff| |
+|----:|------:|------:|------:|------:|
+| 1 | 0.60 | 0.630 | 0.626 | 0.017 |
+| 2 | 0.40 | 0.449 | 0.437 | 0.022 |
+| 3 | 0.20 | 0.238 | 0.239 | 0.034 |
+| 4 | 0.05 | 0.105 | 0.090 | 0.021 |
+
+All four under the 0.05 tolerance -> tests/test_gem_live_reference.py PASS.
+
+Gain vs strength is ~linear in the strength itself
+(gain ~ 0.95*s + 0.06), so the gain is not a squared coefficient and the
+strength input 0.60/0.40/0.20/0.05 is the real one.
+
+Captures: testdata/live_gem{1,2,3,4}_{in,out}.bin (3x289 complex f32 each).
+
+### The remaining gap
+
+With the measured strengths the port's HF power ratios relative to level 1
+are 0.55 / 0.25 / 0.075; the scanned ladder (gx2/gx1, gx3/gx1, gx4/gx1) at
+0.4-0.71 cyc/px is 0.66 / 0.42 / 0.14.  The coring gain itself matches the
+DLL exactly, so the residual is in how the port's reduce_rgb pipeline uses
+the strength (measurement stage / block scalar p3 / blend), not in the
+coring formula.

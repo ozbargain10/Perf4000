@@ -2,9 +2,12 @@
 
 The DLL's coring (FUN_100136a0) was captured in a live Nikon Scan session
 (harness/attachdbg11.c breakpoint on the call): the 3 x 289-bin block spectrum
-before the call and after it, at the real GEM-3 slider strength 0.20 (a4 =
-0x3e4ccccd) and mode 6.  The captures are the reference oracle only - the
-shipped gem module computes everything itself from the image.
+before the call and after it, at all four real GEM slider strengths -
+level 1 = 0.60, level 2 = 0.40, level 3 = 0.20, level 4 = 0.05 (the values the
+DLL receives in info[0x108] as 100 - residue) - with mode 6.
+
+The captures are the reference oracle only.  The shipped gem module computes
+everything itself from the image; no DLL, no Wine.
 
 Run:  ./venv/bin/python -m tests.test_gem_live_reference
 """
@@ -19,6 +22,10 @@ from nkfilm import gem  # noqa: E402
 
 TESTDATA = "/home/dylan/AIWorkspace/GEM-RE/testdata"
 
+# GEM slider level -> the strength value the DLL is called with (a4)
+LEVEL_STRENGTH = {1: 0.60, 2: 0.40, 3: 0.20, 4: 0.05}
+TOL = 0.05
+
 
 def _load(path):
     a = np.fromfile(path, dtype="<f4").astype(np.float64)
@@ -27,30 +34,32 @@ def _load(path):
 
 
 def main():
-    fin = os.path.join(TESTDATA, "live_gem3_in.bin")
-    fout = os.path.join(TESTDATA, "live_gem3_out.bin")
-    if not (os.path.exists(fin) and os.path.exists(fout)):
-        print("SKIP: reference captures not present")
-        return 0
-    sin, sout = _load(fin), _load(fout)
-    g_dll = np.abs(sout) / np.maximum(np.abs(sin), 1e-12)
-
-    # the port's rfft2 half-plane convention
-    sp = np.stack([np.fft.ifftshift(sin[c])[:16, :9] for c in range(3)])
-    sp = sp.reshape(3, 1, 1, 16, 9)
-    g17, _ = gem.dll_gem_coring(sp.astype(np.complex64), 6, 0.20)
-    gp = np.asarray(g17).reshape(3, 17, 17)
-
     worst = 0.0
-    for c in range(3):
-        d = g_dll[c, :9, :]
-        p = gp[c, :9, :]
-        m = float(np.abs(d - p).mean())
-        worst = max(worst, m)
-        print("ch %d  dll mean %.3f  port mean %.3f  mean|diff| %.4f  max %.3f"
-              % (c, d.mean(), p.mean(), m, np.abs(d - p).max()))
-    ok = worst < 0.05
-    print("PASS" if ok else "FAIL", " (mean|diff| per channel, tolerance 0.05)")
+    for level, strength in LEVEL_STRENGTH.items():
+        fin = os.path.join(TESTDATA, "live_gem%d_in.bin" % level)
+        fout = os.path.join(TESTDATA, "live_gem%d_out.bin" % level)
+        if not (os.path.exists(fin) and os.path.exists(fout)):
+            print("SKIP: reference captures for level %d not present" % level)
+            continue
+        sin, sout = _load(fin), _load(fout)
+        g_dll = np.abs(sout) / np.maximum(np.abs(sin), 1e-12)
+
+        # the port's rfft2 half-plane convention
+        sp = np.stack([np.fft.ifftshift(sin[c])[:16, :9] for c in range(3)])
+        sp = sp.reshape(3, 1, 1, 16, 9)
+        g17, _ = gem.dll_gem_coring(sp.astype(np.complex64), 6, strength)
+        gp = np.asarray(g17).reshape(3, 17, 17)
+
+        print("GEM %d (strength %.2f)" % (level, strength))
+        for c in range(3):
+            d = g_dll[c, :9, :]
+            p = gp[c, :9, :]
+            m = float(np.abs(d - p).mean())
+            worst = max(worst, m)
+            print("  ch %d  dll mean %.3f  port mean %.3f  mean|diff| %.4f  max %.3f"
+                  % (c, d.mean(), p.mean(), m, np.abs(d - p).max()))
+    ok = worst < TOL
+    print("PASS" if ok else "FAIL", " (worst mean|diff| %.4f, tolerance %.2f)" % (worst, TOL))
     return 0 if ok else 1
 
 
