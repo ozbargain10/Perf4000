@@ -122,7 +122,7 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
          resume=True, device=None, out_dpi=4000, compress=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
          wb_lock=None, ice_leakage=None, film_stock=None, force=False,
-         overwrite=False, allow_smear=False, clean=False, dust=True):
+         overwrite=False, allow_smear=False, clean=False, dust=True, gem=0.0):
     """Run a scan. `frames` may be the CLI string ("1,3"), a list of indices,
     or a list of {frame, offset_mm} objects as a client sends over HTTP."""
     compress = compress or outputs.default_compress(target)
@@ -136,6 +136,8 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
         argv.append("--clean")
     if not dust:
         argv.append("--no-dust")
+    if gem:
+        argv += ["--gem", str(gem)]
     if superfine:
         argv.append("--superfine")
     if wb_lock is not None:
@@ -194,7 +196,7 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
          measure_dpi=250, max_shift=None, device=None, eject=True, frames=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
          wb_lock=None, film_stock=None, overwrite=False, allow_smear=False,
-         clean=False, dust=True):
+         clean=False, dust=True, gem=0.0):
     """The whole strip: preview, measure, scan, eject - no input in between."""
     compress = compress or outputs.default_compress(target)
     argv = ["auto", "--plan", str(plan), "--film", film, "--format", fmt,
@@ -209,6 +211,8 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
         argv.append("--clean")
     if not dust:
         argv.append("--no-dust")
+    if gem:
+        argv += ["--gem", str(gem)]
     if wb_lock is not None:
         argv.append("--wb-lock" if wb_lock else "--no-wb-lock")
     if film_stock:

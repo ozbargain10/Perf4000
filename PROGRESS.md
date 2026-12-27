@@ -362,3 +362,66 @@ Full-frame timing on M90q (one thread-bound numpy pass, GEM 3, domain vst,
 gx0.tif 3946x5959x3 uint8): **59.4 s wall, peak RSS 6.4 GB**.  The memory is
 the dense per-channel float32 block stacks; a chunked measure pass would bring
 it down if it ever matters.
+
+## 16-bit validation (27 Dec, in progress)
+
+All existing oracle captures (`testdata/live_gem{1..4}_{in,out}.bin`) are
+**8-bit**: they were taken with Nikon Scan at Bit Depth 8 (the info panel
+read "Bit Depth: 8").  They are not evidence for the 16-bit case.
+
+Nikon Scan was switched to **14 bit** via Scanner > Bit Depth > 14 bit; the
+panel then read "Bit Depth: 14, File Size: 135 MB" (LS-4000 is a 14-bit
+ADC, so 14 is the highest the driver offers - there is no 16-bit setting).
+The setting persists in the Nikon Scan profile.
+
+Port-side audit at 16-bit (host, no oracle needed): `reduce_rgb` accepts
+uint16, returns uint16, and does not downcast - on a synthetic uint16
+frame the output values are not multiples of 257 and span the full 16-bit
+range.  No 0-255 constant in the path: `white` is 255 for uint8 and 65535
+for uint16; the VST LUT is built over the measured vmax; density floor is
+1/65535.
+
+27 Dec 15:00 - FireWire rebind tried.  The blocker was not the scanner: qemu
+(pid 1164184) was still alive holding /dev/vfio/2 while vm.pid was missing,
+so `vm.sh stop` said "not running" and the rebind's vfio-unbind block sat in
+D state.  Killed qemu, the bind completed: firewire_ohci owns 03:00.0,
+firewire_core created fw1 (GUID 0090b54001ffffff), firewire_sbp2 logged in
+to LUN 0000, /dev/sg0 appeared, nkscan.list_devices() -> [Device("/dev/sg0")].
+But a Session on /dev/sg0 reports media_loaded = False: the scanner itself
+says there is no film in it.  So the film holder needs re-seating by hand;
+nothing more can be done from software.  Controller handed back to vfio-pci
+(firewire-vm) with the VM stopped, ready for a fresh start once the film is
+back in.
+
+## 14-bit validation done (27 Dec, 17:49 local)
+
+Nikon Scan's 14-bit output depth was captured through the VM oracle at GEM 1
+(strength 0.60) and GEM 3 (0.20), same coring breakpoint (attachdbg11 2000).
+Files: testdata/live_gem1_14bit_{in,out}.bin, testdata/live_gem3_14bit_{in,out}.bin.
+
+  GEM 1 14-bit  ch0 mean|diff| 0.0051  ch1 0.0073  ch2 0.0078
+  GEM 3 14-bit  ch0 mean|diff| 0.0105  ch1 0.0149  ch2 0.0167
+
+tests/test_gem_live_reference.py now runs both 8-bit and 14-bit pairs and PASSes
+(worst mean|diff| 0.0167, tolerance 0.05, unchanged).  The port needed no change:
+reduce_rgb takes the native dtype (uint16 white=65535, uint8 white=255), the LUT
+is built for vmax up to 65535 and the coring is float; a 16-bit TIFF through the
+CLI keeps uint16 output with genuine low-bit content (values are not multiples of
+257).  Nikon Scan's 14-bit setting does not persist across a restart of Nikon Scan
+(it resets to 8 bit and has to be set again in Scanner > Bit Depth).
+
+## GEM wired into the scan pipeline and the GUI (27 Dec)
+
+Until now GEM was only its own command (`nkfilm gem --rgb ...`); it is now part
+of the scan itself and of the GTK app:
+
+- `scan --gem L` and `auto --gem L` (L = 0..4, default 0 = off): after dust
+  removal and before the TIFF is written, `gem.reduce_rgb(arr, L)` runs on the
+  frame; the sidecar meta gains a `gem` block (level, k, strength,
+  coherence_mode, floor). `nkfilm/api.py scan()/auto()` pass it through.
+- GUI (`./filmgui`): a **GEM** dropdown beside Hardware ICE / WB (off, 1..4),
+  picked up by `_advanced()` and shown in the scan/auto confirmation text and
+  the log line.
+- test: `test_fake_scan_gem_applies_to_each_frame` in tests/test_core.py runs
+  the fake-scanner scan with and without `--gem 2`, checks the meta block and
+  that the green-channel high-frequency energy drops. 44 tests pass.

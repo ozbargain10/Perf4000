@@ -66,6 +66,12 @@ PLAIN_TIPS = {
                 "deflate - plain zip-style, the most widely readable\n"
                 "zstd - similar size to deflate, faster\n"
                 "none - the bare pixels, biggest file.",
+    "GEM": "Our own grain reduction, the same operation as Nikon's Digital GEM\n"
+           "(rebuilt from the scanner driver and checked against it).\n"
+           "off - no change (default)\n"
+           "1 - lightest ... 4 - strongest\n"
+           "Applied to each frame after dust removal, on the way to the TIFF.\n"
+           "It works on the grain only: dust and dirt are dust removal's job.",
     "Exposure": "Brightness multiplier on top of what the scanner measured. "
                 "1.00 is the scanner's own choice; 0.50 is one stop darker, "
                 "2.00 is one stop brighter.",
@@ -132,6 +138,7 @@ CONTROL_TIPS = {
     "exposure_spin": PLAIN_TIPS["Exposure"],
     "passes_spin": PLAIN_TIPS["Passes"],
     "hdr_combo": PLAIN_TIPS["HDR"],
+    "gem_combo": PLAIN_TIPS["GEM"],
     "wb_combo": PLAIN_TIPS["WB"],
     "stock_entry": PLAIN_TIPS["Film stock"],
     "status_label": "What the app is doing right now.",
@@ -686,6 +693,15 @@ class NKFilmWindow(Gtk.Window):
             "removal above does the job without that.")
         adv.attach(self.hwice_check, col, 0, 1, 1)
         col += 1
+        adv.attach(Gtk.Label(label="GEM"), col, 0, 1, 1)
+        self.gem_combo = Gtk.ComboBoxText()
+        for val, label in (("0", "off"), ("1", "1 - lightest"), ("2", "2"),
+                           ("3", "3"), ("4", "4 - strongest")):
+            self.gem_combo.append(val, label)
+        self.gem_combo.set_active(0)
+        self.gem_combo.set_tooltip_text(PLAIN_TIPS["GEM"])
+        adv.attach(self.gem_combo, col + 1, 0, 1, 1)
+        col += 2
         adv.attach(Gtk.Label(label="WB"), col, 0, 1, 1)
         self.wb_combo = Gtk.ComboBoxText()
         for val, label in (("default", "default"), ("lock", "lock"), ("unlock", "unlock")):
@@ -1301,6 +1317,7 @@ class NKFilmWindow(Gtk.Window):
             overwrite=bool(self.overwrite_check.get_active()),
             dust=bool(self.dust_check.get_active()),
             clean=bool(self.hwice_check.get_active()),
+            gem=float(self.gem_combo.get_active_id() or 0.0),
             wb_lock=wb_lock,
             film_stock=(self.stock_entry.get_text().strip() or None),
         )
@@ -1325,7 +1342,8 @@ class NKFilmWindow(Gtk.Window):
                  + (", clip guard" if adv["clip_guard"] else "")
                  + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
                  + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
-                 + (", superfine" if adv["superfine"] else ""))
+                 + (", superfine" if adv["superfine"] else "")
+                 + (f", GEM {adv['gem']:g}" if adv.get("gem") else ""))
         # a strip moves film; confirm before the scanner is driven
         dlg = Gtk.MessageDialog(transient_for=self, modal=True,
                                 message_type=Gtk.MessageType.QUESTION,
@@ -1346,7 +1364,8 @@ class NKFilmWindow(Gtk.Window):
         self.log(f"scan start: roll={roll} strip={strip} target={target} "
                  f"dpi={dpi} samples={samples} out_dpi={out_dpi} compress={compress} "
                  f"exposure={adv['exposure']} clip_guard={adv['clip_guard']} "
-                 f"passes={adv['passes']} hdr={adv['hdr']} superfine={adv['superfine']}")
+                 f"passes={adv['passes']} hdr={adv['hdr']} superfine={adv['superfine']} "
+                 f"gem={adv.get('gem', 0):g}")
 
         def done(rc, text):
             self.log(text)
@@ -1389,6 +1408,7 @@ class NKFilmWindow(Gtk.Window):
             + (", clip guard" if adv["clip_guard"] else "")
             + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
             + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
+            + (f", GEM {adv['gem']:g}" if adv.get("gem") else "")
             + f"\nframes {self.frames_entry.get_text().strip() or 'all'}\n"
             f"output {out_dpi} dpi, {compress} compression\nplan {plan_path}")
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)

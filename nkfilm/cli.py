@@ -591,7 +591,7 @@ def _capture(s, rect, args, base, film, fmt, infrared, clean, base_density,
 
 
 def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, film,
-                  fmt, strip, off, rect, eff, used_exposures, clip, ice_info,
+                  fmt, strip, off, rect, eff, used_exposures, clip, ice_info, gem_info,
                   pre_meta, results, manifest, root, todo_n, smear=None, focus=None):
     """Write one scanned frame and record it.
 
@@ -621,6 +621,9 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
         "ice": ({k: ice_info[k] for k in ("masked_pixels", "masked_fraction", "clear_level",
                                           "leakage", "calibrated")}
                 if ice_info else None),
+        "gem": ({k: gem_info[k] for k in ("level", "k", "strength", "coherence_mode",
+                                          "floor")}
+                if gem_info else None),
         "clip_fraction": {"red": round(clip[0], 5), "green": round(clip[1], 5),
                           "blue": round(clip[2], 5), "max": round(max(clip), 5),
                           "level": 0.99},
@@ -864,6 +867,14 @@ def cmd_scan(args):
                         arr, ir_arr, leakage=getattr(args, "ice_leakage", None))
                     arr = cleaned
 
+            gem_info = None
+            gem_level = float(getattr(args, "gem", 0.0) or 0.0)
+            if gem_level > 0:
+                # our own Digital-GEM grain reduction, on the way to the TIFF
+                arr, gem_info = gem.reduce_rgb(arr, gem_level)
+                print(f"frame {idx}: GEM {gem_level:.1f} applied "
+                      f"({gem_info['k']}, mode {gem_info['coherence_mode']})", flush=True)
+
             pre_meta = {
                 "stem": stem, "film": film, "format": fmt, "dpi": result.dpi,
                 "out_dpi": args.out_dpi or result.dpi, "target": target,
@@ -880,7 +891,7 @@ def cmd_scan(args):
             writer.submit(functools.partial(
                 _finish_frame, args, out_dir, stem, idx, arr, ir_arr, result, icc,
                 target, film, fmt, strip, off, rect, eff, used_exposures, clip,
-                ice_info, pre_meta, results, manifest, root, todo_n, smear, focus))
+                ice_info, gem_info, pre_meta, results, manifest, root, todo_n, smear, focus))
 
         writer.close()   # flush the last frame; raises an encode failure
         if args.roll and manifest is not None:
@@ -984,6 +995,7 @@ def cmd_auto(args):
         exposure=args.exposure, clip_guard=args.clip_guard, passes=args.passes,
         hdr=args.hdr, superfine=args.superfine, wb_lock=args.wb_lock,
         ice_leakage=args.ice_leakage, film_stock=args.film_stock, force=False,
+        gem=getattr(args, "gem", 0.0),
         focus=getattr(args, "focus", "auto"), meter_crop=getattr(args, "meter_crop", 0.0),
         overwrite=getattr(args, "overwrite", False),
         allow_smear=getattr(args, "allow_smear", False), device=args.device))
@@ -1229,6 +1241,10 @@ def build_parser():
     p.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True,
                    help="our own dust removal from the IR plane (default on): inpaints only the "
                         "dust pixels. Skipped for mono film and when --clean (hardware ICE) is on")
+    p.add_argument("--gem", type=float, default=0.0, metavar="LEVEL",
+                   help="our own Digital-GEM grain reduction, slider 0..4 (0 = off, the default; "
+                        "1 = lightest .. 4 = strongest), applied to each frame after dust "
+                        "removal on the way to the TIFF")
     p.add_argument("--target", choices=outputs.TARGETS, default="negpy",
                    help="output layout: negpy (RGB TIFF + _IR.tif), nlp (RGB TIFF only), "
                         "dng (one 4-sample LinearRaw DNG with the IR plane inside)")
@@ -1315,6 +1331,8 @@ def build_parser():
                         "0.23.0 default on); does not change a single-line scan")
     p.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True,
                    help="our own dust removal from the IR plane (default on)")
+    p.add_argument("--gem", type=float, default=0.0, metavar="LEVEL",
+                   help="our own Digital-GEM grain reduction, slider 0..4 (0 = off)")
     p.add_argument("--wb-lock", action=argparse.BooleanOptionalAction, default=None, dest="wb_lock")
     p.add_argument("--ice-leakage", type=float, default=None)
     p.add_argument("--film-stock", default=None)

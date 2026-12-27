@@ -498,6 +498,41 @@ def test_fake_scanner_end_to_end():
         session.nkscan = real
 
 
+def test_fake_scan_gem_applies_to_each_frame():
+    """scan --gem N runs the native GEM on the frame before the TIFF is written."""
+    import tempfile
+    import tifffile
+    from nkfilm import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        cli.main(["preview", "--out", str(d), "--thumbnail"])
+        assert cli.main(["measure", "--plan", str(d / "plan.json"), "--dpi", "250"]) == 0
+        base = ["scan", "--plan", str(d / "plan.json"), "--dpi", "400", "--samples", "1",
+                "--target", "negpy", "--out-dpi", "400", "--compress", "none",
+                "--frames", "1"]
+        assert cli.main(base + ["--out", str(d / "nogem"), "--basename", "a"]) == 0
+        assert cli.main(base + ["--out", str(d / "gem2"), "--basename", "a",
+                                "--gem", "2"]) == 0
+        meta0 = json.loads((d / "nogem" / "a_1.json").read_text())
+        meta2 = json.loads((d / "gem2" / "a_1.json").read_text())
+        assert meta0["gem"] is None
+        assert meta2["gem"]["level"] == 2.0 and meta2["gem"]["coherence_mode"] == 6
+        a0 = tifffile.imread(d / "nogem" / "a_1.tif")
+        a2 = tifffile.imread(d / "gem2" / "a_1.tif")
+        assert a0.dtype == a2.dtype == np.uint16
+        assert not np.array_equal(a0, a2), "GEM did not change the frame"
+        # grain is attenuated: the green channel's high-frequency energy drops
+        def hf(a):
+            g = a[..., 1].astype(np.float64)
+            return float(np.mean((g - np.roll(g, 1, axis=1)) ** 2))
+        assert hf(a2) < hf(a0), (hf(a0), hf(a2))
+    finally:
+        session.nkscan = real
+
+
 def test_fake_strip_fingerprint_refuses_a_changed_plan():
     import tempfile
     from nkfilm import cli, fake, session
