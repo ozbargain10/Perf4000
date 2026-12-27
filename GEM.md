@@ -1148,6 +1148,39 @@ synthesis, no rand).  Next step if the work resumes: capture a GEM-0 scan in the
 same session as a GEM-3 scan (the same repeated-capture method as rep1/rep2) and
 re-measure the ramp - that removes the last confound.
 
+### Native coring vs the DLL's own output, at the real slider strength
+
+`testdata/live_gem3_in.bin` / `live_gem3_out.bin`: a full 3 x 289-bin block
+spectrum before and after `FUN_100136a0` in a live Nikon Scan run at GEM 3
+(strength 0.20, mode 6).  `nkfilm.gem.dll_gem_coring` on the input spectrum,
+with no DLL involved, gives per channel:
+
+| ch | DLL gain mean | port gain mean | mean abs diff | max diff |
+|---|---:|---:|---:|---:|
+| 0 | 0.232 | 0.237 | 0.036 | 0.473 |
+| 1 | 0.243 | 0.242 | 0.035 | 0.400 |
+| 2 | 0.238 | 0.238 | 0.030 | 0.364 |
+
+Worst bin is (7,7), a low-frequency bin next to DC where the gain is most
+sensitive to the block's coherence scalar.  Test: `tests/test_gem_live_reference.py`.
+
+Radial profile of the DLL's own gain map, amplitude to power:
+
+| cyc/px | 0.02-0.10 | 0.10-0.20 | 0.20-0.30 | 0.30-0.40 | 0.40-0.50 | 0.50-0.60 | 0.60-0.71 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| live gain, power | 1.000 | 0.637 | 0.272 | 0.158 | 0.081 | 0.059 | 0.058 |
+| Nikon gx3/gx0 | 0.92 | 0.64 | 0.46 | 0.60 | 1.21 | 1.58 | 2.38 |
+
+The DLL's measured gain matches the scanned GEM-3/GEM-0 ratio at 0.10-0.20
+cyc/px (0.64) and falls progressively lower above it.  Through the exact
+analysis/synthesis chain the measured map gives 0.82 0.62 0.29 0.16 0.08 0.06
+0.05 for those bands - a pure low-pass, matching the coring but not the scan.
+
+So above ~0.2 cyc/px the scanned GEM image carries more high-frequency power
+than the coring's own gain map permits.  The DLL has no sharpening stage in
+the DRAGProcess switch, so the extra must enter outside DRAGNKL1 (the scan
+path) or through the parts of the chain that are not yet reproduced.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
