@@ -36,7 +36,7 @@ Version: $VERSION
 Section: graphics
 Priority: optional
 Architecture: $ARCH
-Depends: python3 (>= 3.13), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, python3-numpy, python3-pil, python3-tifffile
+Depends: python3 (>= 3.13), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, python3-numpy, python3-scipy, python3-pil, python3-tifffile
 Maintainer: Dylan <dylan@m90q.local>
 Description: Nikon Coolscan LS-4000 ED scanner control
  nkfilm drives a Nikon Super Coolscan 4000 ED (LS-4000) on FireWire from

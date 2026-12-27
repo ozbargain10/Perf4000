@@ -1233,14 +1233,14 @@ def build_parser():
     p.add_argument("--format", default=None)
     p.add_argument("--ir", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--clean", action=argparse.BooleanOptionalAction, default=False,
-                   help="hardware Digital ICE: the scanner rebuilds dust itself (default off; it "
+                   help="nkscan ICE: its own IR dust removal, following the openICE project, not the scanner hardware (default off; it "
                         "rewrites the whole frame and measured ~40%% loss of fine detail)")
     p.add_argument("--deband", action=argparse.BooleanOptionalAction, default=True,
                    help="remove the bands the CCD rows leave in a multi-line scan (nkscan "
                         "0.23.0 default on); does not change a single-line scan")
     p.add_argument("--dust", action=argparse.BooleanOptionalAction, default=True,
                    help="our own dust removal from the IR plane (default on): inpaints only the "
-                        "dust pixels. Skipped for mono film and when --clean (hardware ICE) is on")
+                        "dust pixels. Skipped for mono film and when --clean (nkscan ICE) is on")
     p.add_argument("--gem", type=float, default=0.0, metavar="LEVEL",
                    help="our own Digital-GEM grain reduction, slider 0..4 (0 = off, the default; "
                         "1 = lightest .. 4 = strongest), applied to each frame after dust "
@@ -1325,7 +1325,7 @@ def build_parser():
     p.add_argument("--superfine", action=argparse.BooleanOptionalAction, default=False,
                    help="single-row sensor read (default off; measured: no noise gain, may be useless)")
     p.add_argument("--clean", action=argparse.BooleanOptionalAction, default=False,
-                   help="hardware Digital ICE in the scanner (default off; costs ~40%% fine detail)")
+                   help="nkscan ICE: its own IR dust removal following openICE, not scanner hardware (default off; costs ~40%% fine detail)")
     p.add_argument("--deband", action=argparse.BooleanOptionalAction, default=True,
                    help="remove the bands the CCD rows leave in a multi-line scan (nkscan "
                         "0.23.0 default on); does not change a single-line scan")

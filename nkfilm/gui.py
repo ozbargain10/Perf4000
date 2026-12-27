@@ -683,14 +683,15 @@ class NKFilmWindow(Gtk.Window):
         self.dust_check.set_tooltip_text(
             "Our own dust removal, from the infrared picture: only the dust pixels are "
             "rebuilt, everything else is untouched. On by default; skipped for black-and-"
-            "white film and when hardware ICE is ticked.")
+            "white film and when nkscan ICE is ticked.")
         adv.attach(self.dust_check, col, 0, 1, 1)
         col += 1
-        self.hwice_check = Gtk.CheckButton(label="Hardware ICE")
+        self.hwice_check = Gtk.CheckButton(label="nkscan ICE")
         self.hwice_check.set_tooltip_text(
-            "Nikon's Digital ICE, done by the scanner itself. Off by default: measured, "
-            "it rewrites the whole frame and costs about 40% of fine detail - dust "
-            "removal above does the job without that.")
+            "nkscan's own infrared dust removal (its --clean, following the openICE "
+            "project - not Nikon's Digital ICE in the scanner hardware). Off by "
+            "default: measured, it rewrites the whole frame and costs about 40% of "
+            "fine detail - dust removal above does the job without that.")
         adv.attach(self.hwice_check, col, 0, 1, 1)
         col += 1
         adv.attach(Gtk.Label(label="GEM"), col, 0, 1, 1)
