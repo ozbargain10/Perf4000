@@ -502,3 +502,19 @@ Retractions now written into GEM.md section 8 and 9:
 - Flooring sigma_v at frac * histogram-weighted median (0.3/0.5/0.7/1.0) gives band-1 ratios
   0.56/0.91/1.39, 0.56/0.91/1.09, 0.56/0.90/0.86, 0.55/0.87/0.65 at GEM 3 - better than the
   0.57/0.99/1.70 baseline but not the DLL's own result.
+
+## VST LUT rebuilt: port matches Nikon GEM 3 (28 Dec, 10:36 AEDT)
+
+- sigma_v recovered from the DLL LUT (1/sqrt(dLUT/dv8), per channel, 8-bit code units):
+  c0 6.61/6.61/8.07/9.59/9.49/7.42/7.43, c1 9.02/9.02/9.22/10.17/10.25/9.13/9.16,
+  c2 4.58/6.60/9.20/9.68/9.19/7.23/7.23 at v8 = 32/64/96/128/160/192/224.  Flat ~6.6-10.3.
+- Port sv (sigma_d*v*ln10) at the same v: c0 1.5/7.6/10.2/8.1/14.4/15.7/11.7, c1 0.0/8.8/9.8/
+  12.7/17.7/16.8/10.5, c2 0.9/6.3/7.5/6.4/11.8/14.7/8.5 - dives to 0 at the dark end, rises to
+  15-18 in the shadows.
+- Patch: _vst_lut takes the image histogram, computes sv_med (image-weighted median) and clips
+  sv to [0.75, 1.10] x sv_med (VST_SIGMA_MIN/MAX).  Band sweep: clip [1.0,1.0] -> |F|
+  2.37/2.26/1.31, [0.85,1.15] -> 2.00/2.04/1.52, [0.8,1.2] -> 1.91/1.99/1.61, [0.75,1.1] ->
+  2.12/2.17/1.76 (target DLL 2.06/2.27/1.69).  Chose [0.75, 1.10].
+- Acceptance run (full g0, reduce_rgb L3, 42.7 s, floor 0.4918): band ratios vs Nikon 0.94/0.94/
+  0.90, 1.12/1.31/1.45, 1.02/0.91/0.78 - inside the 0.75-1.63 window.  test_core 45 passed,
+  test_gem_live_reference PASS 0.0167.

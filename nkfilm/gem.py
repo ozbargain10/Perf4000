@@ -115,8 +115,12 @@ def _from_density(d: np.ndarray, white: float) -> np.ndarray:
     return (np.power(10.0, -d) * white).astype(np.float32)
 
 
+VST_SIGMA_MIN = 0.75
+VST_SIGMA_MAX = 1.10
+
+
 def _vst_lut(edges: np.ndarray, curve: np.ndarray, white: float,
-             vmax: int) -> np.ndarray:
+             vmax: int, hist: np.ndarray | None = None) -> np.ndarray:
     """FUN_100184c0: the variance-stabilising input LUT.
 
     The DLL replaces every sample with ``LUT[v]`` before the block is
@@ -136,6 +140,21 @@ def _vst_lut(edges: np.ndarray, curve: np.ndarray, white: float,
     dv = -np.log10(np.maximum(v, 1.0) / white)
     sd = np.interp(dv, ctr, curve)
     sv = sd * v * np.log(10.0)
+    if hist is not None:
+        # The DLL's measured variance table is flat: its LUT, recovered from
+        # the DLL's own output (gem-re lutg_*.bin), implies a sigma_v of
+        # 6.6-10.3 codes across v=32..224 with no dark-end dive.  The
+        # density-curve sigma_v runs to 0 where the grain curve is clamped
+        # (f(v) then explodes and the LUT jumps ~40 units by v=9, destroying
+        # the contrast the coring needs) and rises to 15-18 in the shadows.
+        # Hold it in a narrow band around the image-weighted median.
+        w = np.asarray(hist, dtype=np.float64)[:len(sv)]
+        w = np.pad(w, (0, len(sv) - len(w)))
+        order = np.argsort(sv)
+        cw = np.cumsum(w[order]) / max(w.sum(), 1.0)
+        sv_med = sv[order][min(len(sv) - 1, int(np.searchsorted(cw, 0.5)))]
+        if sv_med > 0:
+            sv = np.clip(sv, VST_SIGMA_MIN * sv_med, VST_SIGMA_MAX * sv_med)
     f = np.where(sv > 1e-9, 1.0 / (sv ** 2), 0.0)
     return np.concatenate([[0.0], np.cumsum(f)]).astype(np.float32)
 
@@ -661,7 +680,9 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
             # the DLL's input transform: sample -> LUT[sample], built from
             # the grain curve just measured, and undone after the reduction
             vmax = int(min(plane.max(), 65535.0)) + 1
-            lut = _vst_lut(edges, curve, white, vmax)
+            hist = np.bincount(np.clip(plane, 0, vmax - 1).astype(np.int32)
+                               .ravel(), minlength=vmax)
+            lut = _vst_lut(edges, curve, white, vmax, hist)
             d = lut[np.clip(plane, 0, vmax - 1).astype(np.int32)]
             ref = _smooth_reference(d)
             luts.append((lut, vmax))
