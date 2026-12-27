@@ -122,6 +122,7 @@ together on one exposure) or `unlock` (forced apart).
 | `--meter-crop FRAC` | 0 | meter a smaller centred area: the fraction cut off the width and height of the native metered area (0 = full native area, which is Nikon Scan's for the adapter/film/format) |
 | `--wb-lock` / `--no-wb-lock` | per film type | hold the three colour channels on one shared exposure (`lock`); default is per film type: **off for negatives**, on for slides/positive |
 | `--ice-leakage F` | calibrated | dye→IR crosstalk for dust removal; default is calibrated per frame |
+| `--ice-frac F` | 0.40 | dust threshold as a fraction of the clear-film IR level. 0.40 takes ~2.5× the dust of the old 0.25 with no grain loss; above ~0.45 the mask starts to catch grain (0.50 is the limit). In the GUI: the **Dust removal** dropdown (gentle / light / default / stronger / max) |
 | `--film-stock NAME` | none | written to the sidecar and XMP |
 | `--frames LIST` | all | which frames to scan: `1`, `1,4`, `1-2,4` (ranges are inclusive). Omitted frames are not touched |
 | `--offset MM` | per-frame | override the frame offset |

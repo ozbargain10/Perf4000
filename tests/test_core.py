@@ -533,6 +533,44 @@ def test_fake_scan_gem_applies_to_each_frame():
         session.nkscan = real
 
 
+def test_fake_scan_ice_frac_never_drops_the_ir_sidecar():
+    """Any --ice-frac still writes the negpy layout: RGB tif + _IR.tif beside it."""
+    import tempfile
+    import tifffile
+    from nkfilm import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        cli.main(["preview", "--out", str(d), "--thumbnail"])
+        assert cli.main(["measure", "--plan", str(d / "plan.json"), "--dpi", "250"]) == 0
+        for frac in ("0.25", "0.40", "0.50"):
+            base = ["scan", "--plan", str(d / "plan.json"), "--dpi", "400",
+                    "--samples", "1", "--target", "negpy", "--out-dpi", "400",
+                    "--compress", "none", "--frames", "1",
+                    "--out", str(d / ("f" + frac)), "--basename", "a",
+                    "--ice-frac", frac]
+            assert cli.main(base) == 0, frac
+            out = d / ("f" + frac)
+            assert (out / "a_1.tif").exists(), frac
+            assert (out / "a_1_IR.tif").exists(), f"IR sidecar missing at frac {frac}"
+            ir = tifffile.imread(out / "a_1_IR.tif")
+            assert ir.ndim == 2 and ir.dtype == np.uint16
+            meta = json.loads((out / "a_1.json").read_text())
+            assert meta["ice"]["frac"] == float(frac)
+        # nkscan ICE (--clean) on the negpy target keeps the IR sidecar too
+        base = ["scan", "--plan", str(d / "plan.json"), "--dpi", "400",
+                "--samples", "1", "--target", "negpy", "--out-dpi", "400",
+                "--compress", "none", "--frames", "1",
+                "--out", str(d / "clean"), "--basename", "a", "--clean"]
+        assert cli.main(base) == 0
+        assert (d / "clean" / "a_1.tif").exists()
+        assert (d / "clean" / "a_1_IR.tif").exists(), "IR sidecar missing with --clean"
+    finally:
+        session.nkscan = real
+
+
 def test_fake_strip_fingerprint_refuses_a_changed_plan():
     import tempfile
     from nkfilm import cli, fake, session

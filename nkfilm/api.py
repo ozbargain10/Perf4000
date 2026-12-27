@@ -121,7 +121,7 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
          dpi=4000, samples=1, frames=None, offsets=None, scan_blank=False,
          resume=True, device=None, out_dpi=4000, compress=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
-         wb_lock=None, ice_leakage=None, film_stock=None, force=False,
+         wb_lock=None, ice_leakage=None, ice_frac=None, film_stock=None, force=False,
          overwrite=False, allow_smear=False, clean=False, dust=True, gem=0.0):
     """Run a scan. `frames` may be the CLI string ("1,3"), a list of indices,
     or a list of {frame, offset_mm} objects as a client sends over HTTP."""
@@ -144,6 +144,8 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
         argv.append("--wb-lock" if wb_lock else "--no-wb-lock")
     if ice_leakage is not None:
         argv += ["--ice-leakage", str(ice_leakage)]
+    if ice_frac is not None:
+        argv += ["--ice-frac", str(ice_frac)]
     if film_stock:
         argv += ["--film-stock", str(film_stock)]
     if force:
@@ -195,7 +197,7 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
          target="negpy", dpi=4000, samples=1, out_dpi=4000, compress=None,
          measure_dpi=250, max_shift=None, device=None, eject=True, frames=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
-         wb_lock=None, film_stock=None, overwrite=False, allow_smear=False,
+         wb_lock=None, ice_frac=None, film_stock=None, overwrite=False, allow_smear=False,
          clean=False, dust=True, gem=0.0):
     """The whole strip: preview, measure, scan, eject - no input in between."""
     compress = compress or outputs.default_compress(target)
@@ -213,6 +215,8 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
         argv.append("--no-dust")
     if gem:
         argv += ["--gem", str(gem)]
+    if ice_frac is not None:
+        argv += ["--ice-frac", str(ice_frac)]
     if wb_lock is not None:
         argv.append("--wb-lock" if wb_lock else "--no-wb-lock")
     if film_stock:

@@ -619,7 +619,7 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
         "complete": bool(result.complete), "cleaned": result.cleaned, "target": target,
         "film": film, "format": fmt, "ir": bool(ir_arr is not None),
         "ice": ({k: ice_info[k] for k in ("masked_pixels", "masked_fraction", "clear_level",
-                                          "leakage", "calibrated")}
+                                          "leakage", "calibrated", "frac")}
                 if ice_info else None),
         "gem": ({k: gem_info[k] for k in ("level", "k", "strength", "coherence_mode",
                                           "floor")}
@@ -864,7 +864,8 @@ def cmd_scan(args):
                     print(f"frame {idx}: no IR plane returned; dust removal skipped", file=sys.stderr)
                 else:
                     cleaned, _mask, ice_info = ice.clean(
-                        arr, ir_arr, leakage=getattr(args, "ice_leakage", None))
+                        arr, ir_arr, leakage=getattr(args, "ice_leakage", None),
+                        frac=(getattr(args, "ice_frac", None) or ice.DUST_FRAC))
                     arr = cleaned
 
             gem_info = None
@@ -994,7 +995,8 @@ def cmd_auto(args):
         target=args.target, lock_ae=True, scan_blank=False, resume=True,
         exposure=args.exposure, clip_guard=args.clip_guard, passes=args.passes,
         hdr=args.hdr, superfine=args.superfine, wb_lock=args.wb_lock,
-        ice_leakage=args.ice_leakage, film_stock=args.film_stock, force=False,
+        ice_leakage=args.ice_leakage, ice_frac=getattr(args, "ice_frac", None),
+        film_stock=args.film_stock, force=False,
         gem=getattr(args, "gem", 0.0),
         focus=getattr(args, "focus", "auto"), meter_crop=getattr(args, "meter_crop", 0.0),
         overwrite=getattr(args, "overwrite", False),
@@ -1268,6 +1270,10 @@ def build_parser():
                    dest="wb_lock",
                    help="hold the three colour channels on one shared exposure (lock); "
                         "default: per film type - off for negatives, on for slides")
+    p.add_argument("--ice-frac", type=float, default=None, dest="ice_frac",
+                   help="dust threshold as a fraction of the clear-film IR level "
+                        "(default 0.40; lower = fewer pixels, higher = more dust, "
+                        "0.50+ starts taking grain)")
     p.add_argument("--ice-leakage", type=float, default=None,
                    help="dye->IR crosstalk for nlp cleaning; default is calibrated per frame")
     p.add_argument("--film-stock", default=None, help="film stock name, written to the sidecar/XMP")
@@ -1335,6 +1341,7 @@ def build_parser():
                    help="our own Digital-GEM grain reduction, slider 0..4 (0 = off)")
     p.add_argument("--wb-lock", action=argparse.BooleanOptionalAction, default=None, dest="wb_lock")
     p.add_argument("--ice-leakage", type=float, default=None)
+    p.add_argument("--ice-frac", type=float, default=None, dest="ice_frac")
     p.add_argument("--film-stock", default=None)
     p.add_argument("--overwrite", action="store_true",
                    help="replace existing output files of the same name (default: refuse)")

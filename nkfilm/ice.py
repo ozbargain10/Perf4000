@@ -23,7 +23,10 @@ import numpy as np
 # calibrated (see `calibrate`): normally the crosstalk is measured per frame.
 LEAKAGE = 0.17
 # Dust threshold as a fraction of the clear-film level of the corrected IR.
-DUST_FRAC = 0.25
+DUST_FRAC = 0.40
+# 0.40 measured on the demo frame: 2.5x the dust of 0.25 (0.09% -> 0.22% of
+# the frame, 202 -> 1532 blobs) with no grain loss; at 0.50 the mask jumps
+# 12x (19140 blobs) and starts taking grain pixels.
 # Grow the mask by this many pixels before filling, so the fill reaches a
 # pixel that is only partly covered by the dust edge.
 GROW = 1
