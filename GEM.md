@@ -841,6 +841,40 @@ comes out at 0.5x the input (mean 31 vs 61), so the chain's own scaling
 includes a further factor (the ctx+0x58 gain / the 1/256 in FUN_10012850);
 not fully reconstructed yet.
 
+### Sampling the live coring across a scan (attachdbg12, 38 hits)
+
+The ladder TIFFs: all five have 20 identical tags except DateTime, the same
+88-byte MakerNote and the same ICC profile - so the ladder differs only in the
+GEM setting. gx3 is displaced dx=+1 px vs gx0 (integer search on a 256 crop,
+min mean|diff| at dy=0 dx=1); band ratios are unchanged by re-aligning.
+
+attachdbg12 samples every 97th coring hit and logs |F|in, |F|out, mean per-bin
+gain, gmin, gmax. A Preview at GEM 3 (a4=0.2) gave 38 samples, hits 97..3686:
+
+    |F|in  0.181 .. 2.947   median 0.671
+    gain   0.224 .. 0.463   mean 0.305  median 0.305
+    gmin   0.200 .. 0.209   (the floor; never lower)
+    gmax   up to 1.000
+    gain ~= 0.340 + 0.074*ln|F|in     r = 0.95
+
+So the coring is not a flat floor: gain rises with block magnitude, but stays
+between 0.22 and 0.46 over the whole sampled population and averages 0.305.
+
+Block-band power ratio, 16x16/hop 8, green, 400x400 crop at (1000,1500):
+
+    band cyc/px    0.02-0.1  0.1-0.2  0.2-0.3  0.3-0.4  0.4-0.6  0.6-0.8
+    port mode6 GEM3   0.86     0.45     0.21     0.15     0.11     0.12
+    Nikon GEM 3       0.93     0.62     0.46     0.60     1.21     2.38
+
+  -> power gap x2.2 in the 0.2-0.3 band and qualitative (Nikon >1) above 0.3.
+  The gap is not a sampling artefact: 38 blocks spanning |F|in 0.18-2.95 give
+  a mean gain of 0.305, i.e. ~0.09 power, not 0.46.
+
+Edge vs smooth blocks (gx0 local gradient above/below the crop mean, same band
+ratios): smooth 0.53 0.39 1.11 2.21 (n=1193 blocks), edge 0.68 0.51 1.30 2.52
+(n=1111).  The top-band boost is present in both, so it is not an
+edge-sharpening effect.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
