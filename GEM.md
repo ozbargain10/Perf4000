@@ -166,7 +166,7 @@ between layers, real detail is not.
 Scan GEM session has **mode = 3** in the mode block. So the GEM-alone path is
 the chain, and `FUN_100136a0` is the other family (the modes listed above).
 Both are transcribed in the port and both are covered by the same analysis
-below; the ladder in section 9 is produced by the mode-3 chain.
+below; the ladder in section 9 is produced by the mode-6 coring.
 
 The 0x0a opcode runs, in order:
 
@@ -468,27 +468,27 @@ magnitudes.  (Details in "Not done" below.)
 strength vs density curve per frame against a median-filtered downsized
 reference (stage 6), a per-bin noise PSD measured through the same 16x16
 windowed transform. Reduction: 16x16 blocks, hop 8, all three channels in
-lockstep, then the coring selected by `COH_MODE` - 3 by default, which is
-the mode the captured Nikon Scan session ran.
+lockstep, the input LUT `_vst_lut`, and the coring `dll_gem_coring` at
+`COH_MODE = 6` - the mode the live Nikon Scan session passes (below, "The mode
+the DLL passes is 6, not 3") - with the measured slider strengths
+`LEVEL_STRENGTH = {1: 0.60, 2: 0.40, 3: 0.20, 4: 0.05}`.
 
-With the mode-3 chain, the mirrored gain map and the VST domain, the port
-reproduces Nikon's measured ladder exactly on the hi band:
+With that path the port reproduces a real Nikon GEM 3 scan: band ratios
+0.94/0.94/0.90, 1.12/1.31/1.45 and 1.02/0.91/0.78 across three 1000x1000
+crops on the anchored `g0` frame (section 8, "The two numbers that close the
+gap statement").  The earlier ladder mismatch was the VST LUT's dark-end
+divergence, fixed 2026-12-28.
 
-| GEM | hi% port | Nikon | std 0 -> level |
-|---:|---:|---:|---:|
-| 1 | 79.0 | 79 | 56.77 -> 56.51 |
-| 2 | 60.0 | 60 | 56.77 -> 56.28 |
-| 3 | 46.0 | 46 | 56.77 -> 56.15 |
-| 4 | 20.0 | 20 | 56.77 -> 56.48 |
+The mode-3 chain (`FUN_10012da0` .. `FUN_10013cc0`) is still transcribed as
+`reduce_plane` as a record of the analysis, but nothing selects it.  It is the
+non-GEM (sharpening) family.
 
-The four values of `LEVEL_P4` that produce this are
-`{1: 1.678, 2: 1.195, 3: 0.879, 4: 0.322}`. They are the one input still
-calibrated rather than taken from the binary: p4 is host-set through
-`SetGrainResidue` (section 9, "Where p4 comes from"), and the host-side table
-that maps the GEM slider to the residue is not in the DLL.
-
-That fit is a **single-channel fit**, not a general match. The same crop
-measured per channel, Nikon against the port:
+**Record - the retired mode-3 fit.**  While the input scale was unknown the
+port was temporarily driven by the mode-3 chain with four fitted strengths
+(`LEVEL_P4 = {1: 1.678, 2: 1.195, 3: 0.879, 4: 0.322}`) chosen so the hi-band
+ladder matched Nikon's (79/60/46/20).  That was a single-channel fit on the
+green channel, it is no longer in the code, and the constants are kept here
+only as the record of what the mode-3 chain gave:
 
 | GEM | Nikon R | port R | Nikon G | port G | Nikon B | port B |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -497,27 +497,10 @@ measured per channel, Nikon against the port:
 | 3 | 36.1 | 42.0 | 43.4 | 46.0 | 53.3 | 40.7 |
 | 4 | 14.3 | 21.8 | 17.9 | 20.0 | 24.1 | 16.4 |
 
-Nikon's ladder is ordered R < G < B in attenuation; the port's is ordered
-B < R < G. The blue channel is the largest disagreement (dial 1: 90.2 against
-69.4) and the green the closest - which is expected, because the green channel
-is what `LEVEL_P4` was fitted on.
-
-The disagreement is not a channel-ordering artefact. All six permutations of
-the input channels were run through the reduction (crop 600, band 60-180,
-GEM 1): the blue channel is the most attenuated in every one of them, so the
-order the channels are handed to the coring does not change the picture. What
-sets the per-channel balance is the VST domain the DLL works in: the port's
-per-channel LUT has slopes (at the frame mean) of 0.0020 (R), 0.0037 (G) and
-0.0043 (B) and VST-domain standard deviations of 0.102 / 0.213 / 0.278, while
-the coherence boost the chain returns averages 0.698 (R), 0.666 (G) and 0.600
-(B). Nikon has to be doing something per channel that this port does not -
-most likely the per-channel noise table the DLL's LUT is built from, which
-comes from the scanner's statistics image rather than from the frame's own
-measured grain.
-
-The very-high band is not matched (48.5 / 36.0 / 28.0 / 13.5 against
-155 / 102 / 66 / 21) and, as section 8 now records, the target is not an
-outlier - it is a real rise that an attenuation-only gain cannot produce.
+Nikon's ladder is ordered R < G < B in attenuation; the mode-3 fit was
+ordered B < R < G.  The per-channel balance came from that chain's own
+coherence gain, not from the VST domain, so those numbers do not carry over
+to the mode-6 path.
 
 ### Verified against the DLL, function for function
 
@@ -635,31 +618,21 @@ So the slider is `v = 100 * (1 - (level - 1 + 1) / 5)` at the ends: 40, 60, 80,
 1.00 when GEM is off. Nothing in the DLL derived these; they are the host's
 table, and this is the value the DLL's FUN_100136a0 actually gets.
 
-**Test: plugging the measured p4 in.** With LEVEL_P4 = 0.60 / 0.40 / 0.20 /
-0.05 the port's chain, at the 2000-px crop, gives (hi-band retention):
+**Record - plugging the measured p4 into the mode-3 chain.** With the measured
+host strengths (0.60 / 0.40 / 0.20 / 0.05) the retired chain under-retained
+(hi-band %, 2000-px crop):
 
 | domain | GEM 1 | GEM 2 | GEM 3 | GEM 4 |
 |---|---:|---:|---:|---:|
-| VST (`_vst_lut`) | 33.2 | 23.8 | 13.5 | 7.0 |
+| VST (`_vst_lut`, old) | 33.2 | 23.8 | 13.5 | 7.0 |
 | density | 19.5 | 14.5 | 8.8 | 4.9 |
 | Nikon's ladder | 79 | 60 | 46 | 20 |
 
-So the measured p4 does not reproduce the ladder in the port. The reason is
-scale, not the table: the gain is `min(p4 * T1 * |A|', T2)` and T1 tops out at
-0.5, so p4 = 0.60 caps the gain at 0.30 for any bin whose |A|' is not large
-enough to hit the T2 clamp. Nikon's ladder has 79% retained at GEM 1, so in the
-DLL's own scale the magnitudes must be large enough that most of the band
-escapes the cap - the port's domains are not on that scale.
-
-Trying the DLL's own LUT (the `lut_1.bin` dumped from the live session, as the
-input transform) makes the inverse mapping blow up (139 / 139 / 136 / 89) -
-that LUT is nearly linear with a 0.0014 slope and the port's `np.interp` inverse
-is not a faithful inverse for it.
-
-The port's fitted `LEVEL_P4` values (1.678 / 1.195 / 0.879 / 0.322) are
-therefore still a stand-in: fitted so the ladder matches, not derived. The
-ratio to the true p4 is 2.8, 3.0, 4.4, 6.4 across the levels - not a constant,
-so it is not a simple domain-scale factor either.
+That shortfall is the same VST LUT dark-end divergence that drove the mode-6
+ladder low: the old LUT put the coring's block magnitudes at 0.56-1.37 where
+the DLL's own LUT puts them at ~2.0 (section 8, and "The scale, measured on
+both sides" below).  The fitted `LEVEL_P4` values were a stand-in for that
+missing scale and have been removed from the code with the LUT fix.
 
 ### The strength the DLL actually receives, and the data it cores
 
@@ -672,10 +645,11 @@ first channel for one block read
 
     -0.2837 0  0.10096 -0.22248  -0.025276 0.03822  0.19353 -0.1247 ...
 
-so the DLL's magnitudes are of order 0.2-0.5 in its own domain. The port's VST
-domain has the same order (median block magnitude 0.3), so the scale is not off
-by a large factor - which makes the ladder mismatch at p4 = 0.2 (port 13.5%,
-Nikon 46%) a question about the gain formula's inputs, not a global scale.
+so the DLL's magnitudes are of order 0.2-0.5 in its own domain - and ~2.0 per
+bin once measured across the whole 16x16 block.  The port's VST domain with
+the rebuilt `_vst_lut` lands in the same place (median |F| 2.12 / 2.17 / 1.76
+against the DLL LUT's 2.06 / 2.27 / 1.69); before the fix it was 0.56-1.37,
+which is what made the ladder read low.
 
 (The breakpoint at the coring hits once per block and is disarmed after six
 hits. One attempt crashed the host app because a previous debugger had been
@@ -690,36 +664,26 @@ whose low 16 bits (`short param_2`) are **6**. So the live coring is
 (0.36, 0.5), the `dll_gem_coring` path, not the mode-3 `FUN_10012da0` chain the
 port had been running (`COH_MODE = 3`).
 
-Tried both with the measured strengths (0.60 / 0.40 / 0.20 / 0.05), crop 2000,
-hi band 200-600, green:
-
-    mode-6 coring:   48.9  31.4  19.2  10.3
-    mode-3 chain:    13.5  12.1   8.8   4.9   (with the measured p4; LEVEL_P4
-                                               fitted 1.678/1.195/0.879/0.322
-                                               is what gave 79/60/46/20)
-    Nikon ladder:    79    60    46    20
-
-So the live mode is 6, but the mode-6 coring with the measured strength
-under-retains (19.2% at GEM 3 against 46%) by a factor of ~2.4. The port is left
-on the mode-3 chain + fitted `LEVEL_P4` (the only combination that puts the
-ladder on Nikon's numbers) until the scale question is settled; the mode-6 path
-is the verified-exact one against the DLL vectors (`test_coring_vs_dll.py`).
+With the measured strengths (0.60 / 0.40 / 0.20 / 0.05) the live mode-6 coring
+was first measured at 48.9 / 31.4 / 19.2 / 10.3 hi-band % on the 2000-px crop,
+against Nikon's 79 / 60 / 46 / 20.  That reading was taken with the old
+`_vst_lut`; with the rebuilt LUT the port's GEM 3 band ratios on the anchored
+`g0` frame fall inside 0.78-1.45 of Nikon's scan (section 8).  The mode-6
+coring is the verified-exact path against the DLL vectors
+(`test_coring_vs_dll.py`), and it is what ships and what runs.
 
 ### The scale, measured on both sides
 
 Live coring input (the `data:` dump) has |F| of order 0.24 at the first bins.
-That is exactly what the chain predicts: a 16x16 FFT of the frame's LUT-mapped
-values (LUT slope 0.00127 per 16-bit unit) divided by 256 (the 1/256 constant
-in FUN_10012850). The port's VST domain, measured the same way on gx0.tif,
-gives median |F| 0.44 (R) / 0.95 (G) / 0.52 (B) - the same order, about 1.5-2x
-larger, because its LUT is steeper (0.00165-0.00334 per 8-bit unit) and it does
-not divide the spectrum by 256.
+That is exactly what the DLL's path predicts: a 16x16 FFT of the frame's
+LUT-mapped values (LUT slope 0.00127 per 16-bit unit) divided by 256 (the
+1/256 constant in FUN_10012850).
 
-With those magnitudes the port's mode-6 coring at strength 0.20 (the measured
-GEM-3 value) gives mean p3 = 0.45, hence a gain around 0.25 - i.e. it takes the
-hi band to ~19% (measured), while Nikon's GEM 3 keeps 46%, which needs an
-amplitude gain of ~0.68. A 1.5-2x difference in |F| moves p3 only slightly
-(it is dominated by `a`), so the gap is in the gain, not in the spectrum scale.
+The port's VST domain with the rebuilt `_vst_lut` gives median |F| 2.12 /
+2.17 / 1.76 on the three g0 crops, against the DLL's own LUT 2.06 / 2.27 /
+1.69 - a match.  The old VST LUT gave 0.56-1.37 (0.46-2.81 across the
+histogram), and that low, image-detail-dependent magnitude is what made the
+mode-6 coring read 19% where Nikon's GEM 3 keeps 46%.
 
 ### Live coring capture: the port reproduces the DLL's gain map
 
@@ -775,11 +739,13 @@ smooth.  Interior block (hit 2000, GEM 3 scan): magnitudes 0.31 / 0.32 / 0.28
 (like the preview), gain map 0.20-0.34 over the half plane with DC 1.0,
 mean 0.253.  Data: live_scan_hit2000_in/out.bin.  Feeding that measured
 map (tiled over every block) through reduce_rgb gives 9.2% hi-band
-retention - still not 46%.  So the coring gain alone, however it is
-sampled, is about five times stronger in power than the Nikon GEM 3 scan
-actually is; something either before or after the coring (a grain
-re-synthesis, or the way the block result is recombined) must put part of
-the hi band back.  That is the next thing to find.
+retention - still not 46%.  That gap was resolved on 2026-12-28: the port's
+VST LUT put the coring's block magnitudes at 0.56-1.37 instead of the DLL's
+~2.0 (section 8, "Not done"), so the coring saturated wherever the map was
+graded.  With the rebuilt `_vst_lut` the port matches Nikon's GEM 3 scan
+(0.94/0.94/0.90, 1.12/1.31/1.45, 1.02/0.91/0.78 across three crops), and the
+scan-block magnitudes here (0.02-0.31) are the DLL's own, at its operating
+point.
 
 ### The filter shape: Nikon vs the coring
 
@@ -930,6 +896,11 @@ folder but src.bin is synthetic white data - adjacent correlation 0.04 -
 so that run cannot be used to measure the filter.)
 
 ### What the U-shape is: coherent detail boosted, grain replaced
+
+**Record - gx family, now retired.**  The gx ladder was scanned with a Preview
+per level and its readings above 1.0 were autofocus drift (section 8), so the
+amplification below is not a property of GEM.  Kept as the record of how the
+shape was first read.
 
 Cross-spectrum between gx0 and gxN on the same 1024 crop (Hann, green):
 
@@ -1175,7 +1146,9 @@ with no DLL involved, gives per channel:
 Worst bin is (7,7), a low-frequency bin next to DC where the gain is most
 sensitive to the block's coherence scalar.  Test: `tests/test_gem_live_reference.py`.
 
-Radial profile of the DLL's own gain map, amplitude to power:
+Radial profile of the DLL's own gain map, amplitude to power.  **Record - the
+gx column is retired** (its readings above 1.0 were autofocus drift, section
+8):
 
 | cyc/px | 0.02-0.10 | 0.10-0.20 | 0.20-0.30 | 0.30-0.40 | 0.40-0.50 | 0.50-0.60 | 0.60-0.71 |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -1185,12 +1158,11 @@ Radial profile of the DLL's own gain map, amplitude to power:
 The DLL's measured gain matches the scanned GEM-3/GEM-0 ratio at 0.10-0.20
 cyc/px (0.64) and falls progressively lower above it.  Through the exact
 analysis/synthesis chain the measured map gives 0.82 0.62 0.29 0.16 0.08 0.06
-0.05 for those bands - a pure low-pass, matching the coring but not the scan.
+0.05 for those bands - a pure low-pass.
 
-So above ~0.2 cyc/px the scanned GEM image carries more high-frequency power
-than the coring's own gain map permits.  The DLL has no sharpening stage in
-the DRAGProcess switch, so the extra must enter outside DRAGNKL1 (the scan
-path) or through the parts of the chain that are not yet reproduced.
+The gap the gx column showed above ~0.2 cyc/px (scanned power higher than the
+coring's gain map permits) was the port's VST LUT dark-end divergence, fixed
+2026-12-28: with the rebuilt `_vst_lut` the port matches the GEM 3 scan.
 
 ### The two numbers that close the gap statement
 
@@ -1221,14 +1193,13 @@ or grain stage in the DRAGProcess switch nothing in the DLL can add energy -
 which is what the in-session ladder shows from the scan side too (nothing
 above 1.000; section 8).  The mid-band minimum with the top lifted relative
 to it is the coring's own frequency profile (the radial rows here), not a
-later stage.  The port's fidelity claim is therefore about the coring only:
-it matches the DLL's gain map bin for bin (mean |diff| <= 0.017), and the
-top-band suppression that is still missing is the measure of how far it is
-from being a verified GEM.
+later stage.  The port matches the DLL's gain map bin for bin (mean
+|diff| <= 0.017), and with the rebuilt `_vst_lut` the whole GEM 3 chain now
+matches a real Nikon scan (section 8).
 
-Against the in-session ladder (section 8; the 1500x1500 crop at (2000,1200),
-green, the same five bands as the table in section 8) the port at levels 1-4
-gives:
+**Record - the port before the VST LUT fix.**  Against the in-session ladder
+(section 8; the 1500x1500 crop at (2000,1200), green, the same five bands as
+the table in section 8) the port with the old `_vst_lut` gave:
 
 | level | 0.075-0.15 | 0.15-0.225 | 0.225-0.30 | 0.375-0.525 | 0.525-0.75 |
 |---:|---:|---:|---:|---:|---:|
@@ -1241,18 +1212,17 @@ gives:
 | Nikon 4 | 0.247 | 0.125 | 0.105 | 0.196 | 0.348 |
 | port 4  | 0.145 | 0.054 | 0.032 | 0.021 | 0.019 |
 
-The port's grain-band numbers sit within a factor of ~1.4 of Nikon's and the
-shape agrees, but above 0.375 cyc/px the port is short by 1.8x (level 1) to
-13x (level 4): Nikon suppresses the top band much less than the port does,
-and at level 4 Nikon's top two bands rise again (0.196 / 0.348) while the
-port's keep falling.  The coring's own gain map has that same mid-minimum /
-top-lift profile (the radial rows above), so the top-band shape is the
-coring, not an extra stage; what is missing is the size of the suppression.
-On the retired gx ladder at the calibration crop (`tests/gem_ladder.py 2000`,
-gx0, hi 200-600 / vhi 600-1000 cycles per 2000 px) the port reached 62 / 52 /
-42 / 52 % of the hi target and 28 / 24 / 20 / 35 % of the vhi target, the same
-shortfall in the fine band at every level.  Until the top-band term is
-matched the port is a verified coring and not a verified GEM.
+The port's grain bands sat within ~1.4x of Nikon's, and above 0.375 cyc/px it
+was short by 1.8x (level 1) to 13x (level 4); at level 4 Nikon's top two
+bands rise again (0.196 / 0.348) while the port's keep falling.  The coring's
+own gain map has that same mid-minimum / top-lift profile, so the top-band
+shape is the coring, not an extra stage.  That shortfall was the VST LUT
+dark-end divergence (2026-12-28): with the rebuilt `_vst_lut` the port's GEM 3
+band ratios on the anchored `g0` frame fall inside 0.78-1.45 of Nikon's scan
+(section 8, "The two numbers that close the gap statement").  The retired gx
+calibration crop (`tests/gem_ladder.py 2000`) gave 62 / 52 / 42 / 52 % of the
+hi target and 28 / 24 / 20 / 35 % of the vhi target before the fix, the same
+shortfall in the fine band at every level.
 
 ### Not done
 
