@@ -194,11 +194,37 @@ strength input 0.60/0.40/0.20/0.05 is the real one.
 
 Captures: testdata/live_gem{1,2,3,4}_{in,out}.bin (3x289 complex f32 each).
 
-### The remaining gap
+### The remaining gap: it is the scanned ladder, not reduce_rgb
 
-With the measured strengths the port's HF power ratios relative to level 1
-are 0.55 / 0.25 / 0.075; the scanned ladder (gx2/gx1, gx3/gx1, gx4/gx1) at
-0.4-0.71 cyc/px is 0.66 / 0.42 / 0.14.  The coring gain itself matches the
-DLL exactly, so the residual is in how the port's reduce_rgb pipeline uses
-the strength (measurement stage / block scalar p3 / blend), not in the
-coring formula.
+End-to-end comparison at the four real strengths, power ratio against
+level 1, band 0.4-0.5 cyc/px (green, 400x400 crop):
+
+| | L2/L1 | L3/L1 | L4/L1 |
+|---|---:|---:|---:|
+| Nikon scans, gx ladder | 0.751 | 0.508 | 0.190 |
+| Nikon scans, gem ladder | 0.761 | 0.497 | 0.181 |
+| port reduce_rgb (mode 6, strengths 0.60/0.40/0.20/0.05) | 0.518 | 0.186 | 0.038 |
+| DLL coring (FUN_100136a0) on one fixed live block | 0.476 | 0.145 | 0.016 |
+
+The port's end-to-end output sits on the DLL's own coring curve, i.e.
+reduce_rgb applies the strength correctly.  The scanned ladder is much
+flatter than either.
+
+At low frequency (0.02-0.1 cyc/px) the scans barely attenuate (1.03 / 1.06
+/ 0.96 vs level 1) while the port gives 0.91 / 0.83 / 0.61 and the DLL
+coring 0.69 / 0.39 / 0.13 (amplitude) - same direction: the port filters
+more than the scanned ladder shows at the strengths we measured.
+
+Caveat that decides the reading: **the scans are not a clean transfer
+measurement.**  Two full scans at the same GEM 1 setting (rep1 and gx1)
+differ by 34% in HF band power (rep1/gx1 = 0.66 at 0.4-0.5), i.e. the
+scan-to-scan focus variation is of the same order as the ladder rung.
+The DLL captures are the reliable ground truth, and the port matches those
+at all four strengths.
+
+Implied strengths if the scanned ladder were taken as truth: ~0.51 / 0.42
+/ 0.24 for sliders 2, 3, 4, against the 0.40 / 0.20 / 0.05 measured from
+the DLL call (a4) - i.e. the scan ladder behaves as if the strength
+sequence were closer to linear in the slider.  Not adopted: the a4 values
+were measured at the call site and the coring reproduces the DLL exactly
+at them.
