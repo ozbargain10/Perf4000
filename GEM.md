@@ -919,6 +919,42 @@ So something other than the coring + WOLA chain puts power back above
 folder but src.bin is synthetic white data - adjacent correlation 0.04 -
 so that run cannot be used to measure the filter.)
 
+### What the U-shape is: coherent detail boosted, grain replaced
+
+Cross-spectrum between gx0 and gxN on the same 1024 crop (Hann, green):
+
+    band cyc/px   coh(gx0,gx3)  |gx3|/|gx0|   coh(gx0,gx1)  |gx1|/|gx0|
+    0.02-0.10        0.938          0.97        0.988         0.99
+    0.10-0.20        0.596          0.75        0.899         0.91
+    0.20-0.30        0.292          0.63        0.758         0.92
+    0.30-0.40        0.049          0.72        0.562         1.12
+    0.40-0.50        0.010          0.96        0.375         1.48
+    0.50-0.60        0.209          1.22        0.232         1.86
+    0.60-0.71        0.622          1.48        0.123         2.24
+
+Two separate things:
+
+1. **The grain is replaced, not attenuated.** Coherence collapses to ~0.01
+   through 0.2-0.5 cyc/px, where the grain lives: the high-frequency field in
+   a GEM scan is a *different realisation*, not a scaled copy of the GEM-off
+   grain. That is why a linear-filter reading of the power ratio was
+   misleading - the two images are not the same signal filtered.
+2. **The coherent component is amplified.** Where the images remain correlated
+   (edges, 0.6-0.71 cyc/px) the amplitude is 1.48x at GEM 3 and 2.24x at
+   GEM 1. So GEM sharpens / re-emphasises structured detail while the noise is
+   taken out - the classic "grain removed without softening" claim, and the
+   source of the band ratio rising above 1.
+
+Neither the mode-6 coring (gains at most 1.0, verified on the live capture) nor
+the WOLA chain can produce that. The mode-3 chain's magnitude correction
+(`corr`, up to 3533 in raw units, gain up to 2.27 where the port uses it
+unscaled) is the only place in the DLL where a value above 1 arises, so
+re-synthesis of detail there - or a later stage in the real (non-preview) scan
+path - is where the boost must come from. The chain's absolute scaling is
+still the open part: applied as a straight multiplier on the port's spectra
+it gives gain 1.63 mean (band ratios 1.21..3.80), i.e. the normalisation by
+|A| is missing.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
