@@ -25,6 +25,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nkfilm import gem  # noqa: E402
+from tests.dll_block import load_block, to_port_half  # noqa: E402
 
 TESTDATA = "/home/dylan/AIWorkspace/GEM-RE/testdata"
 SCAN = "/home/dylan/AIWorkspace/gem-re/gem_pairs/gx0.tif"
@@ -35,9 +36,7 @@ COMPLEX_TOL = 0.35
 
 
 def _spec(name, level):
-    a = np.fromfile(os.path.join(TESTDATA, name % level), dtype="<f4").astype(np.float64)
-    c = a.reshape(3, 578)
-    return (c[:, 0::2] + 1j * c[:, 1::2]).reshape(3, 17, 17)
+    return load_block(os.path.join(TESTDATA, name % level))
 
 
 def _band_mask():
@@ -54,8 +53,7 @@ def main():
     for level, strength in LEVEL_STRENGTH.items():
         si = _spec("live_gem%d_in.bin", level)
         so = _spec("live_gem%d_out.bin", level)
-        sp = np.stack([np.fft.ifftshift(si[c])[:16, :9] for c in range(3)])
-        sp = sp.reshape(3, 1, 1, 16, 9).astype(np.complex64)
+        sp = to_port_half(si).reshape(3, 1, 1, 16, 9).astype(np.complex64)
         g17, _ = gem.dll_gem_coring(sp, gem.COH_MODE, strength)
         gg = np.asarray(g17).reshape(3, 17, 17)[:, :9, :]
 
@@ -65,7 +63,10 @@ def main():
         m = np.broadcast_to(band9, (3, 9, 17))
         g_dll = (np.abs(dll) ** 2)[m].sum() / (np.abs(z9) ** 2)[m].sum()
         g_port = (np.abs(pred) ** 2)[m].sum() / (np.abs(z9) ** 2)[m].sum()
-        rel = np.linalg.norm(pred - dll) / np.linalg.norm(dll)
+        # the DC bin is 0 in the capture (its gain is 0/0): leave it out of the norm
+        keep = np.ones((9, 17), dtype=bool)
+        keep[8, 8] = False
+        rel = np.linalg.norm((pred - dll)[:, keep]) / np.linalg.norm(dll[:, keep])
         worst_band = max(worst_band, abs(g_dll - g_port))
         worst_cplx = max(worst_cplx, rel)
         print("%5d %8.2f %12.4f %9.4f %7.4f %12.4f"

@@ -312,14 +312,38 @@ the shipped (mode 6) path.
   CHAIN_MODES (mode 3) branch, which is off by default.  Not in the shipped
   path.
 
-Four-strength evidence (tests/test_gem_live_reference.py, PASS worst
-mean|diff| 0.0363 tol 0.05; end-to-end band gain PASS worst 0.0086 tol 0.02):
+Four-strength evidence after the harness mapping fix (27 Dec; tests/dll_block.py):
 
   GEM  strength  dll mean gain   port mean gain   mean|diff|
-   1     0.60     0.624-0.634     0.621-0.628      0.0149-0.0188
-   2     0.40     0.440-0.454     0.431-0.442      0.0188-0.0246
-   3     0.20     0.232-0.243     0.237-0.242      0.0297-0.0363
-   4     0.05     0.096-0.113     0.083-0.096      0.0178-0.0233
+   1     0.60     0.629-0.638     0.625-0.633      0.0056-0.0085
+   2     0.40     0.443-0.456     0.437-0.449      0.0086-0.0124
+   3     0.20     0.249-0.255     0.249-0.255      0.0001-0.0002
+   4     0.05     0.096-0.114     0.091-0.106      0.0082-0.0128
 
-Only open item is the test's 17->16 centred-grid mapping (row 7 / f=-1), which
-affects the complex-output metric, not the gain formula.
+tests/test_gem_live_reference.py: PASS worst mean|diff| 0.0128 (tol 0.05).
+tests/test_gem_end_to_end.py: PASS band worst 0.0025 (tol 0.02), complex
+worst 0.2232 (tol 0.35).
+
+## The 17->16 harness mapping, fixed (27 Dec)
+
+The DLL block is 17 frequencies per axis (-8..+8, Nyquist duplicated at both
+ends) and Hermitian; the port's rfft2 half plane is 16 rows (fft order) x 9
+columns (fx = 0..8).  Half-plane row r is centred row (r + 8) % 16 - NOT
+ifftshift(...)[:16], which wraps mod 17, drops fy = -1 and feeds the
+negative-fy rows one bin low.  The mapping now lives in tests/dll_block.py
+(load_block / to_port_half) and is shared by both tests; the DC bin (|in| = 0,
+gain 0/0) is excluded from the ratios.  No port code changed: the fix is in
+the harness only.
+
+With the corrected mapping, GEM 3 is exact (mean|diff| 0.0001, complex
+0.0002) and the band gains agree to 0.0025.  Levels 1, 2 and 4 keep a small
+residual (mean|diff| 0.006-0.013, complex 0.08-0.22) that is NOT the mapping:
+a best-fit strength sweep still returns the declared 0.60/0.40/0.05, and a
+p3 rescale (median dll/port 1.017 / 1.017 / 1.014) does not remove it.  The
+spread is bin-wise at low gain (g near the strength floor), i.e. inside the
+gain formula's small-n region, not a misplaced row.  Open item, magnitude
+bounded: gain error <= 0.013 mean, <= 0.27 max single bin; the 0.4-0.5 cyc/px
+band gain is right to 0.0025.
+
+Nothing in the shipped path depends on the mapping or the captures: the DLL
+captures are test fixtures only.

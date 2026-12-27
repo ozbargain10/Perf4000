@@ -19,18 +19,13 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nkfilm import gem  # noqa: E402
+from tests.dll_block import load_block, to_port_half  # noqa: E402
 
 TESTDATA = "/home/dylan/AIWorkspace/GEM-RE/testdata"
 
 # GEM slider level -> the strength value the DLL is called with (a4)
 LEVEL_STRENGTH = {1: 0.60, 2: 0.40, 3: 0.20, 4: 0.05}
 TOL = 0.05
-
-
-def _load(path):
-    a = np.fromfile(path, dtype="<f4").astype(np.float64)
-    z = (a[0::2] + 1j * a[1::2]).reshape(3, 289)
-    return z.reshape(3, 17, 17)
 
 
 def main():
@@ -41,19 +36,21 @@ def main():
         if not (os.path.exists(fin) and os.path.exists(fout)):
             print("SKIP: reference captures for level %d not present" % level)
             continue
-        sin, sout = _load(fin), _load(fout)
+        sin, sout = load_block(fin), load_block(fout)
         g_dll = np.abs(sout) / np.maximum(np.abs(sin), 1e-12)
 
-        # the port's rfft2 half-plane convention
-        sp = np.stack([np.fft.ifftshift(sin[c])[:16, :9] for c in range(3)])
-        sp = sp.reshape(3, 1, 1, 16, 9)
+        # the port's rfft2 half-plane convention (see tests/dll_block.py)
+        sp = to_port_half(sin).reshape(3, 1, 1, 16, 9)
         g17, _ = gem.dll_gem_coring(sp.astype(np.complex64), 6, strength)
         gp = np.asarray(g17).reshape(3, 17, 17)
 
+        # the DC bin of the captured block is exactly 0, so its gain is 0/0
+        valid = np.abs(sin[:, :9, :]) > 1e-9
+
         print("GEM %d (strength %.2f)" % (level, strength))
         for c in range(3):
-            d = g_dll[c, :9, :]
-            p = gp[c, :9, :]
+            d = g_dll[c, :9, :][valid[c]]
+            p = gp[c, :9, :][valid[c]]
             m = float(np.abs(d - p).mean())
             worst = max(worst, m)
             print("  ch %d  dll mean %.3f  port mean %.3f  mean|diff| %.4f  max %.3f"
