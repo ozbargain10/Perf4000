@@ -875,6 +875,50 @@ ratios): smooth 0.53 0.39 1.11 2.21 (n=1193 blocks), edge 0.68 0.51 1.30 2.52
 (n=1111).  The top-band boost is present in both, so it is not an
 edge-sharpening effect.
 
+### The exact analysis/synthesis chain (opcode 0x0a) and its round trip
+
+Constants recovered from the binary (FUN_100127c0):
+
+    a  = pi           0x10069148
+    c  = 1.0 (f64)    0x10059b50        _DAT_10059b50
+    c2 = 0.125        0x10069188        DAT_10069188
+    t  = +-0.0625 .. +-0.9375  (0x10069288 / 0x100692c8)
+
+    W(i,j) = sqrt( (cos(pi t_i) + 1) * 0.125 * (cos(pi t_j) + 1) )
+    DAT_1032a220 (synthesis) = DAT_1032a620 (analysis) = W
+    DAT_1032aa20 (pedestal)  = W^2
+
+so with hop 8 every pixel is covered by 4 blocks and sum(W^2) = 0.5.  The
+analysis (FUN_10012850) is  m = mean(block); detail = (x - m)*W;
+pedestal = m*W^2.  The synthesis (FUN_10012ad0) is iFFT, *W, overlap-add,
+pedestal added; FUN_10013f90 then multiplies by ctx+0x58.
+
+ctx+0x58 = 49150 / LUT[ch][max]   (0x1006927c = 49150.0, set at the end of
+FUN_100184c0).  The chain therefore carries a factor 0.5 (the WOLA sum)
+times 49150/LUTmax; the inverse VST (FUN_10016c40, binary search in the
+LUT) is what maps the 16-bit value back to a sample.
+
+sim_wola.py (lab/) checks it: with gain = 1 the round trip is exact to
+0.0000 (max |diff| = 0) when the 0.5 is compensated (scale 2.0), and
+0.5000 exactly without.
+
+Run with the DLL's own coring gains (mode 6, strength 0.2, LUT slope
+0.00139843) on the 400x400 crop, the chain's block-band ratios are
+
+    sim WOLA+coring : 0.24 0.07 0.05 0.04 0.04 0.04
+    Nikon GEM 3     : 0.93 0.62 0.46 0.60 1.21 2.38
+
+Monotone both, but the U-shape does not appear.  The U-shape is real: a
+whole-image 1024 Hann FFT of gx3 / gx0 gives 0.92 0.56 0.40 0.52 0.92 1.93
+on the same bands (not a block-DFT artefact), and absolute band powers show
+gx3 keeps about the same HF power as gx0 at 0.4-0.5 and 2x at the corner.
+So something other than the coring + WOLA chain puts power back above
+~0.4 cyc/px.
+
+(Old wine run artefacts src.bin / gem_out.bin exist in the wine drive_c
+folder but src.bin is synthetic white data - adjacent correlation 0.04 -
+so that run cannot be used to measure the filter.)
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
