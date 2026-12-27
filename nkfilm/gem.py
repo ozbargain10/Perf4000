@@ -87,7 +87,7 @@ LEVEL_K = {0: 0.0, 1: 4.0, 2: 4.0, 3: 4.0, 4: 4.0}
 #: the descriptor field it is read from (descriptor+0x20) is not written by
 #: GetDRAGProcessInstructions and is never populated in the harness run.
 WEIGHT_RATIO = 0.0
-LEVEL_STRENGTH = {0: 1.0, 1: 0.75, 2: 0.5, 3: 0.25, 4: 0.0}
+LEVEL_STRENGTH = {0: 1.0, 1: 0.60, 2: 0.40, 3: 0.20, 4: 0.05}
 
 #: FUN_10013520's amplitude multiplier p4 for the mode-3 chain, per GEM
 #: level.  The DLL takes it from the descriptor and never derives it; these
@@ -400,7 +400,7 @@ COHERENCE_MODES = {(0, 1, 3, 4, 5, 0xb): (0.1, 1.0),
 
 #: The GEM-family mode the plugin runs for the GEM slider.  It selects the
 #: (0.36, 0.5) curve above and c = 1.0 in the radial gain table.
-COH_MODE = 3
+COH_MODE = 6
 
 #: The estimator's constants: 0.25 / 1.2 in the scale, 1.0 as the accumulator
 #: floor and the |X||Y| + 1 regulariser, 0.9 / 0.7 as the per-channel weights.
