@@ -11,6 +11,7 @@ reload it, wait ~25 s for the scanner to re-enumerate.
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import subprocess
@@ -141,6 +142,32 @@ def is_busy() -> bool:
     return False
 
 
+@contextlib.contextmanager
+def hold_lock(wait: float = 0.0):
+    """Hold the scanner lock for a whole operation (status probe, scan, ...).
+
+    is_busy() takes and releases the lock, so a caller that checks it and then
+    opens the device has a window where another process slips in between.
+    cmd_status held exactly that window, and a probe landing in it opened the
+    unit mid-pass: the scanner ended the stream early ("end of stream reached",
+    a pass of 3960 of 5959 blocks).  Holding the lock from the first check to
+    the last SCSI command closes the window.  A status probe therefore either
+    gets the lock and finishes in about a second, or is refused and prints
+    busy - it never opens the unit while somebody else owns it.
+    """
+    if using_fake():
+        yield None
+        return
+    fd = _take_lock(wait=wait)
+    try:
+        yield fd
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 class LockedSession:
     """Passes everything through to the nkscan session, and owns the lock fd."""
 
@@ -163,17 +190,22 @@ class LockedSession:
                     self._fd = None
 
 
-def open_session(location=None, guard: bool = True, recover: bool = True):
+def open_session(location=None, guard: bool = True, recover: bool = True,
+                 lock_held: bool = False):
     """Open the first scanner (or the one at location).
 
     Refuses to open while VueScan holds the device: one initiator only.
     Also takes an exclusive cross-process lock, so a second nkfilm process
-    cannot open the unit while this one has it.
+    cannot open the unit while this one has it.  ``lock_held=True`` means the
+    caller already holds it (see hold_lock) and owns the release: flock is per
+    open file description, so a second _take_lock would refuse itself.
     """
     if guard and vuescan_running():
         raise ScannerBusy("VueScan is running and holds the only initiator slot; close it first")
     if using_fake():
         # a simulated scanner has no initiator slot to hold: no lock
+        return _open_locked(location, recover, None)
+    if lock_held:
         return _open_locked(location, recover, None)
     lock = _take_lock(wait=5.0)
     try:

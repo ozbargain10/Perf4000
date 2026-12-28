@@ -35,9 +35,10 @@ MEASURE_FAST_DPI = 100
 
 # ------------------------------------------------------------------ helpers
 
-def _open(args):
+def _open(args, lock_held: bool = False):
     try:
-        return session.open_session(getattr(args, "device", None))
+        return session.open_session(getattr(args, "device", None),
+                                    lock_held=lock_held)
     except (session.ScannerBusy, session.ScannerUnavailable) as exc:
         raise SystemExit(str(exc))
 
@@ -151,9 +152,23 @@ def _parse_offsets(text):
 # ------------------------------------------------------------------ status
 
 def cmd_status(args):
-    if session.is_busy():
+    """One probe of the scanner, holding the lock for the whole body.
+
+    is_busy() alone is not enough: it takes and releases the lock, and a probe
+    that slipped into that window opened the unit in the middle of somebody's
+    scan pass - the scanner then ended the stream early (28 Dec, a 5959-block
+    pass cut at 3960).  With the lock held from here to the last SCSI command
+    a probe is either refused as busy or runs alone.
+    """
+    try:
+        with session.hold_lock(wait=0.0):
+            return _cmd_status(args)
+    except session.ScannerBusy:
         print("busy: another nkfilm process holds the scanner (a scan or preview is running)")
         return 1
+
+
+def _cmd_status(args):
     try:
         devices = session.list_devices()
     except session.ScannerUnavailable as exc:
@@ -165,7 +180,7 @@ def cmd_status(args):
     for d in devices:
         print(f"device  {d.location}  {d.name}")
     try:
-        s = _open(args)
+        s = _open(args, lock_held=True)
     except SystemExit as exc:
         print(f"cannot open: {exc}")
         return 1

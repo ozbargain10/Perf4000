@@ -1367,48 +1367,67 @@ record on the autofocus-drifted family, not an acceptance test.
   unit (`complete False`, `blocks 0`, all-zero plane); 1000 dpi returns a
   complete pass.
 
-- The second frame at production resolution could not be taken on 28 Dec.
-  After the VM was stopped and the device rebound, every `scan_frame` pass
-  came back short: at 4000 dpi `complete False`, `blocks 44 / 0 / 2288 /
-  3344 / 3960` of 5959 (`f1_full*.log`), the same on frame 0 as on frame 1.
-  With `init_logging("debug")` the cause is visible: the metering passes
-  complete (`blocks=425 complete=true`), then the real pass ends at 2 082 432
-  of 8 731 000 bytes with `end of stream reached` (the unit refusing the read
-  as `OutOfSequence`) and `WARN the unit gave less than the pass promised
-  blocks=352` - the scanner itself ends the pass early.  Two `firewire_ohci`
-  reloads and one PCI unbind/bind restored the login (and, after the first,
-  6 clean frames from `discover_frames` again), but each following pass was
-  shorter still (1000 dpi frame 0: 1489 -> 440 -> 352 -> 88 blocks), so the
-  unit is degrading and needs a power cycle rather than more software retries.
-  Also a `scan_frame` fact worth knowing: the rectangle handed to
-  `scan_frame` is written into the scanner's own frame table, so a cropped
-  test scan (a 600-row rect) shows up afterwards in `discover_frames` as a
-  mangled 6-frame list (duplicated and shifted entries) until the table is
-  re-discovered cleanly.
-- Same failure after the 28 Dec evening power cycle and nkscan 0.24.0.  The
-  frame table came back as 6 frames (frame 1 around 6062..12021, drifting a
-  few rows between `discover_frames` calls), `media_loaded` True.  The 1000
-  dpi thumbnail of frame 1 (seascape, `f1_thumb2.tif`, 986x1489, complete
-  True, 1489 blocks) took two attempts - the first came back `complete False`
-  at 352 blocks - so a retry can succeed at 1000 dpi.  At 4000 dpi it never
-  did: three `scan_frame` attempts gave blocks 2024, 0 and 3124 of 5959
-  (`f1_4000.out`, `f1_4000.log`), and the CLI (`nkscan scan --frames 2 --dpi
-  4000`) gave blocks=0 with `the unit gave nothing for frame 1`
-  (`f1cli.out`) - every one `end of stream reached` / OutOfSequence, the
-  unit ending the pass itself.  No `f1.tif` exists; the held-out 4000 dpi
-  acceptance therefore remains **inconclusive** (blocked on the device, not
-  on the analysis).
-- samples=4 did not rescue it either (`f1_s4.out`, `f1_s4.log`): frame 1,
-  4000 dpi, samples=4 gave blocks 0 of 5959 in both the metering pass and the
-  real pass (the metering pass had completed at samples=1 an hour earlier, so
-  the unit had degraded further), `stopping the scan remaining=564341136`.
-  samples=2 likewise blocks 0 (`f1_s2.out`).  A 1800-line sub-rectangle at
-  samples=4 gave blocks 0 in 25 s, and by then `discover_frames` was returning
-  a mangled table (frames[1] duplicated as frame 0) and afterwards refused
-  with `no frames were measured, so there is no table to send`.  The truncated
-  samples=1 file (3946x5959 uint16, 44 blocks) was renamed
-  `f1_truncated_s1_3946x5959.tif` so nothing mistakes it for a frame.  A unit
-  power cycle is needed before any further attempt.
+- The second frame WAS taken: frame 1 of the strip (the seascape), 4000 dpi,
+  samples=1, `gem-re/up/f1.tif`, 3946x5959x3 uint16, complete True, 5959 of
+  5959 blocks, 92.1 s, scanned 19:15 with the nkfilm lock held
+  (`locked_scan.py`); an earlier bare-nkscan attempt at 19:11 also gave 5959
+  blocks, 82.3 s.  The truncations that had looked like a failing scanner
+  (`end of stream reached` / OutOfSequence, passes of 3960 / 3124 / 2024 / 44
+  blocks, metering passes sometimes 0, after a power cycle as well) were a
+  SECOND INITIATOR: the nkfilm GUI, running since 21:45 the night before,
+  polls the device every 30 s (_update_scanner_indicator -> _probe_media ->
+  api.status -> cmd_status -> _open -> list_devices / capabilities /
+  media_loaded), and `is_busy()` only checks the nkfilm flock - which a bare
+  `nkscan.Session` never takes - so a probe opened /dev/sg0 in the middle of
+  a pass and the unit ended the stream.  With the GUI killed the identical
+  samples=1 pass completed first time.  Fixed in nkfilm: `cmd_status` now
+  holds the scanner lock over its whole body (`session.hold_lock`, with
+  `open_session(lock_held=True)`), `_probe_media` returns early while the lock
+  is held, and `tests/test_core.py` covers the refused probe, the
+  held-across-the-body lock and the GUI skip.  (A `scan_frame` side fact: the
+  rectangle handed to it is written into the scanner's own frame table, so a
+  cropped test scan shows up in `discover_frames` as a mangled list until the
+  table is re-discovered.)
+
+- Held-out LUT acceptance on f1, no refit - the clip band stays
+  [0.75, 1.10] x sv_med.  Scale: f1 is nkscan-native uint16, so it is reduced
+  to 8-bit with >>8 (means R 18433 G 14396 B 9327 -> 71.5 / 55.7 / 35.9) to
+  put sv_med in the same 8-bit code units as g0's 9.5 / 9.9 / 7.2.  Port
+  sigma_v on f1: sv_med **6.24 / 4.82 / 2.05** (clip 4.68-6.87 / 3.61-5.30 /
+  1.54-2.26), while the mid-tone grain sigma (p50 of sigma_v) is 9.32 / 10.16 /
+  7.78 and p5..p95 is 0.71..16.87 / 1.00..17.99 / 1.43..14.43.  Median block
+  |F| after the LUT, four 1000x1000 crops (500,500) (2000,1500) (1400,3800)
+  (2600,2200): R 1.73 1.66 1.50 1.34 (mean 1.56), G 1.92 1.88 2.01 1.78 (1.89),
+  B 5.05 4.87 3.78 4.15 (4.46).  Reported as the flat sigma that would give
+  the same band power, the port's LUT on f1 acts like sigma = **5.6 / 4.2 /
+  1.9** - 0.60 / 0.41 / 0.24 of the frame's own mid-tone sigma.  On g0 the
+  same quantity was 9.82 / 10.79 / 7.59, i.e. 1.05 / 1.09 / 1.06 x its p50,
+  and the real DLL LUT (lutg_*) measured 8.98 / 9.92 / 9.04 (0.96 / 1.00 /
+  1.27 x p50): on g0 the clip band reproduces the DLL scale to within 10%,
+  and the port's |F| lands at 0.84 / 0.84 / 1.42 of the DLL's.  On f1 a
+  p50-sigma (DLL-like) transform would give |F| = |F_v| / p50^2 = 0.57 / 0.33
+  / 0.28, so the port's LUT is **2.7x / 5.8x / 16x too steep** - the same
+  direction in every channel, worst in the dark blue one.  Why: sv_med is a
+  histogram-weighted median, and the seascape is a much darker frame (8-bit
+  means 72 / 56 / 36 against g0's 140 / 126 / 134), so the weights pull it
+  down into the dark tones where sigma_d(v)*v*ln10 is small (sigma_v 0.7-1.4
+  at p5) while the grain the coring actually sees is unchanged (p50 the same
+  as g0's).  Verdict: **NOT VALIDATED** - the clip band was fitted on a frame
+  whose histogram sits where sigma_v is flat, and it does not transfer to a
+  darker frame; no refit was made.  The candidate fix is to key the clip band
+  on the mid-tone sigma (p50) rather than the histogram-weighted median, or
+  to port FUN_100176b0's variance table outright.
+
+- Ladder sanity on f1 (port only; there is no Nikon GEM of this frame).
+  reduce_rgb at L1 / L2 / L3, per-200x200-block band power ratios against f1
+  in 0.075-0.15 / 0.15-0.30 / 0.30-0.45 c/px, green, three crops:
+  L1 0.419 0.384 0.383 | 0.426 0.399 0.399 | 0.414 0.400 0.404;
+  L2 0.239 0.190 0.188 | 0.249 0.207 0.205 | 0.242 0.216 0.219;
+  L3 0.134 0.072 0.069 | 0.150 0.090 0.087 | 0.148 0.106 0.109.
+  Monotonic L1 > L2 > L3 in every band and channel (band 1 means 0.419 /
+  0.244 / 0.144 green), all gains positive and finite - 14% / 16% / 15% of
+  the band power survives at L3, in the same range as g0's Nikon and port
+  numbers (0.39-0.48).  Nothing anomalous.
 
 - WEAK evidence only - the 1000 dpi seascape thumbnail (frame1_thumb.tif,
   986x1489, 16-bit, frame 1 real, a different picture from frame 0) is not a

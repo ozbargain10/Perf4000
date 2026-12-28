@@ -881,10 +881,26 @@ class NKFilmWindow(Gtk.Window):
 
     def _probe_media(self):
         """Ask the scanner whether film is loaded - one slow background call
-        at most every 30 s, only while idle."""
+        at most every 30 s, only while idle.
+
+        Never while any process holds the scanner lock: cmd_status now takes
+        the lock for its whole body, so a probe during a scan is refused as
+        busy, and this check keeps the probe from even starting in that
+        window.  A probe that opened /dev/sg0 mid-pass is what ended the
+        scanner's stream early on 28 Dec (a 5959-block pass cut at 3960).
+        """
+        from . import session
+        if session.is_busy():
+            return
         self._scanner_probe_running = True
 
         def run():
+            if session.is_busy():
+                def cancel():
+                    self._scanner_probe_running = False
+                    return False
+                GLib.idle_add(cancel)
+                return
             try:
                 _rc, text = api.status(None)
             except Exception as exc:  # noqa: BLE001

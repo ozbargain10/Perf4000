@@ -817,6 +817,117 @@ def test_gem_level_zero_is_identity_and_levels_reduce_grain():
     assert residual[1] < residual[0], residual
 
 
+def _with_temp_lock(fn):
+    import os, tempfile
+    from nkfilm import session
+    real = session.LOCK_FILE
+    session.LOCK_FILE = os.path.join(tempfile.mkdtemp(), "scanner.lock")
+    try:
+        fn(session, os)
+    finally:
+        session.LOCK_FILE = real
+
+
+def test_status_probe_is_refused_while_the_lock_is_held():
+    # a scan holds the lock; a status probe (the GUI's 30 s poll) must be
+    # refused outright, not open the scanner mid-pass.  28 Dec: a probe
+    # opening /dev/sg0 in a running pass ended the stream at block 3960 of 5959.
+    import contextlib, io
+    from nkfilm import cli
+
+    def body(session, os):
+        import fcntl
+        fd = os.open(session.LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o666)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            class A:
+                device = None
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.cmd_status(A())
+            assert rc == 1, rc
+            assert "busy" in buf.getvalue(), buf.getvalue()
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+    _with_temp_lock(body)
+
+
+def test_status_probe_holds_the_lock_for_its_whole_body():
+    # the is_busy() check alone left a window: it released the lock before
+    # list_devices()/_open() took it again.  The lock must be held while the
+    # device is being queried, i.e. is_busy() sees a holder from inside.
+    import contextlib, io
+    from nkfilm import cli
+
+    def body(session, os):
+        seen = {}
+        real = session.list_devices
+
+        def fake_list(recover=True):
+            seen["busy_inside"] = session.is_busy()
+            return []
+
+        session.list_devices = fake_list
+        try:
+            class A:
+                device = None
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.cmd_status(A())
+        finally:
+            session.list_devices = real
+        assert rc == 1 and "no scanner found" in buf.getvalue(), buf.getvalue()
+        assert seen.get("busy_inside") is True, seen
+        # and the lock is released again on the way out
+        assert session.is_busy() is False
+
+    _with_temp_lock(body)
+
+
+def test_hold_lock_releases_on_error():
+    from nkfilm import session
+
+    def body(session, os):
+        try:
+            with session.hold_lock():
+                raise RuntimeError("boom")
+        except RuntimeError:
+            pass
+        assert session.is_busy() is False
+
+    _with_temp_lock(body)
+
+
+def test_gui_probe_skips_while_the_scanner_is_busy():
+    # _probe_media must not even start its api.status() call while a scan
+    # (any process) holds the scanner lock
+    import contextlib, io
+    from nkfilm import gui
+
+    def body(session, os):
+        import fcntl
+        fd = os.open(session.LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o666)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        called = []
+        real = gui.api.status
+        gui.api.status = lambda *a, **k: called.append(a) or (0, "")
+        try:
+            class Dummy:
+                _scanner_probe_running = False
+            d = Dummy()
+            gui.NKFilmWindow._probe_media(d)
+            assert called == [], "probe ran while the scanner lock was held"
+            assert d._scanner_probe_running is False
+        finally:
+            gui.api.status = real
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+    _with_temp_lock(body)
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

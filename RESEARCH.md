@@ -959,3 +959,31 @@ the clones were deleted, the facts worth keeping are here.
   SCSI sense-code triage with LS-4000 entries.
 - **lvzon/nikonscan-nef-to-pnm**: 112-line C that decodes Nikon Scan's "NEF" container
   (linear DNG-like) - only relevant if Nikon Scan output is ever parsed.
+
+## Scan truncation 2026-12-28: a second initiator (the GUI status probe), not the scanner
+
+- Every 4000 dpi pass of 28 Dec came back short (`end of stream reached` /
+  Refusal::OutOfSequence, blocks 3960 / 3124 / 2024 / 44 of 5959, metering
+  passes sometimes 1122 or 0, and after a unit power cycle 0 in every pass).
+  Not the scanner: the **nkfilm GUI** (running since 21:45 the night before)
+  polls the device every 30 s - _update_scanner_indicator -> _probe_media ->
+  api.status -> cmd_status -> _open -> list_devices / capabilities /
+  media_loaded - and `session.is_busy()` only checks the nkfilm flock, which a
+  bare `nkscan.Session` scan never takes.  A probe opened /dev/sg0 in the
+  middle of a running pass, the unit answered OutOfSequence, and the pass
+  ended at whatever block it had reached.
+- Proof: with the GUI killed (19:11), the identical frame-1 4000 dpi
+  samples=1 pass completed first time - 5959/5959 blocks, 82.3 s
+  (`gem-re/up/diag_4000_1_0.log`) - and again at 92.1 s with the nkfilm lock
+  held by `locked_scan.py` (f1.tif, 3946x5959x3 uint16).
+- Fix (nkfilm): `session.hold_lock()` context manager; `cmd_status` holds the
+  lock across its whole body (the old is_busy() check took and released the
+  lock, leaving a window before `_open`); `open_session(lock_held=True)` for
+  callers that already hold it; `_probe_media` returns early while the lock
+  is held.  Tests: test_status_probe_is_refused_while_the_lock_is_held,
+  test_status_probe_holds_the_lock_for_its_whole_body,
+  test_hold_lock_releases_on_error, test_gui_probe_skips_while_the_scanner_is_busy.
+- Also: `nkscan scan_frame` at 150 dpi returns no blocks on this unit
+  (complete False, blocks 0); 1000 dpi returns a complete pass.  And
+  scan_frame writes its rectangle into the scanner's own frame table, so a
+  cropped test scan makes the next discover_frames call return a mangled list.
