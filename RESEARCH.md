@@ -924,3 +924,38 @@ Python (diag_clean2.py next to those files).
 - The profile tables were also checked against nkscan's own comment: only LS-9000, LS-5000
   and LS-50 are in pipeline.md; LS-4000 -> LS-5000 is a guess. It does not matter for the
   mask, as above.
+
+## External sources mined, 2026-12-28 19:00 AEDT
+
+Cloned 13 public repos and read what they hold for the LS-4000 and for GEM/ROC/ICE;
+the clones were deleted, the facts worth keeping are here.
+
+- **nkscan source** (activexray/nkscan, the same crate our venv runs): `src/session/image.rs`
+  reads a refusal `OutOfSequence` on an image READ as *end of stream* ("the image is spent"),
+  which is what "the unit gave less than the pass promised" means - the unit ended the
+  pass, the host did not starve it (`starved_ms=0` in our logs). `src/session/mod.rs`
+  aborts a scan the last process left unread at Session open (`stop_stale_scan`), and
+  `wait_for_start` aborts when TEST UNIT READY returns OutOfSequence.
+  CHANGELOG has LS-4000 fixes: 0x8E record boundary, perforation framing pitch drift on
+  SA-21/SA-30 (LS-5000/LS-50), and multi-sampling with infrared's invalid byte count in
+  the truncation record.
+- **kosma/coolscan-mods**: LS-4000 **service manual** PDF (VRA53501, 24 MB), LS-4000
+  firmware dump (MBM29F400BC, 512 KB) + sector map, reflash protocol. SA-21 vs SA-30
+  hardware is one bit: pin 16 (MSW9, adapter bit 0) tied to DGND on the SA-30; the
+  6-frame limit is the adapter identity, not the scanner. Its issue #4 is the
+  "VueScan scans only 6 frames" thread - the rearmost perforation sensor (MSW19) sets
+  roll length.
+- **wtouchstone/nkcolor**: independent Nikon pipeline (no GEM - its `gem.py` is a
+  17x17 box-mean with an exp(-(r/t)^2) weight, not the DLL's coring). Useful ideas:
+  `setter-curves.json` comes from **Unicorn emulation** of DRAGNKL1's setter entry
+  points (a different technique from our Wine harness); `capture_digital_enhancement.py`
+  captures the combined ROC/GEM processor at 0x100349AE in NikonScan4.ds.
+- **openICE (a6o)** and **digital-fauxice (rohanpandula)**: independent IR dust/scratch
+  repair for the LS-5000 - the same idea as our `ice.py` (IR below clear-film level ->
+  mask -> inpaint), with their own gate parameters; no new algorithm worth taking.
+- **nikon-coolscan4-software-archaeology**: inventory of Nikon Scan 4 UI/behaviour
+  (ICE4 Advanced, ROC/GEM/DEE, colour) - documentation only.
+- **ScanStudio / scan-studio-for-coolscan**: IT8 calibration and HDR exposure notes,
+  SCSI sense-code triage with LS-4000 entries.
+- **lvzon/nikonscan-nef-to-pnm**: 112-line C that decodes Nikon Scan's "NEF" container
+  (linear DNG-like) - only relevant if Nikon Scan output is ever parsed.
