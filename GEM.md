@@ -1347,6 +1347,26 @@ record on the autofocus-drifted family, not an acceptance test.
   block magnitudes run p95 1.01, max 1.75, so this is out of range for the
   frames measured here; a brighter or coarser-grain frame could reach it.
 
+- The held-out-frame test (a second frame through Nikon Scan, GEM 0 and GEM 3)
+  is blocked, and not by the strip.  The SA-21 carrier can be moved from the
+  host - nkscan `focus_frame(frames[1])` returned `('focused', 223)` with
+  `focus_position` going 222 -> 223, and a 1000 dpi `scan_frame` of
+  `frames[1]` (6188, 0, 12147, 3946) returned a different picture, a seascape
+  (`gem-re/up/frame1_thumb.tif`, 986x1489, complete True, 65535 max), against
+  the frame-0 bedroom.  But Nikon Scan 4.0.3 re-homes the strip on Preview:
+  after the move, a Preview showed the frame-0 picture, and so did a second
+  Preview after unticking "Cache preview image for single image adapter"
+  (which really re-acquires - "Acquiring preview ... Performing Scan").  No
+  frame choice exists in the UI for this adapter: Preview Settings holds only
+  auto focus, auto exposure, multi sampling, Digital ICE and that cache
+  checkbox, and a settings file saved from the Settings menu (written to
+  AppData\Roaming\Nikon\Nikon Scan\4.0\Settings\NKN00001.set, 398418
+  bytes, not named after the chosen settings name) carries no frame index -
+  one 3946x5959 scan-area record and nothing that varies by frame.  Also
+  noted on the way: nkscan `scan_frame` at 150 dpi returns no blocks on this
+  unit (`complete False`, `blocks 0`, all-zero plane); 1000 dpi returns a
+  complete pass.
+
 ## 10. Reproducing this
 
 - Unpacked install: `unshield` on the retail ISO, `Twain_Source/DRAGNKL1.dll`.
