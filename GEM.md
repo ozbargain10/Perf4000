@@ -1367,6 +1367,25 @@ record on the autofocus-drifted family, not an acceptance test.
   unit (`complete False`, `blocks 0`, all-zero plane); 1000 dpi returns a
   complete pass.
 
+- The second frame at production resolution could not be taken on 28 Dec.
+  After the VM was stopped and the device rebound, every `scan_frame` pass
+  came back short: at 4000 dpi `complete False`, `blocks 44 / 0 / 2288 /
+  3344 / 3960` of 5959 (`f1_full*.log`), the same on frame 0 as on frame 1.
+  With `init_logging("debug")` the cause is visible: the metering passes
+  complete (`blocks=425 complete=true`), then the real pass ends at 2 082 432
+  of 8 731 000 bytes with `end of stream reached` (the unit refusing the read
+  as `OutOfSequence`) and `WARN the unit gave less than the pass promised
+  blocks=352` - the scanner itself ends the pass early.  Two `firewire_ohci`
+  reloads and one PCI unbind/bind restored the login (and, after the first,
+  6 clean frames from `discover_frames` again), but each following pass was
+  shorter still (1000 dpi frame 0: 1489 -> 440 -> 352 -> 88 blocks), so the
+  unit is degrading and needs a power cycle rather than more software retries.
+  Also a `scan_frame` fact worth knowing: the rectangle handed to
+  `scan_frame` is written into the scanner's own frame table, so a cropped
+  test scan (a 600-row rect) shows up afterwards in `discover_frames` as a
+  mangled 6-frame list (duplicated and shifted entries) until the table is
+  re-discovered cleanly.
+
 ## 10. Reproducing this
 
 - Unpacked install: `unshield` on the retail ISO, `Twain_Source/DRAGNKL1.dll`.
