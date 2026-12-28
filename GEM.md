@@ -1385,6 +1385,19 @@ record on the autofocus-drifted family, not an acceptance test.
   test scan (a 600-row rect) shows up afterwards in `discover_frames` as a
   mangled 6-frame list (duplicated and shifted entries) until the table is
   re-discovered cleanly.
+- Same failure after the 28 Dec evening power cycle and nkscan 0.24.0.  The
+  frame table came back as 6 frames (frame 1 around 6062..12021, drifting a
+  few rows between `discover_frames` calls), `media_loaded` True.  The 1000
+  dpi thumbnail of frame 1 (seascape, `f1_thumb2.tif`, 986x1489, complete
+  True, 1489 blocks) took two attempts - the first came back `complete False`
+  at 352 blocks - so a retry can succeed at 1000 dpi.  At 4000 dpi it never
+  did: three `scan_frame` attempts gave blocks 2024, 0 and 3124 of 5959
+  (`f1_4000.out`, `f1_4000.log`), and the CLI (`nkscan scan --frames 2 --dpi
+  4000`) gave blocks=0 with `the unit gave nothing for frame 1`
+  (`f1cli.out`) - every one `end of stream reached` / OutOfSequence, the
+  unit ending the pass itself.  No `f1.tif` exists; the held-out 4000 dpi
+  acceptance therefore remains **inconclusive** (blocked on the device, not
+  on the analysis).
 
 - WEAK evidence only - the 1000 dpi seascape thumbnail (frame1_thumb.tif,
   986x1489, 16-bit, frame 1 real, a different picture from frame 0) is not a
