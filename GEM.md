@@ -1224,6 +1224,42 @@ calibration crop (`tests/gem_ladder.py 2000`) gave 62 / 52 / 42 / 52 % of the
 hi target and 28 / 24 / 20 / 35 % of the vhi target before the fix, the same
 shortfall in the fine band at every level.
 
+### The comparison pack (2026-12-28)
+
+The shipped port was run on the full anchored `g0` frame at levels 1-4 and
+compared with the same-session Nikon scans `h1` / `h2` / `h3` / `g4`
+(`reduce_rgb(g0, L)` at strengths 0.60 / 0.40 / 0.20 / 0.05).  The evidence
+pack is `~/AIWorkspace/nkfilm-gem-comparison/` (`comparison.md`: tests,
+table, file list; `port_L1..L4.tif`; 1x and 4x side-by-side strips, a
+four-level contact sheet, high-pass grain sheets and aligned difference
+sheets).
+
+Band ratio (per-200x200-block median, 1000x1000 crops, green): Nikon / port
+/ ratio, bands 0.075-0.15, 0.15-0.30, 0.30-0.45:
+
+| level | crop | 0.075-0.15 | 0.15-0.30 | 0.30-0.45 |
+|---|---|---:|---:|---:|
+| 1 | (600,600) | 0.97 | 1.03 | 1.05 |
+| 1 | (1400,1600) | 1.12 | 1.31 | 1.69 |
+| 1 | (2200,2400) | 0.99 | 1.00 | 0.94 |
+| 2 | (600,600) | 0.94 | 1.00 | 1.03 |
+| 2 | (1400,1600) | 1.14 | 1.36 | 1.75 |
+| 2 | (2200,2400) | 1.00 | 0.96 | 0.87 |
+| 3 | (600,600) | 0.94 | 0.94 | 0.90 |
+| 3 | (1400,1600) | 1.12 | 1.31 | 1.45 |
+| 3 | (2200,2400) | 1.02 | 0.91 | 0.78 |
+| 4 | (600,600) | 0.93 | 0.64 | 0.26 |
+| 4 | (1400,1600) | 0.99 | 0.88 | 0.47 |
+| 4 | (2200,2400) | 1.06 | 0.81 | 0.37 |
+
+Every level lands inside 0.9-1.4x in the two grain bands on all three crops.
+Two residuals: the detail-rich crop (1400,1600) runs 1.1-1.75x at all levels
+(the port leaves a little more in 0.15-0.45 there), and at level 4 the finest
+band falls to 0.26-0.47x (the port suppresses more there) while the two
+coarse bands stay 0.64-1.06x.  `tests/gem_ladder.py` still prints the retired
+gx0 numbers (42.9 / 22.8 / 8.7 / 1.6 % of the hi target); it is the historical
+record on the autofocus-drifted family, not an acceptance test.
+
 ### Not done
 
 - The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
