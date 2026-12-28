@@ -11,7 +11,8 @@ Two front ends over one engine:
 - `python -m nkfilm gui` or `./filmgui` – the GTK 3 desktop app (same engine through
   `nkfilm.api`).
 - `./filmcli.py <command>` – alias for the CLI.
-- `./bin/nkscan` – the scanner driver CLI (`nkscan`, bundled in the venv).
+- `./bin/nkscan` – the nkscan 0.24.1 static CLI, for ad-hoc protocol checks; the venv's
+  Python `nkscan` library is the same version.
 
 `vuescan_frame_align.py` is a separate one-off helper: measure where a 35mm frame sits
 inside a VueScan preview TIFF, and print the VueScan `Input | Frame offset` that would
@@ -206,7 +207,7 @@ Both checks follow the design and thresholds of [coolscanpy](https://github.com/
 
 Not implemented, because the library does not expose it: coolscanpy keeps the 285 dpi
 meter raster the scanner captures during auto-exposure as `Frame.meter_rgbi`, as evidence
-and as the prepass for the ICE comparison. `nkscan` 0.21.1 `meter_frame()` returns only
+and as the prepass for the ICE comparison. `nkscan` 0.24.1 `meter_frame()` returns only
 the exposure numbers, so there is no raster to keep here.
 
 Capture-side noise reduction is multi-pass averaging (`--passes 4`), same as coolscanpy and
