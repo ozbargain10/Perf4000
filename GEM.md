@@ -1398,6 +1398,17 @@ record on the autofocus-drifted family, not an acceptance test.
   unit ending the pass itself.  No `f1.tif` exists; the held-out 4000 dpi
   acceptance therefore remains **inconclusive** (blocked on the device, not
   on the analysis).
+- samples=4 did not rescue it either (`f1_s4.out`, `f1_s4.log`): frame 1,
+  4000 dpi, samples=4 gave blocks 0 of 5959 in both the metering pass and the
+  real pass (the metering pass had completed at samples=1 an hour earlier, so
+  the unit had degraded further), `stopping the scan remaining=564341136`.
+  samples=2 likewise blocks 0 (`f1_s2.out`).  A 1800-line sub-rectangle at
+  samples=4 gave blocks 0 in 25 s, and by then `discover_frames` was returning
+  a mangled table (frames[1] duplicated as frame 0) and afterwards refused
+  with `no frames were measured, so there is no table to send`.  The truncated
+  samples=1 file (3946x5959 uint16, 44 blocks) was renamed
+  `f1_truncated_s1_3946x5959.tif` so nothing mistakes it for a frame.  A unit
+  power cycle is needed before any further attempt.
 
 - WEAK evidence only - the 1000 dpi seascape thumbnail (frame1_thumb.tif,
   986x1489, 16-bit, frame 1 real, a different picture from frame 0) is not a
