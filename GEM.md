@@ -1296,6 +1296,29 @@ record on the autofocus-drifted family, not an acceptance test.
   1.12/1.31/1.45, 1.02/0.91/0.78.  The clip band is a fit to the DLL's flat
   table, not its exact curve; the residual is the shape within +-30 %.
 
+- The GEM 4 residual is not the VST LUT and not the clip band.  On the
+  comparison pack's metric (per-200x200-block median band ratios vs g0, green,
+  three 1000x1000 crops, bands 0.075-0.15 / 0.15-0.30 / 0.30-0.45) the
+  port/Nikon ratio at GEM 4 is 0.93/0.64/0.26, 0.99/0.88/0.47, 1.06/0.81/0.37
+  - the finest band is 2-4x too suppressed while the coarse bands are inside
+  the 0.75-1.63x window that GEM 3 meets.  Six clip bands swept at full frame
+  (`gem-re/up/l4_clip.log`) leave the finest band at 0.14-0.51 in every case
+  ([0.75,1.10] 0.26/0.47/0.37; [0.85,1.15] 0.24/0.44/0.33; [1.00,1.00]
+  0.31/0.51/0.34; [0.50,1.50] 0.15/0.39/0.40; [0.60,1.40] 0.17/0.39/0.36;
+  [0.40,1.80] 0.14/0.37/0.51), and the same bands leave GEM 3 inside the window
+  (0.56-1.59).  Fed the DLL's own input LUT (`lutg_*.bin`) GEM 4 still gives
+  0.31/0.54/0.39 in the finest band (`l4_dll.log`), so a perfect LUT does not
+  close it either.  The residual is in the low-strength path: GEM 4 is
+  `LEVEL_STRENGTH[4] = 0.05`, below `CORING_STRENGTH_KNEE = 0.1`, where
+  `coring_ab` blends `a` from 0.125 up to 0.36 (a = 0.2425 at 0.05, p3 mean
+  0.332 against 0.50 at GEM 3).  Removing the knee (a = 0.36) moves the finest
+  band only to 0.46/0.64/0.57 and overshoots the coarse band to 1.30-1.67
+  (`l4_a.py`), so it is not a single wrong scalar.  The coring formula was
+  verified against the DLL at strengths 0.20 and 0.60 only; a capture at 0.05
+  on blocks of full-frame magnitude (~0.5-3, not the 0.2-0.5 of the quiet
+  captures) is the test that would separate a transcription error in the
+  low-strength branch from a post-coring stage.  Not done.
+
 ## 10. Reproducing this
 
 - Unpacked install: `unshield` on the retail ISO, `Twain_Source/DRAGNKL1.dll`.
