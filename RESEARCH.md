@@ -987,3 +987,37 @@ the clones were deleted, the facts worth keeping are here.
   (complete False, blocks 0); 1000 dpi returns a complete pass.  And
   scan_frame writes its rectangle into the scanner's own frame table, so a
   cropped test scan makes the next discover_frames call return a mangled list.
+
+## Mac Nikon Scan 4 recovered 2026-12-28 19:43
+
+- The archive.org ISO `nikon-scan-403` (same file as `gem-re/NikonScan403.iso`)
+  is a hybrid: ISO9660 Windows 4.0.3 plus a classic HFS Mac 4.0.2 volume in
+  the tail at 153,372,160.  Mounted the HFS volume with the linux `hfs`
+  module and unpacked its EN 'Nikon Scan Installer' (a VISE archive) with the
+  python installer-vise extractor: 683 files, 69.8 MB, in
+  `~/AIWorkspace/nikonscan-mac/mac_extracted/files/`.  Includes DRAGNKL1
+  (PPC PEF, 707,280 B), DRAGNKL1 Classic, Nikon Scan 4 / 4 PI, ICENKNX2,
+  ICENKNL1, DICE.shl, LS4000 Module; the Mac DRAGNKL1 strings show the same
+  stage programs as the Windows DLL.  A PPC build of the same source read by
+  Ghidra 11.3.2 (PEF) is a lever for ROC, not for GEM (the coring is already
+  exact against the Windows DLL); ROC setup notes are in
+  `~/AIWorkspace/roc-re/ROC.md`.
+
+## GEM sigma clip: p50 key tried, not shipped (2026-12-28 20:30 AEDT)
+
+- The f1 (seascape, 4000 dpi) acceptance failed because `_vst_lut` keys its
+  sigma_v clip band on the histogram-weighted median, which collapses on a
+  dark frame: f1 sv_med 6.24/4.82/2.05 against p50 of sigma_v 9.32/10.16/7.78
+  (8-bit units, f1 reduced >>8), whereas the DLL's own table is flat 6.6-10.3.
+  On g0 the two keys are the same number (sv_med 9.53/9.94/7.19, p50
+  9.35/9.93/7.13), which is why the band was never challenged.
+- Tested on g0 and f1 (median block |F|, mean over 3 crops g0 / 4 crops f1):
+  ship 1.765/1.534/2.774 (g0) and 1.556/1.895/4.463 (f1); p50_band
+  [0.75,1.10]x p50 1.803/1.536/2.809 and 1.001/0.587/0.491; p50_flat
+  1.787/1.519/2.741 and 0.567/0.330/0.276; dll_flat9 (control, sigma 9.0)
+  1.930/1.848/1.719 and 0.608/0.421/0.206.
+- g0 GEM 3 port/Nikon ladder stays in 0.75-1.63 for p50_band (G 0.94..1.46,
+  within 0.01 of shipped), but its f1 |F| is still 1.65x/1.39x/2.38x the DLL
+  line; p50_flat matches f1 but its g0 ladder falls out (G 0.67..1.60, B up
+  to 2.53); dll_flat9 reaches 0.74..1.72 on G.  No candidate passes both
+  gates -> clip band kept as shipped, no tuning.  Script: gem-re/up/sweep_p50.py.

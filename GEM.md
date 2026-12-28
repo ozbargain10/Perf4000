@@ -1296,6 +1296,15 @@ record on the autofocus-drifted family, not an acceptance test.
   1.12/1.31/1.45, 1.02/0.91/0.78.  The clip band is a fit to the DLL's flat
   table, not its exact curve; the residual is the shape within +-30 %.
 
+- The exact `FUN_100176b0` noise(v) curve is not ported - the clip band is
+  only a fit to its flat shape.  The DLL reads a 256-entry per-channel table
+  at 0x10327860 (linear interpolation over a clamped v, ctx+0x44 / ctx+0x48);
+  sigma_v recovered from its LUT (lutg_*) is flat 6.6-10.3 codes over
+  v=32..224.  The table itself was never dumped or decompiled to a curve.
+  The p50-keyed alternative tried on 2026-12-28 did not replace the clip at
+  the shipped tolerance (see the p50 bullet below), so this is the item that
+  would settle a dark frame like f1.
+
 - The GEM 4 residual is not the VST LUT and not the clip band.  On the
   comparison pack's metric (per-200x200-block median band ratios vs g0, green,
   three 1000x1000 crops, bands 0.075-0.15 / 0.15-0.30 / 0.30-0.45) the
@@ -1348,7 +1357,7 @@ record on the autofocus-drifted family, not an acceptance test.
   frames measured here; a brighter or coarser-grain frame could reach it.
 
 - The held-out-frame test (a second frame through Nikon Scan, GEM 0 and GEM 3)
-  is blocked, and not by the strip.  The SA-21 carrier can be moved from the
+  is closed on the Nikon Scan side, and not because of the strip.  The SA-21 carrier can be moved from the
   host - nkscan `focus_frame(frames[1])` returned `('focused', 223)` with
   `focus_position` going 222 -> 223, and a 1000 dpi `scan_frame` of
   `frames[1]` (6188, 0, 12147, 3946) returned a different picture, a seascape
@@ -1417,6 +1426,57 @@ record on the autofocus-drifted family, not an acceptance test.
   darker frame; no refit was made.  The candidate fix is to key the clip band
   on the mid-tone sigma (p50) rather than the histogram-weighted median, or
   to port FUN_100176b0's variance table outright.
+
+- The p50-keyed clip candidates were tested on both frames (2026-12-28
+  20:30 AEDT) and NONE ships; the clip band stays [0.75, 1.10] x sv_med.
+  Candidates are the clip keyed on the unweighted p50 of sigma_v instead of
+  the histogram-weighted median, with the DLL's own flat table (sigma 9.0 at
+  every v, the shape recovered from lutg_*) as the control/reference.
+  Median block |F| (mean of the crops: 3 on g0, 4 on f1):
+
+  g0 (sv_med 9.53 / 9.94 / 7.19, p50 9.35 / 9.93 / 7.13 - almost equal, so
+  a p50 key barely moves this frame):
+
+  | variant | R | G | B |
+  |---|---|---|---|
+  | ship: [0.75,1.10] x sv_med | 1.765 | 1.534 | 2.774 |
+  | p50_band: [0.75,1.10] x p50 | 1.803 | 1.536 | 2.809 |
+  | p50_flat: [1.0,1.0] x p50 | 1.787 | 1.519 | 2.741 |
+  | dll_flat9: 9.0 everywhere | 1.930 | 1.848 | 1.719 |
+
+  f1 (sv_med 6.24 / 4.82 / 2.05, p50 9.32 / 10.16 / 7.78):
+
+  | variant | R | G | B |
+  |---|---|---|---|
+  | ship | 1.556 | 1.895 | 4.463 |
+  | p50_band | 1.001 | 0.587 | 0.491 |
+  | p50_flat | 0.567 | 0.330 | 0.276 |
+  | dll_flat9 | 0.608 | 0.421 | 0.206 |
+
+  (a tighter band, [0.90,1.10] x p50, gave f1 0.699 / 0.408 / 0.341.)
+
+  g0 GEM 3 port/Nikon band ratios, 3 crops x 3 bands, min..max per channel
+  (shipped, in full: G 0.94 0.94 0.90 | 1.12 1.31 1.45 | 1.02 0.91 0.78):
+
+  | variant | R | G | B |
+  |---|---|---|---|
+  | ship | 0.64..1.39 | 0.78..1.46 | 1.18..2.25 |
+  | p50_band | 0.66..1.41 | 0.78..1.46 | 1.20..2.28 |
+  | [0.90,1.10] x p50 | 0.55..1.37 | 0.70..1.43 | 1.09..2.24 |
+  | p50_flat | 0.54..1.45 | 0.67..1.60 | 1.16..2.53 |
+  | dll_flat9 | 0.56..1.54 | 0.74..1.72 | 0.84..1.81 |
+
+  Gate: g0's ladder must stay inside 0.75-1.63 x Nikon AND f1's |F| must
+  reach the DLL-like range (within ~1.3x of the dll_flat9 line).  p50_band
+  holds g0 (G within 0.01 of shipped) but f1 still lands at 1.65x / 1.39x /
+  2.38x of the DLL; p50_flat matches f1 (0.93x / 0.78x / 1.34x) but its g0
+  ladder falls out (G 0.67 and 1.60 in the G channel, B to 2.53); dll_flat9
+  matches f1 by construction, its g0 G reaches 0.74 and 1.72, and a hard 9.0
+  has no frame dependence at all.  No candidate passes both gates, so
+  nothing was shipped and no further tuning was done.  The finding stands:
+  the failure is the histogram-weighted median as the key on a dark frame,
+  not the width of the band; the principled fix is to port FUN_100176b0's
+  variance table outright.
 
 - Ladder sanity on f1 (port only; there is no Nikon GEM of this frame).
   reduce_rgb at L1 / L2 / L3, per-200x200-block band power ratios against f1
