@@ -1386,6 +1386,31 @@ record on the autofocus-drifted family, not an acceptance test.
   mangled 6-frame list (duplicated and shifted entries) until the table is
   re-discovered cleanly.
 
+- WEAK evidence only - the 1000 dpi seascape thumbnail (frame1_thumb.tif,
+  986x1489, 16-bit, frame 1 real, a different picture from frame 0) is not a
+  GEM acceptance and not the 4000 dpi operating point: it is only a check
+  that the shipped sigma clip band [0.75, 1.10] x sv_med is not wildly wrong
+  on a second frame.  Per channel on the thumbnail the port's sigma_v
+  distribution is sv_med 1152 / 745 / 356 codes (16-bit; 4.5 / 2.9 / 1.4 in
+  8-bit codes, against g0's 9.5 / 9.9 / 7.2) with p5..p95 319..5054 /
+  420..4534 / 291..4501, so the clip binds hard (band = 864-1267, 559-820,
+  267-392).  The median block |F| of the LUT-transformed plane: port with the
+  shipped clip 0.0084 / 0.0139 / 0.0307; the flat variant
+  (VST_SIGMA_MIN=VST_SIGMA_MAX=1.0) 0.0079 / 0.0115 / 0.0239 (clip/flat
+  1.07 / 1.21 / 1.28); a DLL-style flat reference whose sigma_v is measured
+  straight from the image noise (3x3-median residual, 629 / 563 / 486 codes,
+  the same ratio 1.61-1.68 to the port's sv_med that g0 shows) gives
+  0.0264 / 0.0201 / 0.0128, i.e. the port lands at 0.32 / 0.69 / 2.40 of it.
+  Reading: same order of magnitude, not 15% - the clip band is not a wild
+  miss on a second frame, but nor is it validated; the channel spread
+  (R low, B high) is what to watch on a proper 4000 dpi frame.
+- Flat-sigma variant on g0, full frame, GEM 3
+  (VST_SIGMA_MIN=VST_SIGMA_MAX=1.0, port_L3_flat.tif): port/Nikon band
+  ratios 1.07 1.08 1.03 | 1.16 1.38 1.59 | 0.90 0.77 0.67 against the
+  shipped clip's 0.94 0.94 0.90 | 1.12 1.31 1.45 | 1.02 0.91 0.78.  RMS
+  deviation from 1 is 0.28 flat vs 0.21 shipped, so the flat version is
+  slightly worse on g0 and is NOT shipped - the clip band stays.
+
 ## 10. Reproducing this
 
 - Unpacked install: `unshield` on the retail ISO, `Twain_Source/DRAGNKL1.dll`.
