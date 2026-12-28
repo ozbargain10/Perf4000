@@ -1313,11 +1313,39 @@ record on the autofocus-drifted family, not an acceptance test.
   `coring_ab` blends `a` from 0.125 up to 0.36 (a = 0.2425 at 0.05, p3 mean
   0.332 against 0.50 at GEM 3).  Removing the knee (a = 0.36) moves the finest
   band only to 0.46/0.64/0.57 and overshoots the coarse band to 1.30-1.67
-  (`l4_a.py`), so it is not a single wrong scalar.  The coring formula was
-  verified against the DLL at strengths 0.20 and 0.60 only; a capture at 0.05
-  on blocks of full-frame magnitude (~0.5-3, not the 0.2-0.5 of the quiet
-  captures) is the test that would separate a transcription error in the
-  low-strength branch from a post-coring stage.  Not done.
+  (`l4_a.py`), so it is not a single wrong scalar.  The low-strength coring
+  itself was then verified against the DLL: probe103 (FUN_100136a0 direct, real
+  Hermitian inputs) agrees with `dll_gem_coring` to 0.005-0.020 mean abs gain
+  at strengths 0.05 / 0.20 / 0.60 for block magnitudes 0.2 / 0.44 / 1.0
+  (the divergence starts at magnitude 3.2: 0.103 / 0.118 / 0.059), so the
+  low-strength branch is not a transcription slip for any block g0 contains.
+  That leaves the strength map, and a full-frame sweep of `LEVEL_STRENGTH[4]`
+  rules it out too - no single strength puts all three bands inside the
+  window (`l4_sw.log`, `l4_sw_up.log`, ratio rows as above):
+
+  | s | (600,600) | (1400,1600) | (2200,2400) |
+  |---|---|---|---|
+  | 0.01 | 0.37 0.22 0.08 | 0.72 0.56 0.32 | 0.65 0.40 0.18 |
+  | 0.02 | 0.49 0.32 0.12 | 0.78 0.63 0.35 | 0.74 0.49 0.22 |
+  | 0.03 | 0.63 0.42 0.17 | 0.85 0.71 0.38 | 0.84 0.58 0.26 |
+  | 0.04 | 0.78 0.53 0.21 | 0.91 0.79 0.42 | 0.94 0.69 0.31 |
+  | **0.05** | **0.93 0.64 0.26** | **0.99 0.88 0.47** | **1.06 0.81 0.37** |
+  | 0.07 | 1.25 0.92 0.38 | 1.14 1.08 0.57 | 1.29 1.07 0.49 |
+  | 0.10 | 1.76 1.43 0.59 | 1.34 1.41 0.75 | 1.66 1.55 0.71 |
+  | 0.15 | 1.85 1.63 0.75 | 1.38 1.54 0.89 | 1.73 1.72 0.87 |
+
+  Lowering the strength makes the finest band worse (0.26 -> 0.08 at s=0.01);
+  raising it lifts the finest band only by overshooting the coarse band
+  (1.76 at s=0.10).  No value of s reproduces Nikon's GEM 4 shape, so the
+  residual is outside the coring's strength map - a level-dependent or
+  post-coring stage in Nikon Scan, or the DLL's own s->residue map at the very
+  bottom.  Not done.
+
+- Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
+  real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
+  block magnitudes 0.2-1.0, but diverges at magnitude 3.2 (0.059-0.118).  g0's
+  block magnitudes run p95 1.01, max 1.75, so this is out of range for the
+  frames measured here; a brighter or coarser-grain frame could reach it.
 
 ## 10. Reproducing this
 
