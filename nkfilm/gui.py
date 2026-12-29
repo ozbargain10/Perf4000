@@ -62,6 +62,146 @@ button.nk-stop-now:disabled {
 """
 
 
+
+# The window theme: flat surfaces, soft 1px borders, rounded corners.  One
+# screen-wide provider applied in main(); it changes only the look - no widget
+# is added, moved or resized by it.
+APP_CSS = b"""
+window, .background {
+    background-color: #eceff3;
+    color: #1d2127;
+}
+button {
+    background-image: none;
+    background-color: #ffffff;
+    border: 1px solid #d3d8df;
+    border-radius: 6px;
+    box-shadow: none;
+    text-shadow: none;
+    padding: 4px 10px;
+    color: #1d2127;
+}
+button:hover {
+    background-image: none;
+    background-color: #eef1f5;
+    border-color: #c2c9d3;
+}
+button:active, button:checked {
+    background-image: none;
+    background-color: #e2e7ef;
+    border-color: #b6bec9;
+    box-shadow: none;
+}
+button:disabled {
+    background-image: none;
+    background-color: #f1f2f5;
+    border-color: #e0e3e8;
+    color: #9aa1ac;
+}
+button:focus {
+    box-shadow: none;
+    outline-color: rgba(59,130,246,0.35);
+}
+entry {
+    background-image: none;
+    background-color: #f4f6f9;
+    border: 1px solid #dfe3e9;
+    border-radius: 6px;
+    box-shadow: none;
+    color: #1d2127;
+}
+entry:focus {
+    background-color: #ffffff;
+    border-color: #7ba6f5;
+    box-shadow: none;
+}
+spinbutton entry {
+    border-radius: 6px 0 0 6px;
+}
+spinbutton button {
+    border-radius: 0;
+    padding: 2px 6px;
+}
+combobox button {
+    background-color: #f4f6f9;
+    border: 1px solid #dfe3e9;
+    padding: 3px 8px;
+}
+combobox button:hover {
+    background-color: #ffffff;
+}
+frame {
+    background-color: #ffffff;
+    border-radius: 8px;
+}
+frame > border {
+    border: 1px solid #e1e5ea;
+    border-radius: 8px;
+    background-color: #ffffff;
+}
+frame > label {
+    color: #5c6672;
+    font-weight: 600;
+}
+listbox {
+    background-color: #ffffff;
+}
+listbox row {
+    border-radius: 5px;
+    padding: 1px 2px;
+}
+listbox row:selected {
+    background-color: #e6eefc;
+}
+textview {
+    background-color: #fbfcfd;
+    color: #2b3138;
+}
+textview text {
+    background-color: #fbfcfd;
+    color: #2b3138;
+}
+progressbar trough {
+    background-color: #e3e7ed;
+    border: none;
+    border-radius: 4px;
+    min-height: 6px;
+}
+progressbar progress {
+    background-image: none;
+    background-color: #3b82f6;
+    border-radius: 4px;
+    min-height: 6px;
+}
+scrollbar slider {
+    background-color: #c5cbd5;
+    border-radius: 4px;
+    min-width: 8px;
+    min-height: 8px;
+}
+checkbutton check:checked {
+    background-image: none;
+    background-color: #3b82f6;
+    border-color: #3b82f6;
+}
+"""
+
+
+def _style_app():
+    """Apply APP_CSS to the screen; returns the provider (kept alive)."""
+    try:
+        screen = Gdk.Screen.get_default()
+        if screen is None:
+            return None
+        prov = Gtk.CssProvider()
+        prov.load_from_data(APP_CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            screen, prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        return prov
+    except Exception:  # noqa: BLE001  (a theme must never stop the app)
+        return None
+
+
 def _style_stop_now(btn):
     """Pink Stop now button: class + widget-level CSS (no screen-wide provider)."""
     ctx = btn.get_style_context()
@@ -2242,6 +2382,7 @@ def main(argv=None):
         else:
             rest.append(a)
     app = NKFilmApp(plan_path)
+    _APP_CSS = _style_app()   # noqa: F841  (provider must outlive main)
     try:
         Gtk.Window.set_default_icon_name("nkfilm")
     except Exception:  # noqa: BLE001

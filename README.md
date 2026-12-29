@@ -5,6 +5,11 @@ status: live – the Nikon LS-4000 scanner app (nkfilm-gui) and vuescan_frame_al
 Drive a Nikon Coolscan LS-4000 ED over FireWire, find the frames on a strip, scan them to
 16-bit TIFF (or DNG), and hand the frames to a negative converter (NegPy, Negative Lab Pro).
 
+![nkfilm GUI](docs/screenshot.png)
+
+*The desktop app on a simulated strip (`NKFILM_FAKE=1`): preview with the six frames found,
+frame offsets, log, and the settings column.*
+
 Two front ends over one engine:
 
 - `python -m nkfilm <command>` – the CLI (all commands below).
@@ -24,10 +29,15 @@ Everything runs from this folder against its venv (Python 3.13, `nkscan`, `tifff
 `imagecodecs`, `numpy`, `scipy`, `Pillow`, GTK 3 via PyGObject):
 
 ```sh
-cd ~/AIWorkspace/nkscan-film
+cd ~/AIWorkspace/PROJECTS/Coolscan/nkscan-film
 ./venv/bin/python -m nkfilm status
 ./filmgui                       # or: ./venv/bin/python -m nkfilm gui
 ```
+
+Releases carry the built package as `nkfilm_<ver>_amd64.deb` (built on **Debian 13
+Trixie**, amd64; written for the **LS-4000 over FireWire**): `sudo apt install
+./nkfilm_<ver>_amd64.deb`. The package bundles the nkscan extension for the system
+python, so the CLI and GUI run without the venv.
 
 Debian package (CLI + GUI; bundles the nkscan extension and imagecodecs into `/usr/lib/nkfilm`, so the system python can write zstd and jxl TIFFs):
 

@@ -38,11 +38,13 @@ Priority: optional
 Architecture: $ARCH
 Depends: python3 (>= 3.13), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, python3-numpy, python3-scipy, python3-pil, python3-tifffile
 Maintainer: Dylan <dylan@m90q.local>
+Homepage: https://github.com/ozbargain10/nkfilm
 Description: Nikon Coolscan LS-4000 ED scanner control
- nkfilm drives a Nikon Super Coolscan 4000 ED (LS-4000) on FireWire from
+ nkfilm drives a Nikon Super Coolscan 4000 ED (LS-4000) over FireWire from
  the command line and a GTK 3 desktop application: strip preview, per-frame
- feed offsets, 4000 dpi 16-bit RGB TIFF with the infrared plane, an ICE-style
- dust clean, and an HTTP API for clients on other machines.
+ feed offsets, 4000 dpi 16-bit RGB TIFF with the infrared plane, a dust
+ clean, and an HTTP API for clients on other machines.
+ Built on Debian 13 (Trixie), amd64; written for the LS-4000 over FireWire.
 EOF
 
 cat > "$STAGE/usr/bin/nkfilm" <<'EOF'
