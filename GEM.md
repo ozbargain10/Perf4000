@@ -1616,6 +1616,33 @@ Diagnosis (host only, the two TIFFs):
   by the old fuse() and are stale; they need a re-scan (--hdr 1.0) to be
   regenerated.  Not re-scanned here (scanner not on this task).
 
+### GUI status probe vs a running scan: verified live (2026-12-29 16:25-16:30 AEDT)
+
+Host only, scanner on firewire_ohci (/dev/sg0, film loaded), X display :20.
+Driver: `tests/item4_gui_lock_live.py` (real NKFilmWindow, same 500 ms tick
+and same 30 s `_probe_media` timer as ./filmgui; it loads a plan into
+/tmp/item4plan, runs the GUI's own Preview, then its own Scan for frame 2 at
+4000 dpi).
+
+- Preview: 6 frames found, plan rewritten in /tmp/item4plan.
+- Scan: start 16:25:55, "scanning frame 2 rect (6202,0,12161,3946)", SCAN
+  COMPLETE 16:28:18 = **143 s**, well past the 30 s probe window.
+- Probe activity in the log: last probe before the scan 16:25:28, and the
+  next one only at 16:28:19, after the scan completed.  During the 143 s scan
+  the due probe (16:25:58, 3 s in) did not start at all - the tick's busy
+  check and session.is_busy() both hold.
+- Output: `~/Pictures/item4lock/item4lock_s1_f02.json` -> complete **True**,
+  cols **5959**, rows 3946, dpi 4000 (89616238 B .tif, 38362027 B _IR.tif).
+  No abort, the frame is the full 5959-block pass.
+- The other half: with a second process holding the scanner lock
+  (flock on /tmp/nkfilm-scanner.lock), `session.is_busy()` is True and the
+  GUI's `_probe_media()` made **0** api.status calls and left
+  `_scanner_probe_running` False (`/tmp/probe_skip_check.py`, output quoted in
+  the chat; same behaviour as the unit test
+  test_probe_media_skips_when_lock_held).
+- After the checks the GUI and both helper processes were stopped: no nkfilm
+  or GUI process is left running.
+
 ## 10. Reproducing this
 
 - Unpacked install: `unshield` on the retail ISO, `Twain_Source/DRAGNKL1.dll`.
