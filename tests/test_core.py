@@ -4,6 +4,7 @@ Run:  venv/bin/python tests/test_core.py
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -1411,36 +1412,40 @@ def test_gui_sensitivity_follows_scanner_and_writer_state():
     def state(rec):
         win._update_sensitivity(rec)
         return (all(w.get_sensitive() for w in actions),
-                win.btn_stop.get_sensitive(), win.btn_eject.get_sensitive(),
+                win.btn_stop.get_sensitive(), win.btn_stop_now.get_sensitive(),
+                win.btn_eject.get_sensitive(),
                 all(w.get_sensitive() for w in settings))
+
+    # Stop now is the red one (GTK destructive-action)
+    assert win.btn_stop_now.get_style_context().has_class("destructive-action")
 
     # idle, film loaded: everything usable, nothing to stop
     win.busy = False
     win._scanner_media = True
     assert win._device_present() is not None
-    assert state(None) == (True, False, True, True)
+    assert state(None) == (True, False, False, True, True)
     # nothing to eject (no film): Eject is greyed out
     win._scanner_media = False
-    assert state(None)[2] is False
+    assert state(None)[3] is False
     win._scanner_media = True
-    # scanner mid-frame: actions, settings and Eject all off, Stop on
+    # scanner mid-frame: actions, settings and Eject all off; both stops on
     scanning = dict(op="scan", phase="scanning", frame=2, frames_total=4,
                     frames_done=1, percent=25)
-    assert state(scanning) == (False, True, False, False)
+    assert state(scanning) == (False, True, True, False, False)
     # last frame captured, writer still saving: Eject comes back, the rest stays off
     saving = dict(op="scan", phase="saving", frames_total=4, frames_done=4, percent=100,
                   writer=dict(step="encode", frame=4, frames_total=4, percent=91))
-    assert state(saving) == (False, False, True, False)
+    assert state(saving) == (False, False, False, True, False)
     # writer-only record (scan part gone): the same
     writer_only = dict(writer=dict(step="hash", frame=4, frames_total=4, percent=100))
-    assert state(writer_only) == (True, False, True, True)
+    assert state(writer_only) == (True, False, False, True, True)
     # a job of this window owns the busy flag: everything off, Eject only when idle
     win.busy = True
-    assert state(None)[:4] == (False, False, True, False)
+    assert state(None)[:5] == (False, False, False, True, False)
     win.busy = False
     # back to idle: everything re-enabled
     win._scanner_media = True
-    assert state(None) == (True, False, True, True)
+    assert state(None) == (True, False, False, True, True)
     # the save bar shows only while the writer has something to say
     win._tick_progress()
     assert not win.progress_save.get_visible()
@@ -1482,6 +1487,109 @@ def test_gui_window_refuses_to_close_while_saving():
         prog.DEFAULT_PATH = old
         prog.clear(p)
     win.destroy()
+
+
+def test_stop_now_callback_returns_false_after_cancel():
+    """Stop now: the progress callback returns False once a cancel is asked
+    for, True otherwise - that is nkscan's designed mid-pass cancel."""
+    from nkfilm import cli as cli_mod, safety
+    old_file = safety.CANCEL_FILE
+    old_stop = safety.STOP_FILE
+    d = Path(tempfile.mkdtemp())
+    try:
+        safety.CANCEL_FILE = d / "cancel"
+        safety.STOP_FILE = d / "stop"
+        safety.clear_cancel()
+        cb = cli_mod._progress_cb("scan", 1, 2, 0)
+        assert cb("scan", 0, 10, 100) is True
+        # Stop after frame is a different flag: it must NOT cancel the pass
+        safety.request_stop()
+        assert cb("scan", 0, 20, 100) is True
+        safety.clear_stop()
+        # Stop now: in-process flag
+        safety.request_cancel()
+        assert safety.CANCEL_FILE.is_file() and safety.CANCEL_FILE.read_text() == "now"
+        assert cb("scan", 0, 30, 100) is False
+        assert cb("scan", 0, 40, 100) is False
+        # a new operation clears it
+        safety.clear_cancel()
+        assert cb("scan", 0, 50, 100) is True
+        # the file alone (a CLI scan stopped from a terminal) is enough
+        safety.CANCEL_FILE.write_text("now")
+        assert cb("scan", 0, 60, 100) is False
+        safety.clear_cancel()
+    finally:
+        safety.CANCEL_FILE = old_file
+        safety.STOP_FILE = old_stop
+        safety.reset()
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_stop_now_discards_the_frame_and_the_writer_still_saves():
+    """A cancelled pass raises ScanCancelled: the frame in the scanner is
+    discarded, no error, and the frame already queued is still cleaned, encoded
+    and written - the writer is never touched by Stop now."""
+    from nkfilm import cli, fake, safety, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    real_scan = fake.Session.scan_frame
+    calls = {"n": 0}
+
+    def scan_frame(self, *a, **k):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            safety.request_cancel()          # Stop now pressed during frame 2
+        return real_scan(self, *a, **k)
+
+    d = Path(tempfile.mkdtemp())
+    try:
+        fake.Session.scan_frame = scan_frame
+        cli.main(["preview", "--out", str(d), "--thumbnail"])
+        assert cli.main(["measure", "--plan", str(d / "plan.json"), "--dpi", "250"]) == 0
+        calls["n"] = 0
+        rc = cli.main(["scan", "--plan", str(d / "plan.json"), "--dpi", "400",
+                       "--samples", "1", "--target", "negpy", "--out-dpi", "400",
+                       "--compress", "none", "--frames", "1,2", "--out", str(d / "out"),
+                       "--basename", "a"])
+        assert rc == 0, rc
+        # frame 1 was queued before the cancel and is still saved
+        assert (d / "out" / "a_1.tif").is_file(), sorted(p.name for p in (d / "out").iterdir())
+        # frame 2 was discarded in the scanner, nothing was written for it
+        assert not (d / "out" / "a_2.tif").exists()
+        # the scan report still lists the one frame that was finished
+        rep = json.loads((d / "out" / "scan_report.json").read_text())
+        assert len(rep) == 1
+    finally:
+        fake.Session.scan_frame = real_scan
+        session.nkscan = real
+        safety.reset()
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_stop_now_during_discovery_is_a_normal_cancel():
+    """Cancel during preview's discovery: ScanCancelled is a normal user
+    cancel - exit 0, no traceback."""
+    from nkfilm import cli, fake, safety, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    real_disc = fake.Session.discover_frames
+
+    def discover(self, *a, **k):
+        safety.request_cancel()
+        return real_disc(self, *a, **k)
+
+    d = Path(tempfile.mkdtemp())
+    try:
+        fake.Session.discover_frames = discover
+        rc = cli.main(["preview", "--out", str(d), "--thumbnail"])
+        assert rc == 0, rc
+    finally:
+        fake.Session.discover_frames = real_disc
+        session.nkscan = real
+        safety.reset()
+        shutil.rmtree(d, ignore_errors=True)
 
 
 if __name__ == "__main__":

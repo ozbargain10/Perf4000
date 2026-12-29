@@ -35,6 +35,20 @@ if os.environ.get("NKFILM_FAKE"):  # a simulated scanner, no hardware needed
 def using_fake() -> bool:
     return bool(getattr(nkscan, "IS_FAKE", False))
 
+
+def cancelled_exception():
+    """The exception nkscan raises when the progress callback returns False.
+
+    Session::scan_pass_with documents it: a cancelled pass fails with
+    Error::Cancelled and the unread remainder is drained by Chunks' Drop, so
+    it is the safe mid-frame stop.  Falls back to a local class if the driver
+    does not expose one.
+    """
+    exc = getattr(nkscan, "ScanCancelled", None)
+    if exc is not None:
+        return exc
+    return RuntimeError
+
 # substrings of error messages that mean "the FireWire link went away"
 LINK_LOSS_MARKERS = (
     "orb reply timed out",

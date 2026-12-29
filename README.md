@@ -73,14 +73,26 @@ temp file so a test run can never take over a real scan's progress.
 The GUI (`./filmgui`) does the same steps with a strip view: Preview draws the frames over
 the thumbnail, each frame has an offset spin box in millimetres (or drag a zoomed box),
 Scan runs the strip into a roll, Stop after frame halts cleanly after the current one,
-Eject hands the strip back. A second, narrower progress bar sits beside the scan bar
+Stop now cancels the pass in the scanner at once, Eject hands the strip back. **Stop after
+frame** and **Stop now** are the two stops: `Stop after frame` lets the frame in the scanner
+finish, saves it and then stops at the safe point (its frames are skipped on the next run);
+`Stop now` (red) cancels the pass wherever it is - mid-frame pass, metering, preview,
+measure, discovery - using nkscan's designed mid-pass cancel (the progress callback
+returns False, the call raises `ScanCancelled`, the driver drains the unread remainder
+itself; nothing is aborted or killed, the unit is left fine). The frame in the scanner is
+discarded and the run stops; the writer is never touched, so frames already scanned and
+queued still get cleaned, GEMd, ROCd, encoded, measured and saved. Both are greyed out
+when the scanner is idle; `Stop after frame` is live during a capture, `Stop now` during
+any scanner operation. A terminal scan honours the same cancel file `/tmp/nkfilm-cancel`
+(`NKFILM_CANCEL` overrides it); touch it with `now` to stop that scan mid-frame. A second, narrower progress bar sits beside the scan bar
 and shows only while a frame is being post-processed and saved (dust removal, GEM, ROC,
 the JXL encode, the margin measure, the sha256); it names the step, e.g. `saving frame 3
 of 6 - encode`. The steps report no percentages, so the save bar is a step-weighted
 estimate (ice 22 %, gem 70 %, roc 76 %, encode 91 %, measure 96 %, hash 100 %). While a
 job runs, everything that would start another scanner operation is greyed out, as is
-the settings panel and the presets; `Stop after frame` is live only during a capture and
-`Eject` only while the scanner is idle and there is film to hand back - which includes
+the settings panel and the presets; `Stop after frame` and `Stop now` are live only while
+a scanner operation is in flight and `Eject` only while the scanner is idle and there is
+film to hand back - which includes
 the moment after the last frame is captured while the writer is still saving it
 (`scan --eject-after` ejects the strip at that moment). The window refuses to close
 while a save is still running, so the writer always drains. The **Frames** box beside Compress picks frames the way

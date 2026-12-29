@@ -360,7 +360,8 @@ class Session:
             raise MediaError("no film loaded")
         if progress:
             for i in range(4):
-                progress("thumbnail", 0, i + 1, 4)
+                if progress("thumbnail", 0, i + 1, 4) is False:
+                    raise ScanCancelled("cancelled by progress callback")
         cols, rows = _addresses()
         return Discovery(_frame_rects(), _thumbnail(), cols, rows, None, _cache_bytes())
 
@@ -382,7 +383,8 @@ class Session:
             return
         total = 1000
         for i in range(10):
-            progress("scan", 0, int((i + 1) * total / 10), total)
+            if progress("scan", 0, int((i + 1) * total / 10), total) is False:
+                raise ScanCancelled("cancelled by progress callback")
 
     def meter_frame(self, frame, infrared=False, film=None, format=None,
                     base_density=None, lock_white_balance=None, progress=None,

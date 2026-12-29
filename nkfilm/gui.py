@@ -565,8 +565,19 @@ class NKFilmWindow(Gtk.Window):
             "let the frame in the scanner finish, then stop; the frames already "
             "recorded are skipped when you run again")
         self.btn_stop.set_sensitive(False)
+        # Stop now: the hard stop.  It cancels the pass in the scanner at once
+        # (nkscan's designed mid-pass cancel) and never touches the writer.
+        self.btn_stop_now = Gtk.Button(label="Stop now")
+        ctx = self.btn_stop_now.get_style_context()
+        ctx.add_class("destructive-action")
+        self.btn_stop_now.set_tooltip_text(
+            "stop the scanner at once, even in the middle of a frame: the frame "
+            "in the scanner is discarded, the frames already scanned are still "
+            "saved")
+        self.btn_stop_now.set_sensitive(False)
         for b in (self.btn_status, self.btn_preview, self.btn_load, self.btn_measure,
-                  self.btn_scan, self.btn_auto, self.btn_stop, self.btn_eject):
+                  self.btn_scan, self.btn_auto, self.btn_stop, self.btn_stop_now,
+                  self.btn_eject):
             bar.pack_start(b, False, False, 0)
         self.status_label = Gtk.Label(label="idle")
         self.status_label.set_halign(Gtk.Align.START)
@@ -875,6 +886,7 @@ class NKFilmWindow(Gtk.Window):
         self.btn_auto.connect("clicked", self.on_auto)
         self.btn_eject.connect("clicked", self.on_eject)
         self.btn_stop.connect("clicked", self.on_stop_after_frame)
+        self.btn_stop_now.connect("clicked", self.on_stop_now)
         self._apply_tips()
 
 
@@ -1297,6 +1309,17 @@ values leave the control as it is."""
             pass
         self.log("stop requested: the frame in the scanner will finish, then the run stops")
 
+    def on_stop_now(self, *_):
+        """Stop now: cancel the pass in the scanner at once.
+
+        Only the scanner is stopped: frames already scanned and queued are
+        still cleaned, GEMd, ROCd, encoded, measured and saved.
+        """
+        from . import safety
+        safety.request_cancel()
+        self.log("Stop now: the frame in the scanner is discarded, "
+                 "the frames already scanned are still saved")
+
     def _async(self, fn, *args, done=None, **kwargs):
         """Run fn in a worker thread, log its output, then call done(result)."""
         if self.busy:
@@ -1511,6 +1534,11 @@ values leave the control as it is."""
         stop_on = scan is not None and not saving_only
         if self.btn_stop.get_sensitive() != stop_on:
             self.btn_stop.set_sensitive(stop_on)
+        # Stop now: live whenever ANY scanner operation is in flight (preview,
+        # measure, scan, auto) and the scanner is not merely saving
+        for w in (self.btn_stop, self.btn_stop_now):
+            if w.get_sensitive() != stop_on:
+                w.set_sensitive(stop_on)
         # Eject: the scanner's business only - the writer queue does not gate it
         eject_on = bool(scanner_idle and self._scanner_media is not False)
         if self.btn_eject.get_sensitive() != eject_on:

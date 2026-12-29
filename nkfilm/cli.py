@@ -119,7 +119,10 @@ def _progress_cb(op, frame, total, done_frames=0):
                        done_bytes=done, total_bytes=total_bytes,
                        frames_done=done_frames, percent=pc,
                        frame_percent=progress.percent(done, total_bytes))
-        return True
+        # Stop now: returning False is nkscan's designed mid-pass cancel - the
+        # pass fails with ScanCancelled and the unread remainder is drained by
+        # the driver.  Stop after frame is a different flag and stays True here.
+        return not safety.cancel_requested()
     return cb
 
 
@@ -911,6 +914,7 @@ def cmd_scan(args):
                      if (selected is None or e["index"] in selected)
                      and not (e.get("blank") and not args.scan_blank))
         stopped = False
+        cancelled = False
         # one frame encodes while the next is captured; see nkfilm.writer
         writer = writer_mod.OutputWriter()
         for i, entry in enumerate(frames):
@@ -966,10 +970,20 @@ def cmd_scan(args):
                          if (base is not None and eff != 1.0) else base)
 
             with safety.in_flight():
-                colors, ir_arr, result, used_exposures = _capture(
-                    s, rect, args, exposures, film, fmt, want_ir or clean, clean,
-                    discovery.base_density,
-                    progress_cb=_progress_cb("scan", idx, todo_n, len(results)))
+                try:
+                    colors, ir_arr, result, used_exposures = _capture(
+                        s, rect, args, exposures, film, fmt, want_ir or clean, clean,
+                        discovery.base_density,
+                        progress_cb=_progress_cb("scan", idx, todo_n, len(results)))
+                except session.cancelled_exception() as exc:
+                    # Stop now: the frame in the scanner is discarded by the
+                    # driver's own cancel path.  The writer is NOT touched: the
+                    # frames already queued still get cleaned, GEMd, ROCd,
+                    # encoded and saved by writer.close() below.
+                    print(f"stopped by Stop now - frame {idx} discarded, "
+                          f"queue still saving ({exc})", file=sys.stderr, flush=True)
+                    cancelled = True
+                    break
             arr = np.stack([colors[k] for k in ("red", "green", "blue")], axis=-1)
 
             # Scan clip: per-channel share of pixels at the sensor's ceiling
@@ -1006,7 +1020,7 @@ def cmd_scan(args):
         # the scanner is done with the strip, so hand it back now - before the
         # writer has finished the frames still in its queue.  An eject does not
         # wait for the queue and the queue does not wait for the scanner.
-        if getattr(args, "eject_after", False) and not stopped:
+        if getattr(args, "eject_after", False) and not stopped and not cancelled:
             try:
                 ok = bool(s.eject())
                 print("ejected" if ok else "eject failed", flush=True)
@@ -1573,8 +1587,14 @@ def main(argv=None):
     if args.func in (cmd_preview, cmd_measure, cmd_scan, cmd_auto):
         safety.install()
         safety.clear_stop()
+        safety.clear_cancel()
     try:
         return args.func(args) or 0
+    except session.cancelled_exception() as exc:
+        # Stop now during preview / measure / auto: a normal user cancel, not
+        # an error.  Nothing is aborted; the driver drained the pass itself.
+        print(f"stopped by Stop now ({exc})", file=sys.stderr)
+        return 0
     except FileNotFoundError as exc:
         name = exc.filename or (exc.args[0] if exc.args else "")
         print(f"nkfilm: no such file: {name}", file=sys.stderr)
