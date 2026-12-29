@@ -36,6 +36,27 @@ def using_fake() -> bool:
     return bool(getattr(nkscan, "IS_FAKE", False))
 
 
+class MediaError(RuntimeError):
+    """Fallback for a driver that does not expose its own MediaError."""
+
+
+def media_error():
+    """The exception classes that mean 'the scanner refused the medium'.
+
+    The real bindings raise nkscan.MediaError and the simulator raises its
+    own; both are accepted whichever one is in use, so a CLI run under
+    NKFILM_FAKE handles them the same way as the hardware does.
+    """
+    classes = [MediaError]
+    for mod in (nkscan, _fake):
+        if mod is None:
+            continue
+        exc = getattr(mod, "MediaError", None)
+        if isinstance(exc, type) and issubclass(exc, BaseException) and exc not in classes:
+            classes.append(exc)
+    return tuple(classes)
+
+
 def cancelled_exception():
     """The exception nkscan raises when the progress callback returns False.
 

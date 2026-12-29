@@ -10,6 +10,7 @@
   gem      Digital-GEM-style grain reduction on a saved frame, to <stem>_GEM.tif.
   roc      APPROXIMATE Digital-ROC tone/colour restoration on a saved frame, to <stem>_ROC.tif.
   roll     Roll manifests: list / show / adopt / remeasure.
+  recover  Eject the film and take it back in (clear a scanner media error).
   gui      The GTK application.
 """
 from __future__ import annotations
@@ -24,8 +25,10 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ice, gem, measure, outputs, progress, qc, rolls, safety, session, writer as writer_mod
+from . import ice, gem, logfile, measure, outputs, progress, qc, rolls, safety, session, writer as writer_mod
 
+MEDIA_ERROR_HINT = ("eject the film, re-seat it (check the orientation; trim the leader "
+                    "if a sticker or tape is at the end), then Preview again")
 DEFAULT_ROOT = Path.home() / "Pictures"
 DUST_FRAC = 0.25
 MEASURE_DPI = 250
@@ -1066,6 +1069,37 @@ def cmd_eject(args):
     return 0 if ok else 1
 
 
+def cmd_recover(args):
+    """Clear a media error (a nonstandard film, a mis-seated strip) without
+    restarting anything: hand the film back, take it in again, and stage it.
+
+    The scanner's business only: the writer queue of a finished scan is not
+    touched.  Prints media_loaded so a caller can tell whether the unit saw
+    the film come back.
+    """
+    s = _open(args)
+    try:
+        try:
+            ok = bool(s.eject())
+        except Exception as exc:  # noqa: BLE001 - an eject that fails is not fatal
+            print(f"eject: {exc}", file=sys.stderr)
+            ok = False
+        print("ejected" if ok else "eject failed")
+        try:
+            s.load()
+            s.stage()
+        except session.media_error() as exc:
+            print(f"scanner: {exc}", file=sys.stderr)
+            print(f"hint: {MEDIA_ERROR_HINT}", file=sys.stderr)
+            print("media_loaded False")
+            return 2
+        loaded = bool(s.media_loaded())
+        print(f"media_loaded {loaded}")
+        return 0 if loaded else 2
+    finally:
+        _close(s)
+
+
 def cmd_calibrate(args):
     """Re-measure the shading correction, as the Nikon Scan Calibrate button does.
 
@@ -1470,6 +1504,10 @@ def build_parser():
                        help="re-measure the shading correction (empty unit, ~2 min)")
     p.set_defaults(func=cmd_calibrate)
 
+    p = sub.add_parser("recover", help="eject the film and take it back in (clear a scanner media error)")
+    p.add_argument("--device", default=None)
+    p.set_defaults(func=cmd_recover)
+
     p = sub.add_parser("auto", help="preview, measure, scan and eject in one go")
     p.add_argument("--frames", default=None,
                    help="which frames to scan: 1, 1,4, 1-2,4 (default: every frame)")
@@ -1579,6 +1617,13 @@ def build_parser():
     return ap
 
 
+def report_media_error(exc, file=None):
+    """One plain sentence and one hint line - never a traceback."""
+    file = file or sys.stderr
+    print(f"scanner: {exc}", file=file)
+    print(f"hint: {MEDIA_ERROR_HINT}", file=file)
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
     # The stop-at-a-safe-point handler is for the commands that drive the
@@ -1590,25 +1635,49 @@ def main(argv=None):
         safety.clear_cancel()
     try:
         return args.func(args) or 0
+    except session.media_error() as exc:
+        # A nonstandard film (SA-21/SA-30) or a mis-seated strip: one sentence
+        # and a hint, not a traceback, and the progress record is finished so
+        # the window is not left wedged on the last phase.
+        progress.fail(error=str(exc))
+        report_media_error(exc)
+        return 2
     except session.cancelled_exception() as exc:
         # Stop now during preview / measure / auto: a normal user cancel, not
         # an error.  Nothing is aborted; the driver drained the pass itself.
+        progress.fail(error="stopped by Stop now")
         print(f"stopped by Stop now ({exc})", file=sys.stderr)
         return 0
     except FileNotFoundError as exc:
+        progress.fail(error=str(exc))
         name = exc.filename or (exc.args[0] if exc.args else "")
         print(f"nkfilm: no such file: {name}", file=sys.stderr)
         return 2
     except json.JSONDecodeError as exc:
+        progress.fail(error=str(exc))
         print(f"nkfilm: not valid JSON: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
+        progress.fail(error=str(exc))
         # e.g. PIL.UnidentifiedImageError on a file that is not a TIFF
         print(f"nkfilm: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
+        progress.fail(error="interrupted")
         print("interrupted", file=sys.stderr)
         return 130
+    except BaseException as exc:
+        # anything else: the traceback goes up to run_cli / the terminal, but
+        # the record must not be left mid-phase - the GUI runs the CLI in this
+        # very process, so its pid stays alive and the window would stay busy
+        # for ever.
+        progress.fail(error=f"{type(exc).__name__}: {exc}")
+        raise
+    finally:
+        # a command that returns early without finishing the record (no
+        # exception at all) is still a finished command
+        if getattr(args.func, "__name__", "") in ("cmd_preview", "cmd_measure", "cmd_scan", "cmd_auto"):
+            progress.fail()
 
 
 if __name__ == "__main__":

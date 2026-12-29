@@ -589,6 +589,16 @@ class NKFilmWindow(Gtk.Window):
         # other client) still shows here while it runs
         self._progress_source = GLib.timeout_add(500, self._tick_progress)
         self.connect("delete-event", self._on_delete_event)
+        # the log file: prune old ones now and once a day while the window runs
+        from . import logfile
+        logfile.prune()
+        self._prune_source = GLib.timeout_add_seconds(24 * 60 * 60, self._tick_prune_log)
+        self.log(f"log file: {logfile.LOG_PATH}")
+
+    def _tick_prune_log(self):
+        from . import logfile
+        logfile.prune()
+        return True
 
     def _on_delete_event(self, *_):
         """Refuse to close the window while a frame is still being written.
@@ -626,6 +636,15 @@ class NKFilmWindow(Gtk.Window):
         self.btn_auto.set_tooltip_text(
             "Preview, measure, scan with the measured offsets and eject - no steps in between")
         self.btn_eject = Gtk.Button(label="Eject")
+        self.btn_eject.set_tooltip_text(
+            "hand the film back to you; stays live while the last frame is still being saved")
+        # Recover: eject and take the film back in - the way out of a media
+        # error (SA-21/SA-30 nonstandard film, a mis-seated strip) without
+        # restarting the app.
+        self.btn_recover = Gtk.Button(label="Recover")
+        self.btn_recover.set_tooltip_text(
+            "Eject the film and take it back in, to clear a scanner error such as "
+            "nonstandard film without restarting")
         self.btn_stop = Gtk.Button(label="Stop after frame")
         self.btn_stop.set_tooltip_text(
             "let the frame in the scanner finish, then stop; the frames already "
@@ -642,7 +661,7 @@ class NKFilmWindow(Gtk.Window):
         self.btn_stop_now.set_sensitive(False)
         for b in (self.btn_status, self.btn_preview, self.btn_load, self.btn_measure,
                   self.btn_scan, self.btn_auto, self.btn_stop, self.btn_stop_now,
-                  self.btn_eject):
+                  self.btn_eject, self.btn_recover):
             bar.pack_start(b, False, False, 0)
         self.status_label = Gtk.Label(label="idle")
         self.status_label.set_halign(Gtk.Align.START)
@@ -930,6 +949,9 @@ class NKFilmWindow(Gtk.Window):
 
         # log
         log_frame = Gtk.Frame(label="Log")
+        from . import logfile as _lf
+        log_frame.set_tooltip_text(
+            f"What the app is doing, and every error.  Also written to {_lf.LOG_PATH}")
         self.log_view = Gtk.TextView()
         self.log_view.set_editable(False)
         self.log_view.set_monospace(True)
@@ -950,6 +972,7 @@ class NKFilmWindow(Gtk.Window):
         self.btn_scan.connect("clicked", self.on_scan)
         self.btn_auto.connect("clicked", self.on_auto)
         self.btn_eject.connect("clicked", self.on_eject)
+        self.btn_recover.connect("clicked", self.on_recover)
         self.btn_stop.connect("clicked", self.on_stop_after_frame)
         self.btn_stop_now.connect("clicked", self.on_stop_now)
         self._apply_tips()
@@ -1388,6 +1411,9 @@ values leave the control as it is."""
         buf = self.log_view.get_buffer()
         buf.insert(buf.get_end_iter(), text if text.endswith("\n") else text + "\n")
         self.log_view.scroll_to_iter(buf.get_end_iter(), 0.0, False, 0, 0)
+        # the pane is memory only: every line also goes to the log file
+        from . import logfile
+        logfile.write(text)
 
     def on_stop_after_frame(self, *_):
         """Let the frame being scanned finish, then stop (same as a SIGTERM)."""
@@ -1507,6 +1533,36 @@ values leave the control as it is."""
             threading.Thread(target=run_eject, daemon=True).start()
             return
         self._async(api.eject, None, done=done)
+
+    def on_recover(self, *_):
+        """Eject the film and take it back in: the way out of a media error
+        (SA-21/SA-30 nonstandard film) without restarting the app.
+
+        The scanner's business only, like Eject: it stays live whenever the
+        scanner is idle, including right after an error, and it never waits
+        for the writer queue of a finished scan.
+        """
+        from . import progress as prog
+        p = prog.read()
+        scan = prog.scan_of(p)
+        if scan is not None and scan.get("phase") != "saving":
+            self.log("the scanner is in the middle of a frame: recover after it finishes")
+            return
+        if self.busy and not prog.writer_of(p):
+            return
+        self.set_status("recovering: eject and re-load the film")
+
+        def done(rc, text):
+            self.log(text)
+            self._scanner_media = None
+            self._scanner_probe_at = 0.0
+            if rc == 0:
+                self.set_status("film re-loaded: ready")
+            else:
+                self.set_status("recover: the scanner did not take the film back")
+            self._update_sensitivity()
+
+        self._async(api.recover, None, done=done)
 
     def _plan_dir(self):
         """Where this strip's plan lives: the loaded plan's directory, or a
@@ -1633,6 +1689,11 @@ values leave the control as it is."""
         eject_on = bool(scanner_idle and self._scanner_media is not False)
         if self.btn_eject.get_sensitive() != eject_on:
             self.btn_eject.set_sensitive(eject_on)
+        # Recover: live whenever the scanner is idle (including right after a
+        # media error, when the unit may report no film at all - re-loading it
+        # is exactly the point); never mid-frame; the writer queue does not gate it.
+        if self.btn_recover.get_sensitive() != bool(scanner_idle):
+            self.btn_recover.set_sensitive(bool(scanner_idle))
         for w in self._settings_panel_widgets():
             if w is not None and w.get_sensitive() == job_running:
                 w.set_sensitive(not job_running)

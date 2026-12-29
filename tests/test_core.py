@@ -15,6 +15,9 @@ import numpy as np
 # otherwise take over the window of a scan that is really running.
 os.environ.setdefault("NKFILM_PROGRESS",
                       str(Path(tempfile.mkdtemp(prefix="nkfilm-test-")) / "progress.json"))
+# ... nor the user's real log file: a test run must not fill it with test lines
+os.environ.setdefault("NKFILM_LOG",
+                      str(Path(tempfile.mkdtemp(prefix="nkfilm-log-test-")) / "nkfilm.log"))
 
 
 def _start_xvfb_if_no_display():
@@ -1414,7 +1417,8 @@ def test_gui_sensitivity_follows_scanner_and_writer_state():
         return (all(w.get_sensitive() for w in actions),
                 win.btn_stop.get_sensitive(), win.btn_stop_now.get_sensitive(),
                 win.btn_eject.get_sensitive(),
-                all(w.get_sensitive() for w in settings))
+                all(w.get_sensitive() for w in settings),
+                win.btn_recover.get_sensitive())
 
     # Stop now is the pink one: own class, widget-level CSS, not GTK's red
     ctx_sn = win.btn_stop_now.get_style_context()
@@ -1426,29 +1430,30 @@ def test_gui_sensitivity_follows_scanner_and_writer_state():
     win.busy = False
     win._scanner_media = True
     assert win._device_present() is not None
-    assert state(None) == (True, False, False, True, True)
+    assert state(None) == (True, False, False, True, True, True)
     # nothing to eject (no film): Eject is greyed out
     win._scanner_media = False
     assert state(None)[3] is False
+    assert state(None)[5] is True   # Recover stays live: it takes the film back in
     win._scanner_media = True
     # scanner mid-frame: actions, settings and Eject all off; both stops on
     scanning = dict(op="scan", phase="scanning", frame=2, frames_total=4,
                     frames_done=1, percent=25)
-    assert state(scanning) == (False, True, True, False, False)
+    assert state(scanning) == (False, True, True, False, False, False)
     # last frame captured, writer still saving: Eject comes back, the rest stays off
     saving = dict(op="scan", phase="saving", frames_total=4, frames_done=4, percent=100,
                   writer=dict(step="encode", frame=4, frames_total=4, percent=91))
-    assert state(saving) == (False, False, False, True, False)
+    assert state(saving) == (False, False, False, True, False, True)
     # writer-only record (scan part gone): the same
     writer_only = dict(writer=dict(step="hash", frame=4, frames_total=4, percent=100))
-    assert state(writer_only) == (True, False, False, True, True)
+    assert state(writer_only) == (True, False, False, True, True, True)
     # a job of this window owns the busy flag: everything off, Eject only when idle
     win.busy = True
     assert state(None)[:5] == (False, False, False, True, False)
     win.busy = False
     # back to idle: everything re-enabled
     win._scanner_media = True
-    assert state(None) == (True, False, False, True, True)
+    assert state(None) == (True, False, False, True, True, True)
     # the save bar shows only while the writer has something to say
     win._tick_progress()
     assert not win.progress_save.get_visible()
@@ -1691,6 +1696,198 @@ def test_gui_keeps_previous_frame_on_screen_during_scan():
             win.busy = False
             win.destroy()
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_media_error_in_preview_ends_the_progress_record():
+    """A MediaError during preview (a nonstandard film) must not leave
+    phase='discover' behind: the GUI runs the CLI in this very process, so the
+    record carries a live pid and would read as a running scan for ever."""
+    from nkfilm import api, fake, progress as prog, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    real_disc = fake.Session.discover_frames
+
+    def discover(self, *a, **k):
+        raise fake.MediaError("SA-21/SA-30: a nonstandard film was inserted")
+
+    d = Path(tempfile.mkdtemp())
+    try:
+        fake.Session.discover_frames = discover
+        rc, text = api.preview(d, "negative", "135", False)
+        # (b) one plain sentence and one hint line, no traceback, rc 2
+        assert rc == 2, (rc, text)
+        assert "Traceback" not in text, text
+        assert "scanner: SA-21/SA-30: a nonstandard film was inserted" in text, text
+        assert "hint:" in text and "re-seat" in text, text
+        # (a) the record is finished: nothing to read, the window is idle
+        assert prog.read() is None, prog.read()
+    finally:
+        fake.Session.discover_frames = real_disc
+        session.nkscan = real
+        prog.clear()
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_gui_idle_after_media_error_with_eject_and_recover_live():
+    """After a media error the window is back to idle: actions usable again,
+    and both Eject and Recover are live (the way out without a restart)."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from nkfilm import api, cli, fake, gui, progress as prog, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    real_disc = fake.Session.discover_frames
+    d = Path(tempfile.mkdtemp())
+    win = None
+    try:
+        def discover(self, *a, **k):
+            raise fake.MediaError("SA-21/SA-30: a nonstandard film was inserted")
+
+        fake.Session.discover_frames = discover
+        rc, text = api.preview(d, "negative", "135", False)
+        assert rc == 2, (rc, text)
+        assert prog.read() is None
+        win = gui.NKFilmWindow()
+        win._scanner_media = True
+        win._shown_frames = []
+        win._update_sensitivity()
+        for attr in win.ACTION_ATTRS:
+            assert getattr(win, attr).get_sensitive(), attr
+        for w in win._settings_panel_widgets():
+            assert w.get_sensitive()
+        assert win.btn_eject.get_sensitive()
+        assert win.btn_recover.get_sensitive()
+        assert not win.btn_stop.get_sensitive()
+        assert not win.btn_stop_now.get_sensitive()
+        # mid-frame: Recover goes dark with Eject, comes back when the scanner is idle
+        scanning = dict(op="scan", phase="scanning", frame=2, frames_total=4,
+                        frames_done=1, percent=25)
+        win._update_sensitivity(scanning)
+        assert not win.btn_recover.get_sensitive()
+        saving = dict(op="scan", phase="saving", frames_total=4, frames_done=4,
+                      percent=100, writer=dict(step="encode", frame=4))
+        win._update_sensitivity(saving)
+        assert win.btn_recover.get_sensitive()
+        # the recover tooltip says what it is for
+        tip = win.btn_recover.get_tooltip_text() or ""
+        assert "Eject the film and take it back in" in tip, tip
+        # the sentence reaches the log file too
+        from nkfilm import logfile
+        assert "nonstandard film" in logfile.read()
+    finally:
+        fake.Session.discover_frames = real_disc
+        session.nkscan = real
+        prog.clear()
+        if win is not None:
+            win.destroy()
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_recover_ejects_then_loads_and_stages():
+    """Recover: eject, load() to take the film back in, stage(); prints
+    media_loaded; the fake records the calls in that order."""
+    from nkfilm import api, cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    calls = []
+    real_eject, real_load, real_stage = (fake.Session.eject, fake.Session.load,
+                                         fake.Session.stage)
+
+    def eject(self):
+        calls.append("eject")
+        return real_eject(self)
+
+    def load(self):
+        calls.append("load")
+        return real_load(self)
+
+    def stage(self):
+        calls.append("stage")
+        return real_stage(self)
+
+    try:
+        fake.Session.eject = eject
+        fake.Session.load = load
+        fake.Session.stage = stage
+        rc = cli.main(["recover"])
+        assert rc == 0, rc
+        assert calls == ["eject", "load", "stage"], calls
+        rc, text = api.recover()
+        assert rc == 0, (rc, text)
+        assert "media_loaded True" in text, text
+        assert calls == ["eject", "load", "stage"] * 2, calls
+    finally:
+        fake.Session.eject, fake.Session.load, fake.Session.stage = (
+            real_eject, real_load, real_stage)
+        session.nkscan = real
+        fake.reset()
+
+
+def test_logfile_appends_timestamps_rotates_and_prunes():
+    """The log file: timestamp + pid prefix, capped at 512 KB with one .1
+    backup, and anything older than 7 days removed."""
+    import time as _time
+    from nkfilm import logfile
+    d = Path(tempfile.mkdtemp(prefix="nklog_"))
+    p = d / "nkfilm.log"
+    try:
+        logfile.write("hello there", path=p)
+        text = logfile.read(path=p)
+        assert f"[{os.getpid()}] hello there" in text, text
+        assert text[:4].isdigit() and text[4] == "-" and text[13] == ":", text[:20]
+        # multi-line text gets the prefix on every line
+        logfile.write("one\ntwo", path=p)
+        assert logfile.read(path=p).count(f"[{os.getpid()}] one") == 1
+        assert logfile.read(path=p).count(f"[{os.getpid()}] two") == 1
+        # 600 KB of lines: the file is capped and one backup exists
+        line = "x" * 100
+        for _ in range(6000):
+            logfile.write(line, path=p)
+        size = p.stat().st_size
+        assert size <= logfile.MAX_BYTES, size
+        assert (d / "nkfilm.log.1").exists()
+        assert (d / "nkfilm.log.1").stat().st_size <= logfile.MAX_BYTES
+        # an old file is pruned, a fresh one is kept
+        old = d / "nkfilm.log.2"
+        old.write_text("old\n")
+        os.utime(old, (_time.time() - 8 * 86400,) * 2)
+        logfile.prune(path=p)
+        assert not old.exists()
+        assert p.exists()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_cli_media_error_prints_hint_and_returns_2():
+    """From the terminal the same MediaError is one sentence and a hint, rc 2."""
+    import io
+    from contextlib import redirect_stderr
+    from nkfilm import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    real_disc = fake.Session.discover_frames
+    d = Path(tempfile.mkdtemp())
+    err = io.StringIO()
+    try:
+        def discover(self, *a, **k):
+            raise fake.MediaError("SA-21/SA-30: a nonstandard film was inserted")
+
+        fake.Session.discover_frames = discover
+        with redirect_stderr(err):
+            rc = cli.main(["preview", "--out", str(d), "--thumbnail"])
+        out = err.getvalue()
+        assert rc == 2, (rc, out)
+        assert "Traceback" not in out, out
+        assert "scanner: SA-21/SA-30" in out and "hint:" in out, out
+    finally:
+        fake.Session.discover_frames = real_disc
+        session.nkscan = real
+        shutil.rmtree(d, ignore_errors=True)
 
 
 if __name__ == "__main__":

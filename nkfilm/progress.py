@@ -59,6 +59,35 @@ def write(path=None, **fields):
     _update(path, mutate)
 
 
+def fail(path=None, error=None):
+    """Mark a running scan record as failed, so it reads as finished.
+
+    A command that dies half way through (a MediaError during discovery, any
+    exception) must not leave phase='discover' behind: the GUI runs the CLI
+    in-process, so the record carries the window's own live pid, and a live
+    pid with an unfinished phase reads as a running scan for ever - every
+    button stays greyed out.  Nothing is written when no scan record is
+    running, and a finished record is left alone.
+    """
+    p = Path(path) if path else DEFAULT_PATH
+    with _LOCK:
+        try:
+            obj = json.loads(p.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(obj, dict) or not obj:
+            return
+        if obj.get("phase") in ("done", "error"):
+            return
+        op = obj.get("op") or "?"
+        pid = obj.get("pid")
+        # only our own record: another process's live scan is not ours to end
+        # (a `status` run in a terminal must not mark a running scan failed)
+        if pid is not None and str(pid) != str(os.getpid()):
+            return
+    write(p, op=op, phase="error", error="" if error is None else str(error))
+
+
 def write_writer(path=None, **fields):
     """Set the writer (post-processing / saving) record; no fields clears it."""
     def mutate(obj):

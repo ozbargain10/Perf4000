@@ -12,7 +12,7 @@ import threading
 import traceback
 from pathlib import Path
 
-from . import cli, outputs, session
+from . import cli, logfile, outputs, progress, session
 
 # Output capture is THREAD-LOCAL: several threads (the GTK app's status probe,
 # its background jobs) call run_cli at the same time, and contextlib's
@@ -72,12 +72,24 @@ def run_cli(argv, device=None):
             rc = int(exc.code or 0) if str(exc.code or "").lstrip("-").isdigit() else 1
             if exc.code:
                 print(exc)
+        except session.media_error() as exc:
+            # a nonstandard film is one plain sentence and a hint, not a
+            # traceback; the record is finished so the window is not wedged
+            progress.fail(error=str(exc))
+            cli.report_media_error(exc, file=sys.stdout)
+            rc = 2
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+            progress.fail(error="command failed")
             rc = 1
     finally:
         _CAPTURE.buffer = previous
-    return rc, buf.getvalue()
+    text = buf.getvalue()
+    if rc != 0:
+        # keep the failure readable after the window is closed: the log pane
+        # is memory only, the file survives
+        logfile.write(f"$ nkfilm {' '.join(argv)}  -> rc {rc}\n{text}")
+    return rc, text
 
 
 def status(device=None):
@@ -257,6 +269,11 @@ def check(tiff, device=None):
 def eject(device=None):
     argv = ["eject"]
     return run_cli(argv, device)
+
+
+def recover(device=None):
+    """Clear a scanner media error: eject the film and take it back in."""
+    return run_cli(["recover"], device)
 
 
 def ice(rgb, ir, out=None, frac=None, leakage=None, device=None):

@@ -116,6 +116,27 @@ option from it; the chosen slot is shown pressed. They persist in
 `~/.config/nkfilm/presets.json` (`XDG_CONFIG_HOME` is honoured); a missing or corrupt
 file reads as five empty slots. The code is `nkfilm/presets.py`.
 
+### Log file
+
+Every line the window's log pane shows is also appended to
+`~/.local/state/nkfilm/nkfilm.log` (`XDG_STATE_HOME` is honoured), each line
+prefixed with a local timestamp and the pid; a failed command's output (and a
+MediaError's sentence) goes there too, so an error can be read after the window
+has closed. It rotates at 512 KB keeping one `.1` backup, and log files older
+than 7 days are deleted at startup and once a day. The Log frame's tooltip
+shows the path.
+
+### A scanner media error (nonstandard film)
+
+`nkscan.MediaError` (SA-21/SA-30, a nonstandard film or a mis-seated strip) is
+reported as one plain sentence plus one hint line - eject the film, re-seat it
+(check the orientation, trim the leader if a sticker or tape is at the end),
+then Preview again - exit code 2, with no traceback. The progress record is
+finished as `phase=error` on every failed command, so the window returns to
+idle instead of staying greyed out. **Recover** (button beside Eject, or
+`nkfilm recover`) ejects the film, takes it back in and stages it; it is live
+whenever the scanner is idle, including right after an error.
+
 ## Commands
 
 | command | what it does |
@@ -133,6 +154,7 @@ file reads as five empty slots. The code is `nkfilm/presets.py`.
 | `roc --rgb RGB.tif [--level 0..10] [--out OUT.tif]` | **approximate** Digital ROC colour restoration on a saved frame → `<stem>_ROC.tif`; see below |
 | `roll list\|show\|remeasure\|adopt [roll]` | roll manifests: strips, frame numbers, file paths |
 | `eject` | eject the loaded strip |
+| `recover` | eject the film, take it back in and stage it - clears a media error (nonstandard film) without restarting |
 | `calibrate` | re-measure the shading correction, as Nikon Scan's Calibrate button does; needs an empty unit (no film, no holder) and takes up to ~2 minutes. Run it if scans show bands after the unit has been on a long time |
 | `gui [plan.json]` | the GTK 3 app, optionally opening a plan |
 
@@ -307,8 +329,9 @@ nkfilm/
   rolls.py      roll manifests
   safety.py     stop file (/tmp/nkfilm-stop), service reminders
   progress.py   live progress for the GUI and `nkfilm progress`
+  logfile.py    the rotating log file (~/.local/state/nkfilm/nkfilm.log)
   fake.py       a simulated scanner for tests (NKFILM_FAKE=1)
-tests/test_core.py   40 tests
+tests/test_core.py   the suite (see Tests)
 vuescan_frame_align.py   VueScan offset helper (no scanner access)
 ```
 
