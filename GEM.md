@@ -1278,6 +1278,17 @@ record on the autofocus-drifted family, not an acceptance test.
   500-bin histogram quantile (section 6), so its weight would lift the low
   band by up to 1.75x where the DLL's is a sub-17 % correction; the weight is
   left at 0 until that table is ported.
+  **Decided 2026-12-29 16:20 AEDT: LEFT at WEIGHT_RATIO = 0.0 (no value is
+  justified).**  Reasons, from the measurements already in this file: (a) the
+  DLL's own weight, with its own ctx+0x9c noise table (3x17x17, span
+  0.658..1.172) and ratio 0.997, gives w <= 1.168 - a sub-17 % lift of the low
+  band and nothing above; (b) fed that table the port's ladder is unchanged to
+  three decimals (L1 0.562 0.479 0.447 0.420 0.413); (c) the port's own
+  u = round(sqrt(PSD)) is the wrong quantity (1..4875, not the DLL's 500-bin
+  histogram quantile), so any nonzero WEIGHT_RATIO would be a fit, not the
+  host value, and could move the low band by up to 1.75x.  The stage stays a
+  no-op until FUN_100184c0's histogram quantile plus the host's ctx+0x10/0x12
+  are both ported.
 - The per-block strength map (`sblk`, from `_strength_lookup`) is built and
   never read in the `vst` path - the coring takes only `p3`, `n` and the
   radial tables - and its lookup was mis-paired (post-LUT density against
@@ -1359,6 +1370,14 @@ record on the autofocus-drifted family, not an acceptance test.
   block magnitudes 0.2-1.0, but diverges at magnitude 3.2 (0.059-0.118).  g0's
   block magnitudes run p95 1.01, max 1.75, so this is out of range for the
   frames measured here; a brighter or coarser-grain frame could reach it.
+  **Decided 2026-12-29 16:20 AEDT: LEFT as a documented limit, no change.**
+  The coring is the DLL transcription and is exact over the whole range the
+  measured frames reach (p95 1.01, max 1.75 on g0; f1 is darker still); the
+  divergence at 3.2 is a property of the DLL's own float arithmetic at large
+  magnitudes (the 17->16 Hermitian mapping was already cleared of it on 27
+  Dec), not a knob, so there is no justified value to set - only a guard to
+  keep in mind if a brighter frame ever arrives.  Re-test probe103 if the
+  input range ever widens.
 
 - The held-out-frame test (a second frame through Nikon Scan, GEM 0 and GEM 3)
   is closed on the Nikon Scan side, and not because of the strip.  The SA-21 carrier can be moved from the
