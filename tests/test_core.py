@@ -1087,7 +1087,7 @@ def test_presets_round_trip_and_file_handling():
     # save a slot, read it back
     settings = {"target": "dng", "dpi": 2000, "samples": 4, "measure_dpi": 1000,
                 "out_dpi": 3000, "compress": "lzma", "frames": "1-3",
-                "exposure": 1.25, "clip_guard": False, "hdr": 1.5, "dust": False,
+                "exposure": 1.25, "clip_guard": False, "hdr": 1.5, "ir": True, "dust": False,
                 "ice_frac": 0.45, "clean": True, "gem": 2.0, "roc": 5,
                 "wb_lock": True, "film_stock": "Portra 400", "overwrite": True,
                 # things that are NOT part of a preset must be dropped
@@ -1162,6 +1162,7 @@ def test_gui_preset_save_load_applies_every_widget():
                 exposure=round(float(w.exposure_spin.get_value()), 2),
                 clip_guard=w.clip_guard_check.get_active(),
                 hdr=float(w.hdr_combo.get_active_id()),
+                ir=w.ir_check.get_active(),
                 dust=w.dust_check.get_active(),
                 ice_frac=float(w.dust_combo.get_active_id()),
                 clean=w.hwice_check.get_active(),
@@ -1172,14 +1173,16 @@ def test_gui_preset_save_load_applies_every_widget():
                 overwrite=w.overwrite_check.get_active(),
             )
 
+        # dng: the IR plane is required (always on); dust and ICE as chosen
         night = dict(target="dng", dpi=2000, samples=4, measure_dpi=1000,
                      out_dpi=3000, compress="lzma", frames="2-3", exposure=1.25,
-                     clip_guard=False, hdr=2.0, dust=False, ice_frac=0.45,
+                     clip_guard=False, hdr=2.0, ir=True, dust=False, ice_frac=0.45,
                      clean=True, gem=4.0, roc=10, wb_lock=False,
                      film_stock="Portra 400", overwrite=True)
+        # negpy: IR on, dust and ICE off - the target's own rules
         day = dict(target="negpy", dpi=4000, samples=1, measure_dpi=250,
                    out_dpi=4000, compress="deflate", frames="", exposure=1.0,
-                   clip_guard=True, hdr=0.0, dust=True, ice_frac=0.40,
+                   clip_guard=True, hdr=0.0, ir=True, dust=False, ice_frac=0.40,
                    clean=False, gem=0.0, roc=0, wb_lock=None,
                    film_stock="Aerocolor 100", overwrite=False)
 
@@ -1409,6 +1412,9 @@ def test_gui_sensitivity_follows_scanner_and_writer_state():
         return
     from nkfilm import gui, progress as prog
     win = gui.NKFilmWindow()
+    # the window opens on negpy, which locks some cleanup controls: run the
+    # plain busy/idle matrix on a target with no forced controls
+    win._apply_target_rules("positive")
     actions = [getattr(win, a) for a in win.ACTION_ATTRS]
     settings = win._settings_panel_widgets()
 
@@ -1753,6 +1759,8 @@ def test_gui_idle_after_media_error_with_eject_and_recover_live():
         win = gui.NKFilmWindow()
         win._scanner_media = True
         win._shown_frames = []
+        # a target with no locked cleanup controls, so the plain idle state shows
+        win._apply_target_rules("positive")
         win._update_sensitivity()
         for attr in win.ACTION_ATTRS:
             assert getattr(win, attr).get_sensitive(), attr
@@ -1888,6 +1896,171 @@ def test_cli_media_error_prints_hint_and_returns_2():
         fake.Session.discover_frames = real_disc
         session.nkscan = real
         shutil.rmtree(d, ignore_errors=True)
+
+
+def test_gui_target_rules_lock_the_cleanup_controls():
+    """negpy: IR on+locked, dust/ICE off+locked; nlp/dng: IR on+locked, dust
+    usable; any other target: all usable again; the user's own ticks come back
+    when the target leaves a forcing one; a locked control stays grey when idle."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from nkfilm import gui
+    win = gui.NKFilmWindow()
+    try:
+        win.busy = False
+        win._scanner_media = True
+
+        def pick(t):
+            model = win.target_combo.get_model()
+            for i, r in enumerate(model):
+                if r[0] == t:
+                    win.target_combo.set_active(i)          # fires the rules
+                    return
+            raise AssertionError(f"no target {t}")
+
+        # the window opens on negpy
+        assert win.target_combo.get_active_text() == "negpy", win.target_combo.get_active_text()
+        assert win.ir_check.get_active() and not win.ir_check.get_sensitive()
+        assert not win.dust_check.get_active() and not win.dust_check.get_sensitive()
+        assert not win.dust_combo.get_sensitive()
+        assert not win.hwice_check.get_active() and not win.hwice_check.get_sensitive()
+        assert "<stem>_IR.tif" in (win.ir_check.get_tooltip_text() or "")
+
+        # dng / nlp: IR required and locked, dust and ICE stay usable
+        for t in ("dng", "nlp"):
+            pick(t)
+            assert win.ir_check.get_active() and not win.ir_check.get_sensitive(), t
+            assert win.dust_check.get_sensitive() and win.hwice_check.get_sensitive(), t
+            assert win.dust_combo.get_sensitive(), t
+
+        # a non-forcing target: every cleanup control usable
+        win._apply_target_rules("positive")
+        for w in (win.ir_check, win.dust_check, win.dust_combo, win.hwice_check):
+            assert w.get_sensitive()
+
+        # the user's own ticks: dust on, ICE on, IR off -> negpy forces -> positive restores
+        win.dust_check.set_active(True)
+        win.hwice_check.set_active(True)
+        win.ir_check.set_active(False)
+        win.dust_combo.set_active_id("0.45")
+        pick("negpy")
+        assert win.ir_check.get_active() is True and not win.dust_check.get_active()
+        assert not win.hwice_check.get_active()
+        # forced controls stay grey when idle sensitivity runs
+        win._update_sensitivity(None)
+        for w in (win.ir_check, win.dust_check, win.dust_combo, win.hwice_check):
+            assert not w.get_sensitive()
+        # a busy record disables everything; idle brings back exactly the rule set
+        win._update_sensitivity(dict(op="scan", phase="scanning", frame=1, frames_total=2,
+                                     frames_done=0, percent=10))
+        assert not win.target_combo.get_sensitive()
+        win._update_sensitivity(None)
+        assert win.target_combo.get_sensitive()
+        assert not win.dust_check.get_sensitive()
+        win._apply_target_rules("positive")
+        assert win.dust_check.get_active() and win.hwice_check.get_active()
+        assert win.ir_check.get_active() is False
+        assert win.dust_combo.get_active_id() == "0.45"
+        for w in (win.ir_check, win.dust_check, win.dust_combo, win.hwice_check):
+            assert w.get_sensitive()
+
+        # on_scan's options carry the checkbox; the dialog text uses it
+        win._apply_target_rules("negpy")
+        adv = win._advanced()
+        assert adv["ir"] is True and adv["dust"] is False and adv["clean"] is False
+        win._apply_target_rules("dng")
+        assert win._advanced()["ir"] is True
+    finally:
+        win.destroy()
+
+
+def test_gui_preset_carries_ir_and_negpy_forces_cleaning_off():
+    """A preset round trip keeps the IR tick, and loading a preset that has
+    dust/ice on while the target is negpy cannot resurrect them."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from nkfilm import gui, presets
+    win = gui.NKFilmWindow()
+    try:
+        win.busy = False
+        win._scanner_media = True
+        # the three shipped targets all require the IR plane, so the "any other
+        # target" branch is exercised with a positive added to the combo
+        win.target_combo.append_text("positive")
+
+        def pick(t):
+            model = win.target_combo.get_model()
+            for i, r in enumerate(model):
+                if r[0] == t:
+                    win.target_combo.set_active(i)
+                    return
+            raise AssertionError(f"no target {t}")
+
+        pick("positive")
+        win.ir_check.set_active(False)
+        win.dust_check.set_active(True)
+        win.hwice_check.set_active(True)
+        win.dust_combo.set_active_id("0.45")
+        s = win._settings_from_widgets()
+        assert s["ir"] is False and s["target"] == "positive", s
+        # what presets keep is what it was given
+        kept = presets._clean_settings(s)
+        assert kept["ir"] is False and "ir" in presets.FIELDS
+        win.ir_check.set_active(True)
+        win._apply_settings(kept)
+        assert win.target_combo.get_active_text() == "positive"
+        assert win.ir_check.get_active() is False, "preset ir round trip"
+
+        # a preset taken on a free target (dust on, ICE on, IR off) loaded while
+        # the target is negpy: negpy's rules win over the preset
+        negpy_preset = dict(kept, target="negpy")
+        win._apply_settings(negpy_preset)
+        assert win.target_combo.get_active_text() == "negpy"
+        assert win.ir_check.get_active() is True and not win.ir_check.get_sensitive()
+        assert win.dust_check.get_active() is False and not win.dust_check.get_sensitive()
+        assert win.hwice_check.get_active() is False and not win.hwice_check.get_sensitive()
+        assert not win.dust_combo.get_sensitive()
+        # leaving negpy for a free target puts the preset's own ticks back
+        pick("positive")
+        assert win.dust_check.get_active() is True and win.hwice_check.get_active() is True
+        assert win.ir_check.get_active() is False
+        assert win.dust_combo.get_active_id() == "0.45"
+
+        # a dng preset: IR forced on, dust/ICE as the preset had them, usable
+        dng_preset = dict(kept, target="dng", dust=False, clean=True)
+        win._apply_settings(dng_preset)
+        assert win.target_combo.get_active_text() == "dng"
+        assert win.ir_check.get_active() is True and not win.ir_check.get_sensitive()
+        assert win.dust_check.get_active() is False and win.dust_check.get_sensitive()
+        assert win.hwice_check.get_active() is True and win.hwice_check.get_sensitive()
+    finally:
+        win.destroy()
+
+
+def test_api_scan_ir_flag_only_when_asked():
+    """api.scan(ir=False) -> --no-ir; ir=True -> --ir; ir=None (default) -> neither,
+    so the CLI's own rule decides."""
+    from nkfilm import api
+    seen = []
+    real = api.run_cli
+
+    def capture(argv, device=None):
+        seen.append(list(argv))
+        return 0, ""
+
+    try:
+        api.run_cli = capture
+        api.scan("/tmp/plan.json", ir=False)
+        api.scan("/tmp/plan.json", ir=True)
+        api.scan("/tmp/plan.json")
+        api.run_cli = real
+        assert "--no-ir" in seen[0] and "--ir" not in seen[0], seen[0]
+        assert "--ir" in seen[1] and "--no-ir" not in seen[1], seen[1]
+        assert "--ir" not in seen[2] and "--no-ir" not in seen[2], seen[2]
+    finally:
+        api.run_cli = real
 
 
 if __name__ == "__main__":

@@ -1160,7 +1160,7 @@ def cmd_auto(args):
         strip=args.strip, root=args.root, dpi=args.dpi, samples=args.samples,
         out_dpi=args.out_dpi, compress=args.compress,
         frames=getattr(args, "frames", None), offset=None,
-        film=args.film, format=args.format, ir=None,
+        film=args.film, format=args.format, ir=getattr(args, "ir", None),
         clean=getattr(args, "clean", False), dust=getattr(args, "dust", True),
         target=args.target, lock_ae=True, scan_blank=False, resume=True,
         exposure=args.exposure, clip_guard=args.clip_guard, passes=args.passes,
@@ -1539,6 +1539,8 @@ def build_parser():
                    help="single-row sensor read (default off; measured: no noise gain, may be useless)")
     p.add_argument("--clean", action=argparse.BooleanOptionalAction, default=False,
                    help="nkscan ICE: its own IR dust removal following openICE, not scanner hardware (default off; costs ~40%% fine detail)")
+    p.add_argument("--ir", action=argparse.BooleanOptionalAction, default=None,
+                   help="take the infrared pass and save <stem>_IR.tif (default: on for the targets that need it)")
     p.add_argument("--deband", action=argparse.BooleanOptionalAction, default=True,
                    help="remove the bands the CCD rows leave in a multi-line scan (nkscan "
                         "0.23.0 default on); does not change a single-line scan")

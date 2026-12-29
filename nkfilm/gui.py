@@ -819,10 +819,21 @@ class NKFilmWindow(Gtk.Window):
         f_exp.add(g_exp)
         side.pack_start(f_exp, False, False, 0)
 
-        # cleanup: dust, nkscan ICE, GEM
+        # cleanup: IR plane, dust, nkscan ICE, GEM
         g_clean = Gtk.Grid(column_spacing=8, row_spacing=4)
         g_clean.set_border_width(4)
         row = 0
+        # IR plane: the infrared pass, saved as <stem>_IR.tif beside the RGB.
+        # negpy's own dust slider reads it, so the RGB can be left clean.
+        self.ir_check = Gtk.CheckButton(label="IR plane")
+        self.ir_check.set_active(True)
+        self.ir_check.set_tooltip_text(
+            "The scanner takes the infrared pass and saves <stem>_IR.tif beside the "
+            "RGB; negpy's dust slider reads it. Forced on for targets that need it "
+            "(negpy, nlp, dng). Can be ticked for a positive too - it only makes a "
+            "larger file.")
+        g_clean.attach(self.ir_check, 0, row, 3, 1)
+        row += 1
         self.dust_check = Gtk.CheckButton(label="Dust removal")
         self.dust_check.set_active(True)
         self.dust_check.set_tooltip_text(
@@ -975,7 +986,14 @@ class NKFilmWindow(Gtk.Window):
         self.btn_recover.connect("clicked", self.on_recover)
         self.btn_stop.connect("clicked", self.on_stop_after_frame)
         self.btn_stop_now.connect("clicked", self.on_stop_now)
+        # the cleanup controls follow the target: negpy / nlp / dng need the IR
+        # plane, negpy does its own cleaning
+        self.target_combo.connect("changed", self._on_target_changed)
         self._apply_tips()
+        self._apply_target_rules()
+
+    def _on_target_changed(self, *_):
+        self._apply_target_rules()
 
 
     # --------------------------------------------------------------- presets
@@ -1091,6 +1109,7 @@ class NKFilmWindow(Gtk.Window):
             exposure=adv["exposure"],
             clip_guard=adv["clip_guard"],
             hdr=adv["hdr"],
+            ir=adv["ir"],
             dust=adv["dust"],
             ice_frac=adv["ice_frac"],
             clean=adv["clean"],
@@ -1138,6 +1157,8 @@ values leave the control as it is."""
             self.clip_guard_check.set_active(bool(s["clip_guard"]))
         if "hdr" in s:
             self.hdr_combo.set_active_id(str(float(s["hdr"])))
+        if "ir" in s:
+            self.ir_check.set_active(bool(s["ir"]))
         if "dust" in s:
             self.dust_check.set_active(bool(s["dust"]))
         if "ice_frac" in s:
@@ -1156,6 +1177,68 @@ values leave the control as it is."""
             self.stock_entry.set_text(str(s["film_stock"] or ""))
         if "overwrite" in s:
             self.overwrite_check.set_active(bool(s["overwrite"]))
+        # a preset cannot resurrect a cleaning the target does not allow: treat
+        # the loaded values as the user's own choices and force the rules again
+        self._rule_target = None
+        self._apply_target_rules()
+
+    # ---------------------------------------------------- target rules (one place)
+    # Targets that need the IR plane, and the ones where a cleaning baked into
+    # the RGB (or done by nkscan ICE) defeats the point: negpy has its own dust
+    # slider fed by the _IR.tif sidecar and works on a clean RGB.
+    IR_REQUIRED = ("negpy", "nlp", "dng")
+    CLEAN_OFF = ("negpy",)
+
+    def _apply_target_rules(self, target=None):
+        """Force / release the cleanup controls for the chosen target.
+
+        negpy:      IR plane on and locked; dust removal and nkscan ICE off and
+                    locked (negpy's own slider does the cleaning).
+        nlp / dng:  IR plane on and locked; dust and ICE stay usable.
+        any other:  everything usable again.
+        The user's own ticks are remembered while forced and put back when the
+        target leaves a forcing one.  Sensitivity is then handed to
+        _update_sensitivity(), which keeps forced controls grey while idle.
+        """
+        if target is None:
+            target = self.target_combo.get_active_text() or "negpy"
+        prev = getattr(self, "_rule_target", None)
+        u = getattr(self, "_user_clean", None)
+        if u is None:
+            u = self._user_clean = {}
+
+        def snap():
+            u.clear()
+            u.update(ir=self.ir_check.get_active(),
+                     dust=self.dust_check.get_active(),
+                     clean=self.hwice_check.get_active(),
+                     dust_frac=self.dust_combo.get_active_id())
+
+        if prev in self.IR_REQUIRED and target not in self.IR_REQUIRED:
+            # leaving a forcing target: put the user's own choices back
+            if u:
+                self.ir_check.set_active(bool(u.get("ir", True)))
+                self.dust_check.set_active(bool(u.get("dust", True)))
+                self.hwice_check.set_active(bool(u.get("clean", False)))
+                if u.get("dust_frac"):
+                    self.dust_combo.set_active_id(u["dust_frac"])
+        elif prev is None or (prev not in self.IR_REQUIRED
+                              and target in self.IR_REQUIRED):
+            # first run, or entering a forcing target: remember what is ticked
+            snap()
+
+        forced = set()
+        if target in self.CLEAN_OFF:
+            self.ir_check.set_active(True)
+            self.dust_check.set_active(False)
+            self.hwice_check.set_active(False)
+            forced.update(("ir_check", "dust_check", "dust_combo", "hwice_check"))
+        elif target in self.IR_REQUIRED:
+            self.ir_check.set_active(True)
+            forced.add("ir_check")
+        self._forced_insensitive = forced
+        self._rule_target = target
+        self._update_sensitivity()
 
     # ------------------------------------------------------------- hover tips
     def _apply_tips(self):
@@ -1636,7 +1719,7 @@ values leave the control as it is."""
     SETTING_ATTRS = (
         "roll_entry", "strip_spin", "target_combo", "dpi_combo", "samples_spin",
         "measure_dpi", "out_dpi_combo", "compress_combo", "frames_entry",
-        "exposure_spin", "clip_guard_check", "hdr_combo", "dust_check",
+        "exposure_spin", "clip_guard_check", "hdr_combo", "ir_check", "dust_check",
         "dust_combo", "hwice_check", "gem_combo", "roc_combo", "wb_combo",
         "stock_entry", "overwrite_check",
     )
@@ -1697,6 +1780,12 @@ values leave the control as it is."""
         for w in self._settings_panel_widgets():
             if w is not None and w.get_sensitive() == job_running:
                 w.set_sensitive(not job_running)
+        # the target rules' locked controls stay grey while idle: busy disables
+        # everything, idle restores exactly the rule set
+        for attr in getattr(self, "_forced_insensitive", ()):
+            w = getattr(self, attr, None)
+            if w is not None and w.get_sensitive():
+                w.set_sensitive(False)
         return writer
 
     def populate_frames(self):
@@ -1900,6 +1989,7 @@ values leave the control as it is."""
             hdr=hdr,
             superfine=False,
             overwrite=bool(self.overwrite_check.get_active()),
+            ir=bool(self.ir_check.get_active()),
             dust=bool(self.dust_check.get_active()),
             ice_frac=float(self.dust_combo.get_active_id() or 0.40),
             clean=bool(self.hwice_check.get_active()),
@@ -1925,6 +2015,7 @@ values leave the control as it is."""
             self.log(err)
             return
         adv = self._advanced()
+        ir_txt = "IR on" if adv["ir"] else "IR off"
         extra = (f"exposure x{adv['exposure']:g}"
                  + (", clip guard" if adv["clip_guard"] else "")
                  + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
@@ -1939,7 +2030,7 @@ values leave the control as it is."""
                                 text="Scan the strip now?")
         dlg.format_secondary_text(
             f"roll {roll or '-'}  strip {strip or 'auto'}  target {target}\n"
-            f"{dpi} dpi, {samples} samples, IR on, {extra}\n"
+            f"{dpi} dpi, {samples} samples, {ir_txt}, {extra}\n"
             f"frames {self.frames_entry.get_text().strip() or 'all'}\n"
             f"output {out_dpi} dpi, {compress} compression")
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
@@ -1953,7 +2044,7 @@ values leave the control as it is."""
                  f"dpi={dpi} samples={samples} out_dpi={out_dpi} compress={compress} "
                  f"exposure={adv['exposure']} clip_guard={adv['clip_guard']} "
                  f"passes={adv['passes']} hdr={adv['hdr']} superfine={adv['superfine']} "
-                 f"gem={adv.get('gem', 0):g} roc={adv.get('roc', 0)}")
+                 f"gem={adv.get('gem', 0):g} roc={adv.get('roc', 0)} ir={adv['ir']}")
 
         def done(rc, text):
             self.log(text)
@@ -1989,10 +2080,11 @@ values leave the control as it is."""
                                 buttons=Gtk.ButtonsType.NONE,
                                 text="Run the whole strip unattended?")
         adv = self._advanced()
+        ir_txt = "IR on" if adv["ir"] else "IR off"
         dlg.format_secondary_text(
             f"preview -> measure at {mdpi} dpi -> scan -> eject\n"
             f"roll {roll or '-'}  strip {strip or 'auto'}  target {target}\n"
-            f"{dpi} dpi, {samples} samples, IR on, exposure x{adv['exposure']:g}"
+            f"{dpi} dpi, {samples} samples, {ir_txt}, exposure x{adv['exposure']:g}"
             + (", clip guard" if adv["clip_guard"] else "")
             + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
             + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
@@ -2009,7 +2101,7 @@ values leave the control as it is."""
             return
         self.log(f"auto start: plan={plan_path} roll={roll} strip={strip} "
                  f"target={target} dpi={dpi} samples={samples} out_dpi={out_dpi} "
-                 f"compress={compress} measure_dpi={mdpi}")
+                 f"compress={compress} measure_dpi={mdpi} ir={adv['ir']}")
 
         def done(rc, text):
             self.log(text)

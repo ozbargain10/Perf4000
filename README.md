@@ -109,7 +109,7 @@ together on one exposure) or `unlock` (forced apart).
 
 **Presets** sit at the top of the right-hand column: five slots (1-5). A slot holds a name
 the user types and the scan settings showing when Save was pressed - target, dpi,
-samples, measure dpi, out dpi, compress, frames, exposure, clip guard, HDR, dust removal
+samples, measure dpi, out dpi, compress, frames, exposure, clip guard, HDR, IR plane, dust removal
 and its strength, nkscan ICE, GEM, ROC, WB, film stock and overwrite. Frame offsets and
 the output folder are deliberately not part of a preset. Click a slot to fill every
 option from it; the chosen slot is shown pressed. They persist in
@@ -136,6 +136,19 @@ finished as `phase=error` on every failed command, so the window returns to
 idle instead of staying greyed out. **Recover** (button beside Eject, or
 `nkfilm recover`) ejects the film, takes it back in and stages it; it is live
 whenever the scanner is idle, including right after an error.
+
+### Cleanup and the IR plane
+
+The Cleanup grid starts with **IR plane**: the scanner takes the infrared pass and
+saves `<stem>_IR.tif` beside the RGB (default on). negpy's own dust slider reads that
+sidecar, so the RGB is left clean for negpy to work on. The tick follows the target:
+negpy, nlp and dng require the IR plane (ticked and locked); for negpy, **Dust removal**
+and **nkscan ICE** are also unticked and locked, because a cleaning baked into the RGB -
+or done by ICE - defeats the point of tuning negpy's slider. Any other target leaves all
+four controls usable, and the user's own ticks are remembered while a forcing target is
+selected and restored when it is left. In short: for target negpy, negpy owns the
+cleaning. A preset carries the IR tick and the target's rules are re-applied after a preset
+is loaded, so a preset cannot resurrect dust on a negpy run.
 
 ## Commands
 
@@ -174,6 +187,7 @@ whenever the scanner is idle, including right after an error.
 | `--target` | negpy | `nlp`, `negpy`, `dng` – see below |
 | `--ir` / `--no-ir` | on | scan the IR plane |
 | `--clean` / `--no-clean` | off | **hardware** Digital ICE in the scanner; measured ~40% loss of fine detail - leave off |
+| `--ir` / `--no-ir` | target rule | take the infrared pass and save `<stem>_IR.tif` beside the RGB. Left out, the CLI decides: on for the targets that need it (negpy, nlp, dng) or when `--clean` or `--dust` is on. In the GUI: the **IR plane** checkbox |
 | `--dust` / `--no-dust` | on | our own dust removal from the IR plane (inpaints only the dust pixels); skipped for mono film and when `--clean` is on |
 | `--gem L` | 0 (off) | our own Digital-GEM grain reduction, slider 0-4, applied to each frame after dust removal on the way to the TIFF (the scan keeps 16-bit, no extra pass). In the GUI: the **GEM** dropdown |
 | `--roc L` | 0 (off) | **approximate** Digital ROC colour restoration, slider 0-10, applied after GEM on the way to the TIFF. In the GUI: the **ROC (approx)** dropdown |

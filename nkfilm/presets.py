@@ -24,7 +24,7 @@ SLOTS = 5
 # True (lock) or False (unlock) - the same value api.scan takes.
 FIELDS = (
     "target", "dpi", "samples", "measure_dpi", "out_dpi", "compress",
-    "frames", "exposure", "clip_guard", "hdr", "dust", "ice_frac", "clean",
+    "frames", "exposure", "clip_guard", "hdr", "ir", "dust", "ice_frac", "clean",
     "gem", "roc", "wb_lock", "film_stock", "overwrite",
 )
 
