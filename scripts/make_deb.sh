@@ -64,18 +64,19 @@ chmod 0755 "$STAGE/usr/bin/nkfilm-gui"
 cat > "$STAGE/usr/share/applications/nkfilm.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=NKFilm Scanner
+Name=Perf4000
 Comment=Drive the Nikon Coolscan LS-4000 ED
 Exec=nkfilm-gui
 Terminal=false
 Categories=Graphics;Scanning;
-Icon=nkfilm
+Icon=perf4000
 StartupNotify=true
 EOF
 
 # icon: scalable SVG plus the pixmap sizes, as the hicolor theme name "nkfilm"
 for s in 16 24 32 48 64 128 256 512; do
     mkdir -p "$STAGE/usr/share/icons/hicolor/${s}x${s}/apps"
+    cp "$ROOT/assets/perf4000-${s}.png" "$STAGE/usr/share/icons/hicolor/${s}x${s}/apps/perf4000.png"
     cp "$ROOT/assets/nkfilm-${s}.png" "$STAGE/usr/share/icons/hicolor/${s}x${s}/apps/nkfilm.png"
 done
 mkdir -p "$STAGE/usr/share/icons/hicolor/scalable/apps"
