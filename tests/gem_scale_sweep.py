@@ -62,7 +62,7 @@ gem.COH_MODE = 6
 MEAS = {1: 0.60, 2: 0.40, 3: 0.20, 4: 0.05}
 gem.LEVEL_STRENGTH = {0: 1.0, **MEAS}
 
-img = tifffile.imread('/home/dylan/AIWorkspace/gem-re/gem_pairs/gx0.tif')
+img = tifffile.imread('/home/dylan/AIWorkspace/PROJECTS/Coolscan/gem-re/gem_pairs/gx0.tif')
 base = img[500:500 + 400, 1500:1500 + 400]
 hi0 = gem.radial_band_power(base[:, :, 1].astype(float), 200, 600, crop=400)
 print('target Nikon 79 / 60 / 46 / 20', flush=True)

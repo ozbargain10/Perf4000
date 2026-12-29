@@ -8,6 +8,7 @@
   check    Measure margins on an existing TIFF.
   ice      Dust removal from the saved IR plane, written to <stem>_ICE.tif.
   gem      Digital-GEM-style grain reduction on a saved frame, to <stem>_GEM.tif.
+  roc      APPROXIMATE Digital-ROC tone/colour restoration on a saved frame, to <stem>_ROC.tif.
   roll     Roll manifests: list / show / adopt / remeasure.
   gui      The GTK application.
 """
@@ -639,6 +640,7 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
         "gem": ({k: gem_info[k] for k in ("level", "k", "strength", "coherence_mode",
                                           "floor")}
                 if gem_info else None),
+        "roc": pre_meta.get("roc"),
         "clip_fraction": {"red": round(clip[0], 5), "green": round(clip[1], 5),
                           "blue": round(clip[2], 5), "max": round(max(clip), 5),
                           "level": 0.99},
@@ -891,6 +893,18 @@ def cmd_scan(args):
                 print(f"frame {idx}: GEM {gem_level:.1f} applied "
                       f"({gem_info['k']}, mode {gem_info['coherence_mode']})", flush=True)
 
+            roc_info = None
+            roc_level = int(getattr(args, "roc", 0) or 0)
+            if roc_level > 0:
+                # APPROXIMATE Digital ROC (nkfilm/roc.py): histogram percentiles,
+                # NOT Nikon's curve.  Applied after GEM, in the style of Nikon's
+                # stage order (grain reduction, then ROC).
+                from . import roc as roc_mod
+                arr = roc_mod.apply(arr, roc_level)
+                roc_info = {"level": roc_level, "approximate": True}
+                print(f"frame {idx}: ROC {roc_level} applied (approximate)",
+                      flush=True)
+
             pre_meta = {
                 "stem": stem, "film": film, "format": fmt, "dpi": result.dpi,
                 "out_dpi": args.out_dpi or result.dpi, "target": target,
@@ -901,6 +915,8 @@ def cmd_scan(args):
             }
             if getattr(args, "film_stock", None):
                 pre_meta["film_stock"] = args.film_stock
+            if roc_info:
+                pre_meta["roc"] = roc_info
             if args.roll:
                 pre_meta["roll"], pre_meta["strip"] = args.roll, strip
                 pre_meta["frame"] = int(stem.rsplit("_f", 1)[1])
@@ -1012,7 +1028,7 @@ def cmd_auto(args):
         hdr=args.hdr, superfine=args.superfine, wb_lock=args.wb_lock,
         ice_leakage=args.ice_leakage, ice_frac=getattr(args, "ice_frac", None),
         film_stock=args.film_stock, force=False,
-        gem=getattr(args, "gem", 0.0),
+        gem=getattr(args, "gem", 0.0), roc=getattr(args, "roc", 0),
         focus=getattr(args, "focus", "auto"), meter_crop=getattr(args, "meter_crop", 0.0),
         overwrite=getattr(args, "overwrite", False),
         allow_smear=getattr(args, "allow_smear", False), device=args.device))
@@ -1094,6 +1110,32 @@ def cmd_gem(args):
             c = ch[name]
             print(f"  {name}: grain sigma {c['sigma_density']:.4f} density "
                   f"({c['sigma_min']:.4f}..{c['sigma_max']:.4f})")
+    print(f"wrote {out}")
+    return 0
+
+
+# ------------------------------------------------------------------ roc
+
+def cmd_roc(args):
+    import tifffile
+    from . import roc
+
+    rgb = tifffile.imread(args.rgb)
+    if rgb.ndim != 3 or rgb.shape[2] < 3:
+        print(f"expected an RGB TIFF, got {rgb.shape}", file=sys.stderr)
+        return 2
+    level = roc.validate(args.level)
+    if level == 0:
+        print("ROC 0: no change")
+        return 0
+    out_arr = roc.apply(rgb[:, :, :3], level)
+    out = Path(args.out) if args.out else Path(
+        str(args.rgb).rsplit(".", 1)[0] + "_ROC.tif")
+    if out_arr.dtype == np.uint8:
+        out_arr = out_arr.astype(np.uint16) * 257      # same white point, 16-bit
+    outputs.save_tiff16(out, out_arr.astype(np.uint16), dpi=args.dpi)
+    print(f"ROC {level} applied (APPROXIMATE: per-channel histogram percentiles, "
+          f"not Nikon's curve)")
     print(f"wrote {out}")
     return 0
 
@@ -1262,6 +1304,10 @@ def build_parser():
                    help="our own Digital-GEM grain reduction, slider 0..4 (0 = off, the default; "
                         "1 = lightest .. 4 = strongest), applied to each frame after dust "
                         "removal on the way to the TIFF")
+    p.add_argument("--roc", type=int, default=0, metavar="LEVEL",
+                   help="APPROXIMATE Digital-ROC colour restoration, slider 0..10 (0 = off, "
+                        "the default), applied to each frame after GEM. Histogram-percentile "
+                        "approximation (nkfilm/roc.py), not Nikon's curve")
     p.add_argument("--target", choices=outputs.TARGETS, default="negpy",
                    help="output layout: negpy (RGB TIFF + _IR.tif), nlp (RGB TIFF only), "
                         "dng (one 4-sample LinearRaw DNG with the IR plane inside)")
@@ -1354,6 +1400,8 @@ def build_parser():
                    help="our own dust removal from the IR plane (default on)")
     p.add_argument("--gem", type=float, default=0.0, metavar="LEVEL",
                    help="our own Digital-GEM grain reduction, slider 0..4 (0 = off)")
+    p.add_argument("--roc", type=int, default=0, metavar="LEVEL",
+                   help="APPROXIMATE Digital-ROC colour restoration, slider 0..10 (0 = off)")
     p.add_argument("--wb-lock", action=argparse.BooleanOptionalAction, default=None, dest="wb_lock")
     p.add_argument("--ice-leakage", type=float, default=None)
     p.add_argument("--ice-frac", type=float, default=None, dest="ice_frac")
@@ -1398,6 +1446,14 @@ def build_parser():
                    help="working space for the blocks: the port's density "
                         "curve, or the DLL's variance-stabilising LUT")
     p.set_defaults(func=cmd_gem)
+
+    p = sub.add_parser("roc", help="APPROXIMATE Digital-ROC colour restoration on a saved frame")
+    p.add_argument("--rgb", required=True)
+    p.add_argument("--level", type=int, default=5,
+                   help="ROC slider 0..10 (0 = no change, 5 = Nikon's default)")
+    p.add_argument("--out", default=None)
+    p.add_argument("--dpi", type=int, default=4000)
+    p.set_defaults(func=cmd_roc)
 
     p = sub.add_parser("roll", help="roll manifests")
     p.add_argument("whichto", choices=("list", "show", "remeasure", "adopt"))

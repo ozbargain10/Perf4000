@@ -72,6 +72,13 @@ PLAIN_TIPS = {
            "1 - lightest ... 4 - strongest\n"
            "Applied to each frame after dust removal, on the way to the TIFF.\n"
            "It works on the grain only: dust and dirt are dust removal's job.",
+    "ROC": "APPROXIMATE Digital ROC: tone and colour restoration for faded film.\n"
+           "off - no change (default)\n"
+           "1 - lightest ... 10 - strongest (Nikon's default is 5)\n"
+           "Not Nikon's exact curve: the real one needs a statistics image only\n"
+           "Nikon Scan can make. This is a histogram-percentile approximation\n"
+           "that restores the colour balance of a faded frame.\n"
+           "Applied after GEM, on the way to the TIFF.",
     "Exposure": "Brightness multiplier on top of what the scanner measured. "
                 "1.00 is the scanner's own choice; 0.50 is one stop darker, "
                 "2.00 is one stop brighter.",
@@ -139,6 +146,7 @@ CONTROL_TIPS = {
     "passes_spin": PLAIN_TIPS["Passes"],
     "hdr_combo": PLAIN_TIPS["HDR"],
     "gem_combo": PLAIN_TIPS["GEM"],
+    "roc_combo": PLAIN_TIPS["ROC"],
     "wb_combo": PLAIN_TIPS["WB"],
     "stock_entry": PLAIN_TIPS["Film stock"],
     "status_label": "What the app is doing right now.",
@@ -714,6 +722,16 @@ class NKFilmWindow(Gtk.Window):
         self.gem_combo.set_active(0)
         self.gem_combo.set_tooltip_text(PLAIN_TIPS["GEM"])
         g_clean.attach(self.gem_combo, 1, row, 2, 1)
+        row += 1
+        g_clean.attach(Gtk.Label(label="ROC (approx)"), 0, row, 1, 1)
+        self.roc_combo = Gtk.ComboBoxText()
+        for val, label in (("0", "off"), ("1", "1 - lightest"), ("3", "3"),
+                           ("5", "5 - Nikon default"), ("7", "7"),
+                           ("10", "10 - strongest")):
+            self.roc_combo.append(val, label)
+        self.roc_combo.set_active(0)
+        self.roc_combo.set_tooltip_text(PLAIN_TIPS["ROC"])
+        g_clean.attach(self.roc_combo, 1, row, 2, 1)
         f_clean = Gtk.Frame(label="Cleanup")
         f_clean.add(g_clean)
         side.pack_start(f_clean, False, False, 0)
@@ -1367,6 +1385,7 @@ class NKFilmWindow(Gtk.Window):
             ice_frac=float(self.dust_combo.get_active_id() or 0.40),
             clean=bool(self.hwice_check.get_active()),
             gem=float(self.gem_combo.get_active_id() or 0.0),
+            roc=int(self.roc_combo.get_active_id() or 0),
             wb_lock=wb_lock,
             film_stock=(self.stock_entry.get_text().strip() or None),
         )
@@ -1392,7 +1411,8 @@ class NKFilmWindow(Gtk.Window):
                  + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
                  + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
                  + (", superfine" if adv["superfine"] else "")
-                 + (f", GEM {adv['gem']:g}" if adv.get("gem") else ""))
+                 + (f", GEM {adv['gem']:g}" if adv.get("gem") else "")
+                 + (f", ROC {adv['roc']} (approx)" if adv.get("roc") else ""))
         # a strip moves film; confirm before the scanner is driven
         dlg = Gtk.MessageDialog(transient_for=self, modal=True,
                                 message_type=Gtk.MessageType.QUESTION,
@@ -1414,7 +1434,7 @@ class NKFilmWindow(Gtk.Window):
                  f"dpi={dpi} samples={samples} out_dpi={out_dpi} compress={compress} "
                  f"exposure={adv['exposure']} clip_guard={adv['clip_guard']} "
                  f"passes={adv['passes']} hdr={adv['hdr']} superfine={adv['superfine']} "
-                 f"gem={adv.get('gem', 0):g}")
+                 f"gem={adv.get('gem', 0):g} roc={adv.get('roc', 0)}")
 
         def done(rc, text):
             self.log(text)
@@ -1458,6 +1478,7 @@ class NKFilmWindow(Gtk.Window):
             + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
             + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
             + (f", GEM {adv['gem']:g}" if adv.get("gem") else "")
+            + (f", ROC {adv['roc']} (approx)" if adv.get("roc") else "")
             + f"\nframes {self.frames_entry.get_text().strip() or 'all'}\n"
             f"output {out_dpi} dpi, {compress} compression\nplan {plan_path}")
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)

@@ -13,7 +13,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib  # noqa: E402
 
-sys.path.insert(0, "/home/dylan/AIWorkspace/nkscan-film")
+sys.path.insert(0, "/home/dylan/AIWorkspace/PROJECTS/Coolscan/nkscan-film")
 from nkfilm import gui  # noqa: E402
 
 PLAN = "/tmp/item4plan/plan.json"

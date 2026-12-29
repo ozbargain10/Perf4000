@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nkfilm import gem  # noqa: E402
 from tests.dll_block import load_block, to_port_half  # noqa: E402
 
-TESTDATA = "/home/dylan/AIWorkspace/GEM-RE/testdata"
+TESTDATA = "/home/dylan/AIWorkspace/PROJECTS/Coolscan/GEM-RE/testdata"
 
 # GEM slider level -> the strength value the DLL is called with (a4)
 LEVEL_STRENGTH = {1: 0.60, 2: 0.40, 3: 0.20, 4: 0.05}

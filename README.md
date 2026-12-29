@@ -90,6 +90,7 @@ together on one exposure) or `unlock` (forced apart).
 | `check TIFF` | measure margins on a finished TIFF |
 | `ice --rgb RGB.tif --ir IR.tif [--out OUT.tif]` | dust removal from the IR plane → `<stem>_ICE.tif` |
 | `gem --rgb RGB.tif [--level 0..4] [--out OUT.tif]` | Digital-GEM grain reduction on a saved frame, per channel → `<stem>_GEM.tif`; see `GEM.md` |
+| `roc --rgb RGB.tif [--level 0..10] [--out OUT.tif]` | **approximate** Digital ROC colour restoration on a saved frame → `<stem>_ROC.tif`; see below |
 | `roll list\|show\|remeasure\|adopt [roll]` | roll manifests: strips, frame numbers, file paths |
 | `eject` | eject the loaded strip |
 | `calibrate` | re-measure the shading correction, as Nikon Scan's Calibrate button does; needs an empty unit (no film, no holder) and takes up to ~2 minutes. Run it if scans show bands after the unit has been on a long time |
@@ -113,6 +114,7 @@ together on one exposure) or `unlock` (forced apart).
 | `--clean` / `--no-clean` | off | **hardware** Digital ICE in the scanner; measured ~40% loss of fine detail - leave off |
 | `--dust` / `--no-dust` | on | our own dust removal from the IR plane (inpaints only the dust pixels); skipped for mono film and when `--clean` is on |
 | `--gem L` | 0 (off) | our own Digital-GEM grain reduction, slider 0-4, applied to each frame after dust removal on the way to the TIFF (the scan keeps 16-bit, no extra pass). In the GUI: the **GEM** dropdown |
+| `--roc L` | 0 (off) | **approximate** Digital ROC colour restoration, slider 0-10, applied after GEM on the way to the TIFF. In the GUI: the **ROC (approx)** dropdown |
 | `--lock-ae` / `--no-lock-ae` | on | lock auto-exposure across the strip |
 | `--exposure F` | 1.0 | exposure multiplier (0.5 = one stop down) |
 | `--clip-guard` / `--no-clip-guard` | on | lower exposure per frame if the measure pass saw clipping |
@@ -241,6 +243,8 @@ nkfilm/
   hdr.py        bracket + align + fuse for --hdr
   ice.py        our IR dust removal (mask + inpaint), calibration
   gem.py        Digital-GEM-style grain reduction (see GEM.md)
+  roc.py        APPROXIMATE Digital ROC (histogram percentiles; see GEM.md)
+  dllmeasure.py the DLL's own noise table / VST inlut models (not shipped, see GEM.md)
   outputs.py    TIFF/DNG writers, targets, compression map, XMP, sidecar, atomic write
   qc.py         stopped-transport smear and focus detail checks, SHA-256 digests
   writer.py     OutputWriter: the background save thread
@@ -251,6 +255,15 @@ nkfilm/
 tests/test_core.py   40 tests
 vuescan_frame_align.py   VueScan offset helper (no scanner access)
 ```
+
+## Digital ROC (approximate)
+
+Nikon's Digital ROC was reverse engineered to the last stage (see `../roc-re/`), but
+its tone curve is built from a per-scan statistics image that only Nikon Scan's own
+host can produce, so it cannot be reproduced exactly here. `nkfilm/roc.py` is a
+labelled **approximation**: per-channel 4096-bin histogram percentiles (0.2 % /
+50 % / 99.8 %) blended by level 0-10, in the style of the nkcolor project. It
+restores the colour balance of a faded frame; it is not Nikon's curve.
 
 ## Upstream and licence
 

@@ -122,7 +122,8 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
          resume=True, device=None, out_dpi=4000, compress=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
          wb_lock=None, ice_leakage=None, ice_frac=None, film_stock=None, force=False,
-         overwrite=False, allow_smear=False, clean=False, dust=True, gem=0.0):
+         overwrite=False, allow_smear=False, clean=False, dust=True, gem=0.0,
+         roc=0):
     """Run a scan. `frames` may be the CLI string ("1,3"), a list of indices,
     or a list of {frame, offset_mm} objects as a client sends over HTTP."""
     compress = compress or outputs.default_compress(target)
@@ -138,6 +139,8 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
         argv.append("--no-dust")
     if gem:
         argv += ["--gem", str(gem)]
+    if roc:
+        argv += ["--roc", str(roc)]
     if superfine:
         argv.append("--superfine")
     if wb_lock is not None:
@@ -198,7 +201,7 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
          measure_dpi=250, max_shift=None, device=None, eject=True, frames=None,
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
          wb_lock=None, ice_frac=None, film_stock=None, overwrite=False, allow_smear=False,
-         clean=False, dust=True, gem=0.0):
+         clean=False, dust=True, gem=0.0, roc=0):
     """The whole strip: preview, measure, scan, eject - no input in between."""
     compress = compress or outputs.default_compress(target)
     argv = ["auto", "--plan", str(plan), "--film", film, "--format", fmt,
@@ -215,6 +218,8 @@ def auto(plan, roll=None, strip=None, root=None, film="negative", fmt="135",
         argv.append("--no-dust")
     if gem:
         argv += ["--gem", str(gem)]
+    if roc:
+        argv += ["--roc", str(roc)]
     if ice_frac is not None:
         argv += ["--ice-frac", str(ice_frac)]
     if wb_lock is not None:
@@ -265,6 +270,14 @@ def ice(rgb, ir, out=None, frac=None, leakage=None, device=None):
 
 def gem(rgb, level=2.0, out=None, dpi=4000, device=None):
     argv = ["gem", "--rgb", str(rgb), "--level", str(level)]
+    if out:
+        argv += ["--out", str(out)]
+    argv += ["--dpi", str(dpi)]
+    return run_cli(argv, device)
+
+
+def roc(rgb, level=5, out=None, dpi=4000, device=None):
+    argv = ["roc", "--rgb", str(rgb), "--level", str(level)]
     if out:
         argv += ["--out", str(out)]
     argv += ["--dpi", str(dpi)]

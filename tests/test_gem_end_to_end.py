@@ -27,8 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nkfilm import gem  # noqa: E402
 from tests.dll_block import load_block, to_port_half  # noqa: E402
 
-TESTDATA = "/home/dylan/AIWorkspace/GEM-RE/testdata"
-SCAN = "/home/dylan/AIWorkspace/gem-re/gem_pairs/gx0.tif"
+TESTDATA = "/home/dylan/AIWorkspace/PROJECTS/Coolscan/GEM-RE/testdata"
+SCAN = "/home/dylan/AIWorkspace/PROJECTS/Coolscan/gem-re/gem_pairs/gx0.tif"
 
 LEVEL_STRENGTH = {1: 0.60, 2: 0.40, 3: 0.20, 4: 0.05}
 BAND_TOL = 0.02
