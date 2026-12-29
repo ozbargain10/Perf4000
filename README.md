@@ -73,7 +73,17 @@ temp file so a test run can never take over a real scan's progress.
 The GUI (`./filmgui`) does the same steps with a strip view: Preview draws the frames over
 the thumbnail, each frame has an offset spin box in millimetres (or drag a zoomed box),
 Scan runs the strip into a roll, Stop after frame halts cleanly after the current one,
-Eject hands the strip back. The **Frames** box beside Compress picks frames the way
+Eject hands the strip back. A second, narrower progress bar sits beside the scan bar
+and shows only while a frame is being post-processed and saved (dust removal, GEM, ROC,
+the JXL encode, the margin measure, the sha256); it names the step, e.g. `saving frame 3
+of 6 - encode`. The steps report no percentages, so the save bar is a step-weighted
+estimate (ice 22 %, gem 70 %, roc 76 %, encode 91 %, measure 96 %, hash 100 %). While a
+job runs, everything that would start another scanner operation is greyed out, as is
+the settings panel and the presets; `Stop after frame` is live only during a capture and
+`Eject` only while the scanner is idle and there is film to hand back - which includes
+the moment after the last frame is captured while the writer is still saving it
+(`scan --eject-after` ejects the strip at that moment). The window refuses to close
+while a save is still running, so the writer always drains. The **Frames** box beside Compress picks frames the way
 VueScan's frame list does: blank for all, `3` for one, `1,4` for a list, `1-2,4` for a
 range - frames left out are not touched. **WB** (white balance) is `default` (what the
 film type normally wants: separate colour metering on negatives), `lock` (channels held

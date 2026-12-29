@@ -77,6 +77,30 @@ def _close(s):
         pass
 
 
+# The writer's post-processing steps in order, and where each one leaves the
+# save bar.  The steps report no percentages of their own, so the bar is a
+# step-weighted estimate: ice to 22 %, gem to 70 %, roc to 76 %, the JXL
+# encode to 91 %, the margin measure to 96 %, the sha256 to 100 % - roughly the
+# wall-clock shares of a 4000 dpi frame.
+WRITER_STEP_END = {
+    "ice": 22, "gem": 70, "roc": 76, "encode": 91, "measure": 96, "hash": 100,
+}
+
+
+def _writer_step(step, idx, total):
+    """Say what the writer thread is doing, for the GUI's save bar."""
+    progress.write_writer(step=step, frame=idx, frames_total=total,
+                          percent=WRITER_STEP_END.get(step, 0))
+
+
+def _writer_job(fn, *a, **kw):
+    """One writer job; the save bar is cleared whatever the job did."""
+    try:
+        return fn(*a, **kw)
+    finally:
+        progress.write_writer()
+
+
 def _progress_cb(op, frame, total, done_frames=0):
     """nkscan progress callback -> nkfilm.progress (bytes/total ~10 times a second).
 
@@ -617,6 +641,7 @@ def _process_and_finish(args, out_dir, stem, idx, arr, ir_arr, result, icc, targ
     scanner sitting idle between frames.
     """
     ice_info = None
+    _writer_step("ice", idx, todo_n)
     if dust:
         # our own dust removal, from the IR plane, on the way to the RGB
         if ir_arr is None:
@@ -630,6 +655,7 @@ def _process_and_finish(args, out_dir, stem, idx, arr, ir_arr, result, icc, targ
     gem_info = None
     gem_level = float(getattr(args, "gem", 0.0) or 0.0)
     if gem_level > 0:
+        _writer_step("gem", idx, todo_n)
         # our own Digital-GEM grain reduction, on the way to the TIFF
         arr, gem_info = gem.reduce_rgb(arr, gem_level)
         print(f"frame {idx}: GEM {gem_level:.1f} applied "
@@ -638,6 +664,7 @@ def _process_and_finish(args, out_dir, stem, idx, arr, ir_arr, result, icc, targ
     roc_info = None
     roc_level = int(getattr(args, "roc", 0) or 0)
     if roc_level > 0:
+        _writer_step("roc", idx, todo_n)
         # APPROXIMATE Digital ROC (nkfilm/roc.py): histogram percentiles,
         # NOT Nikon's curve.  Applied after GEM, in the style of Nikon's
         # stage order (grain reduction, then ROC).
@@ -698,11 +725,14 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
         "gem": ({k: gem_info[k] for k in ("level", "k")} if gem_info else None),
         "smear": smear, "focus_detail": focus,
     })
+    _writer_step("encode", idx, todo_n)
     saved = outputs.save_outputs(out_dir, stem, arr, ir_arr, result.dpi, icc, target,
                                  out_dpi=args.out_dpi, compress=args.compress,
                                  meta=embed_meta,
                                  allow_overwrite=bool(getattr(args, "overwrite", False)))
+    _writer_step("measure", idx, todo_n)
     m = measure.measure_tiff(saved[0])
+    _writer_step("hash", idx, todo_n)
     hashes = {Path(f).name: outputs.sha256_file(f) for f in saved}
     files = [outputs.file_record(f) for f in saved]
     if smear["verdict"] == "smear":
@@ -761,6 +791,10 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
                    phase="frame_done", output=str(saved[0]),
                    frames_done=len(results),
                    percent=progress.percent(len(results), todo_n))
+    # this job is done: the save bar goes away until the next frame is handed
+    # to the writer (write() keeps the writer record, write_writer() keeps the
+    # scan record, so the two never erase each other)
+    progress.write_writer()
 
 
 def cmd_scan(args):
@@ -964,10 +998,24 @@ def cmd_scan(args):
             # already on the next frame while this one is being processed and
             # written.  See _process_and_finish.
             writer.submit(functools.partial(
-                _process_and_finish, args, out_dir, stem, idx, arr, ir_arr, result, icc,
-                target, film, fmt, strip, off, rect, eff, used_exposures, clip,
-                results, manifest, root, todo_n, smear, focus, dust))
+                _writer_job, _process_and_finish, args, out_dir, stem, idx, arr, ir_arr,
+                result, icc, target, film, fmt, strip, off, rect, eff, used_exposures,
+                clip, results, manifest, root, todo_n, smear, focus, dust))
 
+        # The film is the scanner's business: once the last frame is captured
+        # the scanner is done with the strip, so hand it back now - before the
+        # writer has finished the frames still in its queue.  An eject does not
+        # wait for the queue and the queue does not wait for the scanner.
+        if getattr(args, "eject_after", False) and not stopped:
+            try:
+                ok = bool(s.eject())
+                print("ejected" if ok else "eject failed", flush=True)
+            except Exception as exc:  # noqa: BLE001 - the write must still drain
+                print(f"eject failed: {exc}", file=sys.stderr)
+        _close(s)        # scanner released: the window may eject while we still write
+        progress.write(op="scan", phase="saving", frames_total=todo_n,
+                       frames_done=len(results),
+                       percent=progress.percent(len(results), todo_n))
         writer.close()   # flush the last frame; raises an encode failure
         if args.roll and manifest is not None:
             rolls.save_manifest(root, manifest)
@@ -1395,6 +1443,9 @@ def build_parser():
                    help="replace an existing output file of the same name (default: refuse)")
     p.add_argument("--allow-smear", action="store_true",
                    help="keep a frame flagged as stopped-transport smear (default: refuse)")
+    p.add_argument("--eject-after", action="store_true",
+                   help="eject the strip as soon as the last frame is captured, without "
+                        "waiting for the writer to finish saving it")
     p.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     p.set_defaults(func=cmd_scan)
 

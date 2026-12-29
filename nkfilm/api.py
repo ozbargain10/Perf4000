@@ -123,7 +123,7 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
          exposure=1.0, clip_guard=True, passes=1, hdr=0.0, superfine=False,
          wb_lock=None, ice_leakage=None, ice_frac=None, film_stock=None, force=False,
          overwrite=False, allow_smear=False, clean=False, dust=True, gem=0.0,
-         roc=0):
+         roc=0, eject_after=False):
     """Run a scan. `frames` may be the CLI string ("1,3"), a list of indices,
     or a list of {frame, offset_mm} objects as a client sends over HTTP."""
     compress = compress or outputs.default_compress(target)
@@ -157,6 +157,8 @@ def scan(plan, out=None, roll=None, strip=None, root=None, target="negpy",
         argv.append("--overwrite")
     if allow_smear:
         argv.append("--allow-smear")
+    if eject_after:
+        argv.append("--eject-after")
     ids = []
     spec = None
     off = {int(k): float(v) for k, v in (offsets or {}).items()}

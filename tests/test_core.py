@@ -1320,6 +1320,170 @@ def test_corrupt_or_missing_meta_never_breaks_a_write():
         assert q.stat().st_size > 100
 
 
+def test_writer_progress_record_merges_and_clears():
+    # The capture loop (write) and the writer thread (write_writer) share one
+    # record: neither may erase the other, the writer part clears on idle and a
+    # record left behind by a dead process reads as idle.
+    import tempfile
+    from nkfilm import progress as prog
+    p = os.path.join(tempfile.mkdtemp(), "prog.json")
+    prog.write(p, op="scan", frame=2, frames_total=5, phase="scanning",
+               frames_done=1, percent=20)
+    prog.write_writer(p, step="encode", frame=1, frames_total=5, percent=91)
+    rec = prog.read(p)
+    assert rec["phase"] == "scanning" and rec["op"] == "scan", rec
+    w = prog.writer_of(rec)
+    assert w["step"] == "encode" and w["percent"] == 91, w
+    assert prog.scan_of(rec) is rec
+    assert prog.describe_writer(w) == "saving frame 1 of 5 - encode"
+    # a scan update keeps the writer part
+    prog.write(p, op="scan", frame=2, frames_total=5, phase="scanning",
+               frames_done=1, percent=20)
+    assert prog.writer_of(prog.read(p))["step"] == "encode"
+    # writer idle clears only the writer part
+    prog.write_writer(p)
+    rec = prog.read(p)
+    assert prog.writer_of(rec) is None and rec["phase"] == "scanning"
+    # scanner done, writer still saving: the record reads as a writer-only one
+    prog.write(p, op="scan", phase="saving", frames_total=5, frames_done=5, percent=100)
+    prog.write_writer(p, step="measure", frame=5, frames_total=5, percent=96)
+    rec = prog.read(p)
+    assert rec is not None and "op" in rec
+    assert prog.writer_of(rec)["step"] == "measure"
+    # everything finished: nothing left to show
+    prog.write(p, op="scan", phase="done", frames_total=5, frames_done=5, percent=100)
+    assert prog.read(p) is None or prog.writer_of(prog.read(p)) is not None
+    prog.write_writer(p)
+    assert prog.read(p) is None
+    # a writer record whose pid is gone is idle, not a stuck bar
+    prog.write(p, op="scan", phase="scanning", frames_total=2, frames_done=0, percent=0)
+    prog.write_writer(p, step="ice", frame=1, percent=22)
+    raw = json.loads(Path(p).read_text())
+    raw["writer"]["pid"] = 999999
+    Path(p).write_text(json.dumps(raw))
+    assert prog.writer_of(prog.read(p)) is None
+
+
+def test_cli_writer_steps_land_in_the_progress_record():
+    # _writer_step is what the CLI calls before each post-processing step
+    import tempfile
+    from nkfilm import cli, progress as prog
+    p = os.path.join(tempfile.mkdtemp(), "prog.json")
+    old = prog.DEFAULT_PATH
+    prog.DEFAULT_PATH = Path(p)
+    try:
+        prog.write(op="scan", phase="scanning", frames_total=3, frames_done=1, percent=33)
+        for step in ("ice", "gem", "roc", "encode", "measure", "hash"):
+            cli._writer_step(step, 2, 3)
+            rec = prog.read(p)
+            w = prog.writer_of(rec)
+            assert w["step"] == step and w["frame"] == 2 and w["frames_total"] == 3, w
+            assert 0 < w["percent"] <= 100, w
+            assert rec["phase"] == "scanning"    # the scan part is untouched
+        steps = [k for k, _ in sorted(cli.WRITER_STEP_END.items(), key=lambda kv: kv[1])]
+        assert steps == ["ice", "gem", "roc", "encode", "measure", "hash"], steps
+        # the job wrapper clears the writer part even when the job fails
+        def boom():
+            cli._writer_step("gem", 2, 3)
+            raise RuntimeError("encode failed")
+        try:
+            cli._writer_job(boom)
+            raise AssertionError("the failure must not be swallowed")
+        except RuntimeError:
+            pass
+        assert prog.writer_of(prog.read(p)) is None
+    finally:
+        prog.DEFAULT_PATH = old
+        prog.clear(p)
+
+
+def test_gui_sensitivity_follows_scanner_and_writer_state():
+    """Buttons and the settings panel are greyed out exactly when they cannot
+    be used, from the one _update_sensitivity() path."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from nkfilm import gui, progress as prog
+    win = gui.NKFilmWindow()
+    actions = [getattr(win, a) for a in win.ACTION_ATTRS]
+    settings = win._settings_panel_widgets()
+
+    def state(rec):
+        win._update_sensitivity(rec)
+        return (all(w.get_sensitive() for w in actions),
+                win.btn_stop.get_sensitive(), win.btn_eject.get_sensitive(),
+                all(w.get_sensitive() for w in settings))
+
+    # idle, film loaded: everything usable, nothing to stop
+    win.busy = False
+    win._scanner_media = True
+    assert win._device_present() is not None
+    assert state(None) == (True, False, True, True)
+    # nothing to eject (no film): Eject is greyed out
+    win._scanner_media = False
+    assert state(None)[2] is False
+    win._scanner_media = True
+    # scanner mid-frame: actions, settings and Eject all off, Stop on
+    scanning = dict(op="scan", phase="scanning", frame=2, frames_total=4,
+                    frames_done=1, percent=25)
+    assert state(scanning) == (False, True, False, False)
+    # last frame captured, writer still saving: Eject comes back, the rest stays off
+    saving = dict(op="scan", phase="saving", frames_total=4, frames_done=4, percent=100,
+                  writer=dict(step="encode", frame=4, frames_total=4, percent=91))
+    assert state(saving) == (False, False, True, False)
+    # writer-only record (scan part gone): the same
+    writer_only = dict(writer=dict(step="hash", frame=4, frames_total=4, percent=100))
+    assert state(writer_only) == (True, False, True, True)
+    # a job of this window owns the busy flag: everything off, Eject only when idle
+    win.busy = True
+    assert state(None)[:4] == (False, False, True, False)
+    win.busy = False
+    # back to idle: everything re-enabled
+    win._scanner_media = True
+    assert state(None) == (True, False, True, True)
+    # the save bar shows only while the writer has something to say
+    win._tick_progress()
+    assert not win.progress_save.get_visible()
+    win._update_save_bar(dict(step="gem", frame=1, frames_total=2, percent=70))
+    assert win.progress_save.get_fraction() == 0.7
+    win._update_save_bar(None)
+    assert not win.progress_save.get_visible()
+    win.destroy()
+
+
+def test_gui_window_refuses_to_close_while_saving():
+    # the writer must drain before the app quits: closing mid-write is refused
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from nkfilm import gui, progress as prog
+    win = gui.NKFilmWindow()
+    win.busy = False
+    assert win._on_delete_event() is False        # idle: the close goes ahead
+    win.busy = True
+    assert win._on_delete_event() is True         # a job of this window is running
+    win.busy = False
+    old = prog.DEFAULT_PATH
+    p = Path(tempfile.mkdtemp()) / "prog.json"
+    prog.DEFAULT_PATH = old
+    try:
+        prog.write(p, op="scan", phase="saving", frames_total=2, frames_done=2, percent=100)
+        prog.write_writer(p, step="encode", frame=2, frames_total=2, percent=91)
+        rec = prog.read(p)
+        win._update_sensitivity(rec)
+        assert prog.writer_of(rec) is not None
+        # _on_delete_event reads the live record; point the module at this file
+        prog.DEFAULT_PATH = p
+        assert win._on_delete_event() is True
+        prog.write_writer(p)                       # writer idle again
+        prog.write(p, op="scan", phase="done", frames_total=2, frames_done=2, percent=100)
+        assert win._on_delete_event() is False
+    finally:
+        prog.DEFAULT_PATH = old
+        prog.clear(p)
+    win.destroy()
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

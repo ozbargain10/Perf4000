@@ -2,7 +2,10 @@
 
 Written by the CLI (scan / measure / preview) through a callback into the
 nkscan bindings, and read by the GTK app on a timer so the user sees the scan
-as it happens.
+as it happens.  The scan record also carries an optional "writer" object: the
+post-processing / saving step of the background writer (ice, gem, roc, encode,
+measure, hash) for the frame it is working on, so the window can show a second
+bar for the save while the scan bar belongs to the scanner.
 
 One JSON object in a fixed path; absent means idle.
 """
@@ -10,23 +13,64 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
 DEFAULT_PATH = Path(os.environ.get("NKFILM_PROGRESS", "/tmp/nkfilm-progress.json"))
 
+# the capture loop and the writer thread both update the one file
+_LOCK = threading.RLock()
+
+
+def _update(path, mutate):
+    p = Path(path) if path else DEFAULT_PATH
+    with _LOCK:
+        try:
+            obj = json.loads(p.read_text())
+        except (OSError, ValueError):
+            obj = {}
+        if not isinstance(obj, dict):
+            obj = {}
+        mutate(obj)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        try:
+            tmp.write_text(json.dumps(obj))
+            os.replace(tmp, p)
+        except OSError:
+            pass
+
 
 def write(path=None, **fields):
-    """Replace the progress object atomically."""
-    p = Path(path) if path else DEFAULT_PATH
-    fields.setdefault("pid", os.getpid())
-    fields["t"] = round(time.time(), 3)
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    try:
-        tmp.write_text(json.dumps(fields))
-        os.replace(tmp, p)
-    except OSError:
-        pass
+    """Replace the scan part of the progress object atomically.
+
+    The writer record (if any) is preserved: the two are written by different
+    threads and neither may erase the other.
+    """
+    def mutate(obj):
+        writer = obj.get("writer")
+        obj.clear()
+        obj.update(fields)
+        obj.setdefault("pid", os.getpid())
+        obj["t"] = round(time.time(), 3)
+        if writer is not None:
+            obj["writer"] = writer
+
+    _update(path, mutate)
+
+
+def write_writer(path=None, **fields):
+    """Set the writer (post-processing / saving) record; no fields clears it."""
+    def mutate(obj):
+        if not fields:
+            obj.pop("writer", None)
+            return
+        rec = dict(fields)
+        rec.setdefault("pid", os.getpid())
+        rec["t"] = round(time.time(), 3)
+        obj["writer"] = rec
+
+    _update(path, mutate)
 
 
 def _is_nkfilm(pid: int) -> bool:
@@ -39,41 +83,92 @@ def _is_nkfilm(pid: int) -> bool:
     return "nkfilm" in cmd and "test" not in cmd.lower()
 
 
+def _live(rec, path) -> bool:
+    """True when a record was written by a live nkfilm process."""
+    if not isinstance(rec, dict):
+        return False
+    pid = rec.get("pid")
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if not pid or not os.path.exists(f"/proc/{pid}"):
+        return False
+    # A record written by some other program (a test run, a bench script) is
+    # not ours to show: only an nkfilm process may drive the window.
+    if pid != os.getpid() and not _is_nkfilm(pid):
+        return False
+    return True
+
+
 def read(path=None):
     """Current progress object, or None when nothing is running.
 
     A record written by a process that has since exited (a crash, a kill) is
     stale by definition: the pid in the record is gone, so it reads as idle
     rather than pinning the GUI on the last phase forever.
+
+    The scan part and the optional "writer" part are validated separately: a
+    scan that has finished leaves no scan record, but a writer still saving the
+    last frame is reported as {"writer": {...}} so the window can show the save
+    bar (and offer Eject) while the scanner itself is idle.
     """
     p = Path(path) if path else DEFAULT_PATH
-    try:
-        obj = json.loads(p.read_text())
-    except (OSError, ValueError):
+    with _LOCK:
+        try:
+            obj = json.loads(p.read_text())
+        except (OSError, ValueError):
+            return None
+    if not isinstance(obj, dict):
         return None
-    pid = obj.get("pid")
-    if not pid or not os.path.exists(f"/proc/{int(pid)}"):
+    writer = obj.pop("writer", None)
+    if not _live(writer, p):
+        writer = None
+    scan = None
+    if _live(obj, p):
+        # A finished operation is idle by definition. The record cannot be
+        # cleared by its writer alone: the GUI runs its own preview in a worker
+        # thread of the GUI process, so the pid stays alive and the record would
+        # pin the window in "busy" (drag locked, bar full) forever.
+        finished = obj.get("phase") in ("done", "error")
+        # A record left on its last frame (older measure runs wrote frame_done
+        # but no final done) is finished too: every frame is accounted for.
+        if (obj.get("phase") == "frame_done"
+                and obj.get("frames_done") is not None
+                and obj.get("frames_done") == obj.get("frames_total")):
+            finished = True
+        if not finished:
+            scan = obj
+    if scan is None and writer is None:
         clear(p)
         return None
-    # A record written by some other program (a test run, a bench script) is
-    # not ours to show: only an nkfilm process may drive the window.
-    if int(pid) != os.getpid() and not _is_nkfilm(int(pid)):
+    out = dict(scan) if scan is not None else {}
+    if writer is not None:
+        out["writer"] = writer
+    return out
+
+
+def scan_of(p):
+    """The scan part of a read() result, or None when the scanner is idle."""
+    if not p or p.get("phase") is None:
         return None
-    # A finished operation is idle by definition. The record cannot be cleared
-    # by its writer alone: the GUI runs its own preview in a worker thread of
-    # the GUI process, so the pid stays alive and the record would pin the
-    # window in "busy" (drag locked, bar full) forever.
-    if obj.get("phase") in ("done", "error"):
-        clear(p)
-        return None
-    # A record left on its last frame (older measure runs wrote frame_done but no
-    # final done) is finished too: every frame is accounted for, so idle.
-    if (obj.get("phase") == "frame_done"
-            and obj.get("frames_done") is not None
-            and obj.get("frames_done") == obj.get("frames_total")):
-        clear(p)
-        return None
-    return obj
+    return p
+
+
+def writer_of(p):
+    """The writer (post-processing / saving) part of a read() result, or None."""
+    return (p or {}).get("writer") or None
+
+
+def describe_writer(w):
+    """One line for the save bar: 'saving frame 3 - encode'."""
+    if not w:
+        return ""
+    frame = w.get("frame")
+    of = w.get("frames_total")
+    bit = f"saving frame {frame}" + (f" of {of}" if of else "") if frame is not None else "saving"
+    step = w.get("step")
+    return f"{bit} - {step}" if step else bit
 
 
 def clear(path=None):

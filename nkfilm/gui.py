@@ -9,6 +9,7 @@ scanner stays under one owner.
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -521,6 +522,23 @@ class NKFilmWindow(Gtk.Window):
         # always poll the progress file: a scan started from the CLI (or any
         # other client) still shows here while it runs
         self._progress_source = GLib.timeout_add(500, self._tick_progress)
+        self.connect("delete-event", self._on_delete_event)
+
+    def _on_delete_event(self, *_):
+        """Refuse to close the window while a frame is still being written.
+
+        The writer drains in the worker thread of the scan job; letting the
+        window close would take the process down mid-encode and leave a broken
+        file where the frame should be.  Refuse, say so, and let the user close
+        again when the save bar is gone.
+        """
+        from . import progress as prog
+        p = prog.read()
+        if self.busy or prog.writer_of(p):
+            self.log("still saving a frame - the window closes when the write has finished")
+            self.set_status("saving: wait for the save bar to finish")
+            return True   # stop the close
+        return False
 
     # ------------------------------------------------------------- layout
     def _build(self):
@@ -557,7 +575,18 @@ class NKFilmWindow(Gtk.Window):
         bar.pack_start(self.status_label, True, True, 6)
         self.progress_bar = Gtk.ProgressBar()
         self.progress_bar.set_size_request(180, -1)
+        self.progress_bar.set_tooltip_text(CONTROL_TIPS["progress_bar"])
         bar.pack_start(self.progress_bar, False, False, 4)
+        # the save bar: post-processing and writing the frame, which runs on
+        # after the scanner is done with it.  Hidden whenever the writer is idle.
+        self.progress_save = Gtk.ProgressBar()
+        self.progress_save.set_size_request(140, -1)
+        self.progress_save.set_no_show_all(True)   # shown only while saving
+        self.progress_save.set_tooltip_text(
+            "How far through cleaning up and saving the frame the app is. "
+            "It shows only while a frame is being processed and written, which "
+            "carries on after the scanner has finished the frame.")
+        bar.pack_start(self.progress_save, False, False, 4)
         self.scanner_label = Gtk.Label()
         self.scanner_label.set_halign(Gtk.Align.END)
         self.scanner_label.set_tooltip_text(
@@ -1148,16 +1177,38 @@ values leave the control as it is."""
             self._scanner_probe_at = now
             self._probe_media()
 
+    def _update_save_bar(self, writer):
+        """The second bar: only while the writer is post-processing / saving."""
+        from . import progress as prog
+        if not writer:
+            if self.progress_save.get_visible():
+                self.progress_save.set_fraction(0.0)
+                self.progress_save.hide()
+            self.progress_save.set_text("")
+            return
+        if not self.progress_save.get_visible():
+            self.progress_save.show()
+        pc = writer.get("percent")
+        try:
+            self.progress_save.set_fraction(max(0.0, min(1.0, float(pc) / 100.0)))
+        except (TypeError, ValueError):
+            self.progress_save.pulse()
+        self.progress_save.set_text(prog.describe_writer(writer))
+
     def _tick_progress(self):
         from . import progress as prog
         p = prog.read()
+        scan = prog.scan_of(p)
+        writer = prog.writer_of(p)
+        self._update_save_bar(writer)
         if getattr(self, "_done_dialog", None) is not None:
             # a CLI run touches the plan, the manifest or the progress record;
             # any such action closes the completion popup as 'ok'
             if self._cli_signature() != getattr(self, "_done_sig", None):
                 self._close_done_popup()
-        self._update_scanner_indicator(p)
-        self.preview.set_locked(bool(p) or self.busy)
+        self._update_scanner_indicator(scan)
+        self._update_sensitivity(p)
+        self.preview.set_locked(bool(scan) or self.busy)
         self._sync_panel_state(p)
         if getattr(self, "drag_hint", None) is not None:
             self.drag_hint.set_text("(dragging locked while the scanner is busy)"
@@ -1179,6 +1230,15 @@ values leave the control as it is."""
             return True
         if not self.busy:
             self._foreign_active = True
+        if scan is None:
+            # the scanner is done and only the writer is finishing the last
+            # frame: the scan bar belongs to the scanner, so it goes idle while
+            # the save bar shows the writing
+            if not self.busy:
+                self.progress_bar.set_fraction(0.0)
+            self.set_status(prog.describe_writer(writer))
+            return True
+        p = scan
         pc = p.get("percent")
         if pc is not None:
             self.progress_bar.set_fraction(max(0.0, min(1.0, float(pc) / 100.0)))
@@ -1220,6 +1280,7 @@ values leave the control as it is."""
 
     def _end_progress(self):
         self.progress_bar.set_fraction(0.0)
+        self._update_save_bar(None)
 
     def log(self, text):
         buf = self.log_view.get_buffer()
@@ -1242,7 +1303,7 @@ values leave the control as it is."""
             return
         self._keep_view = False
         self.busy = True
-        self.btn_stop.set_sensitive(True)
+        self._update_sensitivity()
         self.set_status("working...")
         self._begin_progress()
 
@@ -1255,9 +1316,9 @@ values leave the control as it is."""
                 def fail():
                     self._end_progress()
                     self.busy = False
-                    self.btn_stop.set_sensitive(False)
                     self.log(f"{fn.__name__} failed: {exc!r}")
                     self.set_status(f"{fn.__name__} failed")
+                    self._update_sensitivity()
                     return False
 
                 GLib.idle_add(fail)
@@ -1266,11 +1327,11 @@ values leave the control as it is."""
             def finish():
                 self._end_progress()
                 self.busy = False
-                self.btn_stop.set_sensitive(False)
                 self.set_status("idle")
                 if done:
                     done(*result)
                 self._restore_view()
+                self._update_sensitivity()
                 return False
 
             GLib.idle_add(finish)
@@ -1301,9 +1362,37 @@ values leave the control as it is."""
         self._async(api.status, None, done=done)
 
     def on_eject(self, *_):
+        """Hand the strip back.  The scanner's business only: it stays live while
+        the writer is still saving the last frame, and the save carries on."""
         def done(rc, text):
             self.log(text)
 
+        from . import progress as prog
+        p = prog.read()
+        writer = prog.writer_of(p)
+        scan = prog.scan_of(p)
+        if scan is not None and scan.get("phase") != "saving":
+            self.log("the scanner is in the middle of a frame: eject after it finishes")
+            return
+        if self.busy and not writer:
+            return
+        if self.busy:
+            # a scan of this window still has its writer draining: the eject
+            # runs alongside it in its own thread and never waits for the queue
+            def run_eject():
+                try:
+                    rc, text = api.eject(None)
+                except Exception as exc:  # noqa: BLE001
+                    rc, text = 1, f"eject failed: {exc!r}"
+
+                def finish():
+                    self.log(text)
+                    return False
+
+                GLib.idle_add(finish)
+
+            threading.Thread(target=run_eject, daemon=True).start()
+            return
         self._async(api.eject, None, done=done)
 
     def _plan_dir(self):
@@ -1371,6 +1460,65 @@ values leave the control as it is."""
         for spin in self.offset_spins.values():
             if spin.get_sensitive() != editable:
                 spin.set_sensitive(editable)
+
+    # ---------------------------------------------------------- sensitivity
+    # The settings that belong to the scan plan: they are fixed for the length
+    # of a roll, so the whole panel is greyed out while a job runs.
+    SETTING_ATTRS = (
+        "roll_entry", "strip_spin", "target_combo", "dpi_combo", "samples_spin",
+        "measure_dpi", "out_dpi_combo", "compress_combo", "frames_entry",
+        "exposure_spin", "clip_guard_check", "hdr_combo", "dust_check",
+        "dust_combo", "hwice_check", "gem_combo", "roc_combo", "wb_combo",
+        "stock_entry", "overwrite_check",
+    )
+    ACTION_ATTRS = ("btn_status", "btn_preview", "btn_load", "btn_measure",
+                    "btn_scan", "btn_auto")
+
+    def _settings_panel_widgets(self):
+        ws = [getattr(self, a) for a in self.SETTING_ATTRS]
+        ws += [self.preset_name_entry, self.preset_save_btn]
+        ws += [self.preset_buttons[n] for n in sorted(self.preset_buttons)]
+        return ws
+
+    def _update_sensitivity(self, p=None):
+        """Every enable/disable decision in the window, in one place.
+
+        Called from each busy/state change and from the progress poll, so the
+        buttons and the settings panel always agree with the scanner:
+
+        * Status / Preview / Load plan / Measure / Scan / Full auto: only while
+          nothing is running (a job of this window or one started from the CLI).
+        * Stop after frame: only while a scan is actually capturing; once the
+          last frame is captured there is nothing left to stop.
+        * Eject: only while the scanner is idle and there is film to hand back -
+          it stays live while the writer is still saving the last frame, and is
+          never live mid-frame.
+        * the settings panel and the presets: not while a job is running.
+        """
+        from . import progress as prog
+        if p is None:
+            p = prog.read()
+        scan = prog.scan_of(p)
+        writer = prog.writer_of(p)
+        job_running = bool(self.busy) or scan is not None
+        saving_only = scan is not None and scan.get("phase") == "saving"
+        scanner_idle = scan is None or saving_only
+        for attr in self.ACTION_ATTRS:
+            w = getattr(self, attr, None)
+            if w is not None and w.get_sensitive() == job_running:
+                w.set_sensitive(not job_running)
+        # Stop: only a capture in progress can still be stopped
+        stop_on = scan is not None and not saving_only
+        if self.btn_stop.get_sensitive() != stop_on:
+            self.btn_stop.set_sensitive(stop_on)
+        # Eject: the scanner's business only - the writer queue does not gate it
+        eject_on = bool(scanner_idle and self._scanner_media is not False)
+        if self.btn_eject.get_sensitive() != eject_on:
+            self.btn_eject.set_sensitive(eject_on)
+        for w in self._settings_panel_widgets():
+            if w is not None and w.get_sensitive() == job_running:
+                w.set_sensitive(not job_running)
+        return writer
 
     def populate_frames(self):
         for row in self.frame_list.get_children():
