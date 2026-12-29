@@ -505,7 +505,9 @@ class PreviewArea(Gtk.DrawingArea):
 
 class NKFilmWindow(Gtk.Window):
     def __init__(self, application=None):
-        super().__init__(application=application, title="NKFilm - Coolscan LS-4000")
+        from . import __version__
+        super().__init__(application=application,
+                         title=f"NKFilm {__version__} - Coolscan LS-4000")
         self.set_default_size(1150, 850)
         self.plan_path = None
         self.plan = None
