@@ -1537,7 +1537,7 @@ record on the autofocus-drifted family, not an acceptance test.
   deviation from 1 is 0.28 flat vs 0.21 shipped, so the flat version is
   slightly worse on g0 and is NOT shipped - the clip band stays.
 
-### The noise-table VST LUT: ported, measured, does not pass the gates (2026-12-29 16:15 AEDT)
+### The noise-table VST LUT: the f9 scale, and why it still does not ship
 
 The DLL's real input transform is not a fitted sigma clip: FUN_1001a600
 measures a per-block record (flag, level, noise, weight) on 16x16 blocks
@@ -1545,7 +1545,7 @@ measures a per-block record (flag, level, noise, weight) on 16x16 blocks
 level-by-deviation stat, FUN_10017140 turns that into a 3 x 256 noise table,
 FUN_100176b0 interpolates it and FUN_100183a0 integrates
 `f(v) = 1/(noise(v) * f9^2)` into the 65536-entry inlut.  All five stages are
-now ported: `nkfilm/dllmeasure.py` (records / stat / noise_table / noise_at /
+ported: `nkfilm/dllmeasure.py` (records / stat / noise_table / noise_at /
 inlut / frame_inlut).
 
 Verified against the live dumps of the 14:52-15:00 run before it was used on
@@ -1558,32 +1558,107 @@ g0/f1 (roc-re/analysis/28_full_chain.py, dll_measure.py):
 - stat: 0 of 196608 cells differ; noise table: 0 of 768; inlut: max |d| 1.4e-6
   on values to 6.3 (float accumulation order).
 
-Wired into `gem.reduce_rgb` behind `VST_NOISE_TABLE` / `VST_NOISE_F92`
-(default off, the clip band is the fallback).  Measured with it on, 16:05-16:15:
+#### The f9 scale (FUN_100183a0 asm 0x100183b6..0x10018408, transcribed)
 
-| | R | G | B |
-|---|---:|---:|---:|
-| g0 median block \|F\| (ref 1.930 / 1.848 / 1.719) | 5.81 | 6.01 | 7.08 |
-| f1 median block \|F\| (ref 0.608 / 0.421 / 0.206) | 4.43 | 5.75 | 5.44 |
-| g0 GEM-3 port/Nikon ladder, f9^2 = 1 | 1.48..3.83 | 1.46..4.03 | 1.46..3.93 |
-| g0 ladder, f9^2 = 3.0 | 0.75..1.49 | 0.91..1.67 | 0.83..1.66 |
+```
+for ch:
+    f9   = n_int * (1/499) * sqrt(0.4 * ctx[0x2c])   ; 1/499 = f32 0x10059c84
+                                                       ; 0.4   = f32 0x10069260
+    f9^2 = f32(f9 * f9)                              ; kept in a stack slot
+    per v: f = noise(v) * f9^2 ; f = 1/f (1.0 where f == 0) ; trapz in f32
+```
 
-At f9^2 = 1 the LUT is 3.0-4.1x steeper than the dll_flat9 control on g0 and
-7-26x on f1 (inlut tail 16.6/98.6/91.7 on g0, 26.3/27.7/44.1 on f1, against
-4.2-6.3 on the two live scans); the ladder fails the 0.75-1.63 gate.  With
-f9^2 = 3.0 - the value that makes g0 \|F\| land on the reference - the ladder
-is 0.746..1.670, still just outside, and f1 \|F\| is still 2.4-6.4x the
-reference.
+`n_int = (int)table[ch][0] & 0xffff`, where `table` is the 3 x 289 float
+array at **0x100bf520** (one 17x17 entry per channel, DC at index 144).
+`ctx[0x2c]` is the block-magnitude maximum.
 
-What is missing is the per-channel scale f9 = n_int * (1/499) *
-sqrt(0.4 * ctx[0x2c]): the DLL takes n_int from its 500-bin magnitude
-histogram (FUN_10018010 fills 0x100bf520, count of unwritten slots per bin)
-and ctx[0x2c] from the block-magnitude maximum (FUN_1001a210).  Neither is
-ported, and the two live scans gave f9 = 1.03 (p119, ctx2c 13.0) and 1.38-1.54
-(dbg23, ctx2c 17.7), i.e. f9^2 1.06-1.9, well short of the 3.0-4.1 g0 wants.
+**FUN_1001a210(records, strength_or_null, ctx, first, weighted)** (asm
+0x1001a210): `if (first) ctx[0x2c] = 0.0f`; then the max over all channels and
+all 289 bins of the 20-byte record's +0xc float - `records[ch*289 + b]` at
+stride 20 bytes - into `ctx[0x2c]`.  In the weighted branch only channels
+with `strength[ch] > 0` contribute, each value divided by `strength[ch]`
+(`(1.0f/strength[ch]) * value`), the same reading as the "Track Max 3x3 Freq
+vs Mag" note in section 4.  It is a plain running maximum; nothing is
+quantised here.
+
+**FUN_10018010(counts, rect, in_labels, out_labels)** (asm 0x10018010..0x10018393)
+is what fills 0x100bf520, and it is NOT a histogram of counts.  It works on a
+label raster of 289 columns x 500 rows per channel (0x23474 = 500*289 bytes,
+row stride 0x121 = 289; the three label bytes are 0x01 = 0x1006921c,
+0x04 = 0x10069220, 0x08 = 0x10069222):
+
+- phase A (0x100180b6..0x100181ca): per channel and per column it reads the
+  input labels (row range from rect+0x908..0x90c), computes a mean row from
+  the run lengths and sums it accumulates, and writes label 0x04 on one row
+  per column, clamped to 1..0x120 (288) and offset by 500*ch.
+- phase B (0x100181d0..0x100182cd): per column it walks up from that row
+  counting the distance to the next 0x04 and the next 0x01 (500-step limit),
+  blends the two distances with the column fraction (1/288 = f32 0x10059c80,
+  +0.5, truncating conversion 0x10006fb8), and writes label 0x08 at
+  `row = 500*ch + that` (which is why 288 is the clamp: it stays inside the
+  500-row block).
+- readout (0x10018317..0x1001838a): `table[ch][col] = (float)r` for the LAST
+  row r in 0..499 (0x1f4) whose label is 0x08, else the slot keeps its old
+  value.  `table` is 0x100bf520, written nowhere else.
+
+So `n_int` is table[ch][0]: the row index (0..499) the ridge search lands on
+in column 0 - not "count of unwritten slots per bin".  Column 0 is corner bin
+(0,0) of the 17x17 grid (highest frequency), so f9 is in the units of the
+magnitude histogram row: because FUN_10019bf0 bins magnitudes as
+`b = floor(sqrt(mag/grain)/(sqrt(0.4*ctx2c)/499) + 0.5)`, f9 works out as
+`sqrt(mag0 / grain_strength)` - the measured magnitude of the corner bin
+relative to the block's grain strength.
+
+#### What is validated, and what is not
+
+- the formula: solved from the live inluts of the two 14:52-15:00 scans, exact
+  at `n_int = 225 / 225 / 238` (p119, ctx2c 13.0118) and `259 / 288 / 286`
+  (dbg23, ctx2c 17.740) - neighbours are off by 0.03 in the LUT, these give 0
+  (roc-re/ROC.md, section 5 of the 15:xx live23 note).  With them
+  `f9 = 1.03 / 1.03 / 1.09` and `1.38 / 1.54 / 1.53`, i.e. f9^2 1.06 / 1.06 /
+  1.19 and 1.90 / 2.37 / 2.34.  `dllmeasure.f9()` / `f92()` reproduce those
+  numbers from the formula.
+- the table: the only dump of 0x100bf520 is
+  `gem-re/wine32/drive_c/drag/tab_bf520.bin` (3 x 289, values 266..355, from
+  the probe83 Wine run of 27 Dec 00:16 - no log of its input survives), and no
+  live scan dump carries it.  There is nothing to compare cell for cell, and
+  no port of FUN_10017820 (the ridge that builds the labels) to compare
+  against: the chain that produces n_int from pixels is
+  block 17x17 |FFT| (FUN_10012980/square) -> FUN_1001a2f0 (records) ->
+  FUN_10019bf0 (500 x 289 histogram) -> FUN_10019e50 (per-channel max
+  normalise) -> FUN_10017820 (labels) -> FUN_10018010 (table).  FUN_10017820
+  is a 289-column version of the FUN_10017140 water-fill (0.05/0.05*1.2
+  window, +-10 % 0.9/1.1 comparisons at 0x10059c60/0x10059c58), about 480
+  lines of decompiled goto soup; it is NOT ported.
+
+#### The gates at every admissible f9
+
+f9^2 is bounded by the formula itself: n_int is a row index clamped to 499, so
+`f9^2 <= 0.4 * ctx[0x2c]` (5.20 at ctx2c 13.01, 7.10 at ctx2c 17.74).  The two
+acceptance tables (same crops and references as before: g0 GEM-3 port/Nikon
+band-ratio ladder, gate 0.75..1.63; f1 median block |F| against the DLL
+reference 0.608 / 0.421 / 0.206), `gem-re/up/nt_gate_f9.py`:
+
+| f9^2 (R/G/B) | f1 \|F\| ratio R/G/B | g0 ladder R | G | B |
+|---|---:|---|---|---|
+| 1.06 / 1.06 / 1.19 (p119 live) | 6.88 / 12.87 / 22.17 | 1.46..3.64 | 1.45..3.86 | 1.40..3.54 |
+| 1.90 / 2.37 / 2.34 (dbg23 live) | 3.84 / 5.76 / 11.27 | 0.95..2.11 | 1.04..2.00 | 0.93..2.03 |
+| 5.20 (ceiling, p119 n=499) | 1.40 / 2.62 / 5.07 | 0.50..1.09 | 0.61..1.21 | 0.62..1.07 |
+| 7.10 (ceiling, dbg23 n=499) | 1.03 / 1.92 / 3.72 | 0.39..0.96 | 0.47..1.05 | 0.46..0.90 |
+
+Every row fails the ladder gate: at the live-measured f9^2 the LUT is still
+3.6-3.9x too steep on g0 and 3.8-22x on f1; at the hard ceiling the ladder has
+dropped BELOW 0.75 in all three channels while f1 |F| is still 1.0-5.1x the
+reference.  The f9^2 that would put g0 inside 0.75..1.63 is around 2.6-3.5,
+and at that value f1 |F| is still ~1.5-4x the reference (|F| goes as 1/f9^2).
+There is no admissible f9 that passes both gates, so the missing n_int could
+not change the decision.
+
 Per the acceptance rule (ship only if g0 stays inside 0.75-1.63 and f1 |F|
 moves toward the DLL reference) the noise-table path is NOT shipped: the clip
-band stays and VST_NOISE_TABLE is off.
+band stays and VST_NOISE_TABLE is off.  The FUN_10017820 ridge is left
+unported - porting it would only produce a different number inside a path
+that fails at every value.
 
 ### The HDR colour cast was a real bug in the fusion, and it is fixed (2026-12-29 16:25 AEDT)
 

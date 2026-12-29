@@ -15,9 +15,23 @@ probe119 dumps): records exact with the 200-bin validity mask, stat exact
 its own value (float accumulation order; see roc-re/analysis/28_full_chain.py
 and dll_measure.py).
 
-What the DLL does that is NOT reproduced here: the per-channel scale f9 is
-built from a 500-bin magnitude histogram (FUN_10018010 -> DAT_100100bf520) and
-the block-magnitude max ctx+0x2c; the port takes f9 as a parameter.
+What the DLL does that is NOT reproduced here: the per-channel scale f9.
+It is (FUN_100183a0 asm 0x100183b6..0x10018408)
+
+    f9   = n_int * (1/499) * sqrt(0.4 * ctx[0x2c])          (1/499 = 0x10059c84,
+                                                             0.4 = 0x10069260)
+    f9^2 = f32(f9 * f9)                                     stored f32
+
+with ctx[0x2c] the block-magnitude max (FUN_1001a210: max over the 289 bins of
+each channel's 20-byte record's +0xc float, divided by the per-channel grain
+strength when the weighted variant runs) and n_int = table[ch][0], the
+0x100bf520 3 x 289 float table FUN_10018010 fills at 0x10018340.  n_int is
+NOT a histogram count: it is a row index (0..499) in the 289-column label
+raster FUN_10017820 builds over the 500 x 289 magnitude histogram of the
+"Measure 3x3 Freq vs Mag weighted" pass.  f9_from() below is the formula;
+computing n_int needs FUN_10017820/FUN_10018010, which are not ported, so
+frame_inlut still takes f9^2 as a parameter.  Live-measured f9^2: 1.06 /
+1.06 / 1.19 (p119, ctx2c 13.01) and 1.90 / 2.37 / 2.34 (dbg23, ctx2c 17.74).
 """
 from __future__ import annotations
 
@@ -350,6 +364,25 @@ def noise_at(noise: np.ndarray, ch: int, x: float,
     frac = t - i0
     return ((float(noise[ch][i0]) * (1.0 - frac) + float(noise[ch][i1]) * frac)
             * float(np.float32(1.0 / 255.0)) * ctx40)
+
+
+def f9(n_int: float, ctx2c: float) -> float:
+    """FUN_100183a0's per-channel scale: n_int * (1/499) * sqrt(0.4 * ctx[0x2c]).
+
+    ``n_int`` is table[ch][0] of the 3 x 289 table at 0x100bf520 (the row
+    index FUN_10018010 finds for column 0, 0..499), ``ctx2c`` is the
+    block-magnitude max of FUN_1001a210.  Both are DLL-side measurements the
+    port does not compute yet.
+    """
+    return float(n_int) * float(np.float32(1.0 / 499.0)) * float(np.sqrt(
+        np.float32(0.4) * np.float32(ctx2c)))
+
+
+def f92(n_int, ctx2c) -> float:
+    """f9^2 as the DLL stores it: f32(f9 * f9), per channel when given lists."""
+    if np.ndim(n_int):
+        return [float(np.float32(f9(a, b) ** 2)) for a, b in zip(n_int, ctx2c)]
+    return float(np.float32(f9(n_int, ctx2c) ** 2))
 
 
 def inlut(noise: np.ndarray, ctx: dict, f92=1.0,

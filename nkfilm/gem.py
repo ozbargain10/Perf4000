@@ -123,8 +123,12 @@ VST_SIGMA_MAX = 1.10
 #: noise table, FUN_100176b0 lookup, FUN_100183a0 inlut) instead of the
 #: fitted sigma_v clip band above.  The clip band stays as the fallback when
 #: this is off.  VST_NOISE_F92 is the f9^2 scale FUN_100183a0 applies per
-#: channel; the DLL takes it from its 500-bin magnitude histogram, which the
-#: port does not reproduce, so it is a parameter here.
+#: channel: f9 = n_int * (1/499) * sqrt(0.4 * ctx[0x2c]) with n_int =
+#: table[ch][0] of the 3 x 289 table at 0x100bf520 and ctx[0x2c] the
+#: block-magnitude max (nkfilm.dllmeasure.f9 / f92).  The port does not
+#: reproduce n_int (FUN_10017820/FUN_10018010), so it is a parameter; the live
+#: scans measured f9^2 = 1.06/1.06/1.19 and 1.90/2.37/2.34.  Off because no
+#: value of f9^2 passes both gates - see GEM.md.
 VST_NOISE_TABLE = False
 VST_NOISE_F92 = 1.0
 
