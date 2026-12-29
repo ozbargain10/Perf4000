@@ -125,7 +125,7 @@ VST_SIGMA_MAX = 1.10
 #: this is off.  VST_NOISE_F92 is the f9^2 scale FUN_100183a0 applies per
 #: channel; the DLL takes it from its 500-bin magnitude histogram, which the
 #: port does not reproduce, so it is a parameter here.
-VST_NOISE_TABLE = True
+VST_NOISE_TABLE = False
 VST_NOISE_F92 = 1.0
 
 
