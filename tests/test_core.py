@@ -947,6 +947,25 @@ def test_hdr_fuse_linear_passes_are_identity_per_channel():
     assert d.max() <= 1, int(d.max())
 
 
+def test_roc_approx_is_identity_at_zero_and_monotone_above():
+    """APPROXIMATE ROC (nkfilm/roc.py): level 0 changes nothing, level > 0
+    builds monotone tables and pulls the channel medians towards the median."""
+    from nkfilm import roc
+
+    rng = np.random.default_rng(1)
+    img = rng.integers(6000, 40000, size=(64, 64, 3)).astype(np.uint16)
+    img[..., 1] = img[..., 1] // 2          # make the green channel darker
+    assert np.array_equal(roc.apply(img, 0), img)
+    an = roc.analyze(img)
+    tab = roc.build_tables(an, 10)
+    for c in range(3):
+        assert np.all(np.diff(tab[c].astype(np.int32)) >= 0)
+    out = roc.apply(img, 10, analysis=an)
+    before = abs(float(an.middle[1]) - float(an.middle[0]))
+    after = abs(float(np.median(out[..., 1])) - float(np.median(out[..., 0])))
+    assert after < before
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

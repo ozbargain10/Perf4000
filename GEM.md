@@ -1643,6 +1643,38 @@ and same 30 s `_probe_media` timer as ./filmgui; it loads a plan into
 - After the checks the GUI and both helper processes were stopped: no nkfilm
   or GUI process is left running.
 
+### Digital ROC: closed as APPROXIMATE - the Nikon reference is not obtainable (2026-12-29 17:00 AEDT)
+
+The ROC ("Digital ROC") stage of DRAGNKL1 is fully specified and verified on live
+data (roc-re/ROC.md: inlut -> unmix -> level LUT, 0.013 of a 16-bit count over
+229 block pairs), but the level LUT is built from a "normalize statistics"
+image that Nikon Scan's host produces itself: in NikonScan4.ds, CDRAGProcessCommand
+(FUN_1001a480, vtable slot 7 of CDRAGProcessCommand) hands DRAGSetStatisticsImageInfo
+the IStratoDataSource at CFrescoMaidImage+0x2ac.  That object is created inside
+CFrescoMaidImage's Strato data-notification handler (FUN_10053190, vtable slot
+75 of CFrescoMaidImage / CFrescoPreviewMaidImage) by the IStratoManager factory
+(vtable+0x2c, so the concrete class is in STRATO3.DLL, not NikonScan4.ds) and
+sized from the notification: 354 x 556, 16-bit, three channels.  Dimensions and
+data do not match anything nkscan can read:
+
+- metering prescan (the real nkscan prescan path, FORK PATCHED to dump its
+  planes: `NKSCAN_PRESCAN_DUMP=<dir>`; /home/dylan back-up
+  autoexpose_rs_pre_prescan_dump_1702.rs): 281 x 425 at 285 dpi, 14 bit, two
+  passes, ScanKind(IMAGE).  Correlation against the live reference dump:
+  |ncc| <= 0.11 (raw, after inlut, log), both orientations.
+- the 285/500 dpi plain scans and the 4000 dpi scan/downsample tests of the
+  15:40 note: also null (|ncc| <= 0.62 at best, noise floor).
+- scanner data types 80h/8Ch/8Dh: nkscan reads 8Ch (white balance exposure)
+  and 8Dh (setup, per colour) already; it never reads 80h (histogram).  None of
+  the three carries a 354 x 556 image - the only raster data type is 00h Image.
+
+So ROC is ported as nkfilm/roc.py, an APPROXIMATE implementation in the style
+of nkcolor's portable ROC (wtouchstone/nkcolor src/nkcolor/nikon/roc.py, MIT):
+per-channel 4096-bin histogram percentiles (0.2 %, 50 %, 99.8 %) mapped towards
+the medians of the three channels and blended by the ROC level 0..10.  It gives
+the look of Digital ROC (grey-point and median restoration), it is NOT the
+Nikon curve, and the level LUT is not the DLL's.  Callers must keep the label.
+
 ## 10. Reproducing this
 
 - Unpacked install: `unshield` on the retail ISO, `Twain_Source/DRAGNKL1.dll`.
