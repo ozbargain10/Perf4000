@@ -389,9 +389,13 @@ the missing term.
 
 ## 7. The input transform (`FUN_100167c0`, ctx+0x2940)
 
+(correction 2026-12-29 14:17 AEDT: the trapezoid builder is FUN_100183a0, not
+FUN_100184c0 - 184c0 fills the 289-float/ch table at ctx+0x9c. See
+roc-re/ROC.md 14:15-14:35.)
+
 Every 16-bit sample is replaced by `LUT[channel][value]` before the block is
 gathered for the FFT. The LUT is a 65536-entry float table per channel and it
-is a variance-stabilising transform: `FUN_100184c0` fills it as a trapezoid
+is a variance-stabilising transform: `FUN_100183a0` fills it as a trapezoid
 sum of the reciprocal square of the per-level noise,
 
 ```
@@ -408,7 +412,7 @@ s = round(T[ch][k]) * (1/499) * sqrt(0.4 * ctx+0x2c)
 ```
 
 (0.4 at 0x10069260, 1/499 at 0x10059c84, and the square root left on the x87
-stack at `FUN_100184c0`'s entry). 0.4 and 1/499 are the same two constants as
+stack at `FUN_100183a0`'s entry). 0.4 and 1/499 are the same two constants as
 in the histogram bin formula in section 4, so `noise(v) * s` is the grain
 magnitude in the histogram's units and `f(v) = 1 / magnitude^2`.
 
