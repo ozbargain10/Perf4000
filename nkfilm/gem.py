@@ -118,6 +118,16 @@ def _from_density(d: np.ndarray, white: float) -> np.ndarray:
 VST_SIGMA_MIN = 0.75
 VST_SIGMA_MAX = 1.10
 
+#: Build the VST input LUT from the DLL's own per-frame noise measurement
+#: (nkfilm.dllmeasure: FUN_1001a600 record, FUN_100199e0 stat, FUN_10017140
+#: noise table, FUN_100176b0 lookup, FUN_100183a0 inlut) instead of the
+#: fitted sigma_v clip band above.  The clip band stays as the fallback when
+#: this is off.  VST_NOISE_F92 is the f9^2 scale FUN_100183a0 applies per
+#: channel; the DLL takes it from its 500-bin magnitude histogram, which the
+#: port does not reproduce, so it is a parameter here.
+VST_NOISE_TABLE = True
+VST_NOISE_F92 = 1.0
+
 
 def _vst_lut(edges: np.ndarray, curve: np.ndarray, white: float,
              vmax: int, hist: np.ndarray | None = None) -> np.ndarray:
@@ -671,14 +681,30 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
     dens = np.empty((3,) + rgb.shape[:2], dtype=np.float32)
     luts = []
     psds = []
+    dll_luts = None
+    if domain == "vst" and VST_NOISE_TABLE:
+        from . import dllmeasure
+        dll_luts, info["noise_table"], _ctx = dllmeasure.frame_inlut(
+            rgb, VST_NOISE_F92)
     for c in range(3):
         plane = rgb[:, :, c].astype(np.float32)
         d = _to_density(plane, white)
         ref = _smooth_reference(d)
         edges, curve = measure_grain_strength(d, ref)
-        if domain == "vst":
-            # the DLL's input transform: sample -> LUT[sample], built from
-            # the grain curve just measured, and undone after the reduction
+        if domain == "vst" and dll_luts is not None:
+            # the DLL's own input transform: the per-frame noise table ->
+            # FUN_100183a0 inlut, then sample -> LUT[sample]
+            lut = dll_luts[c]
+            vmax = 65536
+            idx = np.clip(plane, 0, 65535).astype(np.int32)
+            if rgb.dtype == np.uint8:
+                idx = idx * 257
+            d = lut[idx].astype(np.float32)
+            ref = _smooth_reference(d)
+            luts.append((lut, vmax))
+        elif domain == "vst":
+            # the clip-band VST: sample -> LUT[sample], built from the grain
+            # curve just measured, and undone after the reduction
             vmax = int(min(plane.max(), 65535.0)) + 1
             hist = np.bincount(np.clip(plane, 0, vmax - 1).astype(np.int32)
                                .ravel(), minlength=vmax)
@@ -753,7 +779,9 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
         if luts[c] is not None:
             lut, vmax = luts[c]
             got = np.interp(res.astype(np.float32), lut,
-                            np.arange(vmax + 1, dtype=np.float32))
+                            np.arange(lut.shape[0], dtype=np.float32))
+            if vmax == 65536 and rgb.dtype == np.uint8:
+                got = got / 257.0
         if rgb.dtype == np.uint8:
             out[:, :, c] = np.clip(np.rint(got), 0, 255).astype(np.uint8)
         elif rgb.dtype == np.uint16:

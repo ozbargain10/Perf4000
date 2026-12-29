@@ -1518,6 +1518,54 @@ record on the autofocus-drifted family, not an acceptance test.
   deviation from 1 is 0.28 flat vs 0.21 shipped, so the flat version is
   slightly worse on g0 and is NOT shipped - the clip band stays.
 
+### The noise-table VST LUT: ported, measured, does not pass the gates (2026-12-29 16:15 AEDT)
+
+The DLL's real input transform is not a fitted sigma clip: FUN_1001a600
+measures a per-block record (flag, level, noise, weight) on 16x16 blocks
+(every second block), FUN_100199e0 bins them into a 3 x 256 x 256
+level-by-deviation stat, FUN_10017140 turns that into a 3 x 256 noise table,
+FUN_100176b0 interpolates it and FUN_100183a0 integrates
+`f(v) = 1/(noise(v) * f9^2)` into the 65536-entry inlut.  All five stages are
+now ported: `nkfilm/dllmeasure.py` (records / stat / noise_table / noise_at /
+inlut / frame_inlut).
+
+Verified against the live dumps of the 14:52-15:00 run before it was used on
+g0/f1 (roc-re/analysis/28_full_chain.py, dll_measure.py):
+- record: 40 sampled blocks of `p119_p118_blocks.bin` vs
+  `p119_records_measure.bin`, noise and weight ratio 1.0000, max rel err 0.000
+  with the 200-bin validity mask (table 0x1005fd30; the mode-6 dpi<4000 branch
+  of FUN_1000dca0 names 0x1005eb10 / 176 bins, which does NOT match - the live
+  measure pass used the 200-bin table);
+- stat: 0 of 196608 cells differ; noise table: 0 of 768; inlut: max |d| 1.4e-6
+  on values to 6.3 (float accumulation order).
+
+Wired into `gem.reduce_rgb` behind `VST_NOISE_TABLE` / `VST_NOISE_F92`
+(default off, the clip band is the fallback).  Measured with it on, 16:05-16:15:
+
+| | R | G | B |
+|---|---:|---:|---:|
+| g0 median block \|F\| (ref 1.930 / 1.848 / 1.719) | 5.81 | 6.01 | 7.08 |
+| f1 median block \|F\| (ref 0.608 / 0.421 / 0.206) | 4.43 | 5.75 | 5.44 |
+| g0 GEM-3 port/Nikon ladder, f9^2 = 1 | 1.48..3.83 | 1.46..4.03 | 1.46..3.93 |
+| g0 ladder, f9^2 = 3.0 | 0.75..1.49 | 0.91..1.67 | 0.83..1.66 |
+
+At f9^2 = 1 the LUT is 3.0-4.1x steeper than the dll_flat9 control on g0 and
+7-26x on f1 (inlut tail 16.6/98.6/91.7 on g0, 26.3/27.7/44.1 on f1, against
+4.2-6.3 on the two live scans); the ladder fails the 0.75-1.63 gate.  With
+f9^2 = 3.0 - the value that makes g0 \|F\| land on the reference - the ladder
+is 0.746..1.670, still just outside, and f1 \|F\| is still 2.4-6.4x the
+reference.
+
+What is missing is the per-channel scale f9 = n_int * (1/499) *
+sqrt(0.4 * ctx[0x2c]): the DLL takes n_int from its 500-bin magnitude
+histogram (FUN_10018010 fills 0x100bf520, count of unwritten slots per bin)
+and ctx[0x2c] from the block-magnitude maximum (FUN_1001a210).  Neither is
+ported, and the two live scans gave f9 = 1.03 (p119, ctx2c 13.0) and 1.38-1.54
+(dbg23, ctx2c 17.7), i.e. f9^2 1.06-1.9, well short of the 3.0-4.1 g0 wants.
+Per the acceptance rule (ship only if g0 stays inside 0.75-1.63 and f1 |F|
+moves toward the DLL reference) the noise-table path is NOT shipped: the clip
+band stays and VST_NOISE_TABLE is off.
+
 ## 10. Reproducing this
 
 - Unpacked install: `unshield` on the retail ISO, `Twain_Source/DRAGNKL1.dll`.
