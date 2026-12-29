@@ -186,6 +186,16 @@ Every frame also gets `<stem>.json` (the sidecar: how, when and with what it was
 with `--roll`, an entry in `<root>/<roll>/<roll>.json`. TIFF targets also embed a small XMP
 packet (tag 700) and a description (tag 270).
 
+The files themselves carry the standard make/model/software/date tags - 271 `Nikon`,
+272 the scanner (`Super Coolscan 4000 ED`), 305 `nkfilm <version>`, 306 the local time -
+and an XMP packet (tag 700, under 2.5 KB, skipped fields never written) with the scan's
+provenance: film, stock, roll/strip/frame, scanner, dpi, out dpi, target, samples,
+exposure factor, passes, HDR stops, offset, rect x0,y0,x1,y1, rows, cols, clip guard and
+clip fraction per channel, lead/trail margins mm, dust removal (masked fraction, clear
+level, frac), GEM (level, k), ROC level (or `off`), smear verdict and focus score. The
+sidecar `.json` stays the full record and the roll manifest stays roll state; the sha256
+is only ever in the sidecar, never inside the file.
+
 ### Safety of what gets written
 
 A frame on disk is the only copy until the backup, so the writer is careful about it.

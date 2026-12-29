@@ -674,17 +674,37 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
     Runs on the writer thread once the capture loop has moved on, so every
     value it needs is passed in rather than read from the loop's variables.
     """
-    saved = outputs.save_outputs(out_dir, stem, arr, ir_arr, result.dpi, icc, target,
-                                 out_dpi=args.out_dpi, compress=args.compress,
-                                 meta=pre_meta,
-                                 allow_overwrite=bool(getattr(args, "overwrite", False)))
-    m = measure.measure_tiff(saved[0])
-    hashes = {Path(f).name: outputs.sha256_file(f) for f in saved}
-    files = [outputs.file_record(f) for f in saved]
     if smear is None:
         smear = qc.assess_smear(arr, result.dpi)
     if focus is None:
         focus = qc.focus_detail(arr)
+    # The embedded metadata (XMP + standard tags) goes into the file as it is
+    # written, so everything it carries has to be known before the write; the
+    # margins therefore come from the in-memory array, not from the file.
+    try:
+        embed_margins = measure.measure_like_file(arr, as_dng=(target == "dng"))
+    except Exception:  # noqa: BLE001 - metadata must never stop a frame
+        embed_margins = {}
+    embed_meta = dict(pre_meta)
+    embed_meta.update({
+        "scanner": getattr(args, "scanner", None),
+        "rect": list(rect), "rows": result.rows, "cols": result.cols,
+        "clip_guard": bool(getattr(args, "clip_guard", False)),
+        "clip_fraction": {"red": round(clip[0], 5), "green": round(clip[1], 5),
+                          "blue": round(clip[2], 5), "level": 0.99},
+        "margins": {k: embed_margins.get(k) for k in ("lead_mm", "trail_mm")},
+        "ice": ({k: ice_info[k] for k in ("masked_fraction", "clear_level", "frac")}
+                if ice_info else None),
+        "gem": ({k: gem_info[k] for k in ("level", "k")} if gem_info else None),
+        "smear": smear, "focus_detail": focus,
+    })
+    saved = outputs.save_outputs(out_dir, stem, arr, ir_arr, result.dpi, icc, target,
+                                 out_dpi=args.out_dpi, compress=args.compress,
+                                 meta=embed_meta,
+                                 allow_overwrite=bool(getattr(args, "overwrite", False)))
+    m = measure.measure_tiff(saved[0])
+    hashes = {Path(f).name: outputs.sha256_file(f) for f in saved}
+    files = [outputs.file_record(f) for f in saved]
     if smear["verdict"] == "smear":
         print(f"  transport smear: the last {smear['suffix_rows']} rows from row "
               f"{smear['start_row']} repeat; the bottom of this frame is not an image"
@@ -806,6 +826,11 @@ def cmd_scan(args):
     s = _open(args)
     writer = None
     try:
+        # the scanner's own model name, for TIFF tag 272 and the XMP
+        try:
+            args.scanner = s.capabilities.product
+        except Exception:  # noqa: BLE001
+            args.scanner = None
         if not s.media_loaded():
             print("no holder loaded", file=sys.stderr)
             return 2

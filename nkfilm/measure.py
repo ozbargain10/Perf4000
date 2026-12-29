@@ -259,6 +259,31 @@ def measure_array(arr, window_mm=WINDOW_MM, bright=None, blank_std=BLANK_STD):
     }
 
 
+def measure_like_file(arr, window_mm=WINDOW_MM, bright=None, blank_std=BLANK_STD,
+                      as_dng=False):
+    """Margins for a frame that is about to be written, from the array.
+
+    measure_tiff reads a saved file back: a TIFF through Pillow's 8-bit grey
+    view, a DNG through tifffile (16-bit, scaled by its own peak).  The array
+    is put through the same view here, so the margins embedded in the XMP are
+    the same numbers the sidecar records after the write.
+    """
+    a = np.asarray(arr)
+    if as_dng:
+        g = a.astype(np.float32).mean(axis=2) if a.ndim == 3 else a.astype(np.float32)
+        hi = float(g.max()) if g.size else 0.0
+        if hi > 255.0:
+            g = g * (255.0 / hi)
+    elif a.ndim == 3:
+        s = np.rint(a.astype(np.float32) * (255.0 / 65535.0)).astype(np.float32)
+        g = s[..., 0] * 0.299 + s[..., 1] * 0.587 + s[..., 2] * 0.114
+    elif a.dtype != np.uint8 and a.size and a.max() > 255:
+        g = np.rint(a.astype(np.float32) * (255.0 / 65535.0)).astype(np.float32)
+    else:
+        g = a.astype(np.float32)
+    return measure_array(g, window_mm=window_mm, bright=bright, blank_std=blank_std)
+
+
 def measure_tiff(path, window_mm=WINDOW_MM, bright=None, blank_std=BLANK_STD):
     """Measure margins on an existing landscape TIFF (a saved frame).
 

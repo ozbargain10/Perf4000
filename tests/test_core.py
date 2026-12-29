@@ -1226,6 +1226,100 @@ def test_gui_preset_save_load_applies_every_widget():
             os.environ["XDG_CONFIG_HOME"] = old_xdg
 
 
+def _meta_probe():
+    """A sidecar-shaped meta dict with every provenance field set."""
+    return {
+        "stem": "roll1_s1_f01", "film": "negative", "format": "135", "dpi": 4000,
+        "out_dpi": 4000, "target": "negpy", "samples": 1, "exposure_factor": 1.0,
+        "passes": 1, "hdr_stops": 0.0, "offset_mm": 0.0,
+        "written": "2026-12-29T22:01:00+11:00", "scanner": "Super Coolscan 4000 ED",
+        "rect": [10, 20, 3000, 2000], "rows": 2000, "cols": 3000, "clip_guard": True,
+        "clip_fraction": {"red": 0.0012, "green": 0.0, "blue": 0.0031, "level": 0.99},
+        "margins": {"lead_mm": 1.85, "trail_mm": 2.10},
+        "ice": {"masked_fraction": 0.0123, "clear_level": 221.5, "frac": 1.0},
+        "gem": {"level": 3.0, "k": 0.42}, "roc": {"level": 5, "approximate": True},
+        "smear": {"verdict": "clean"},
+        "focus_detail": {"verdict": "measured", "score": 0.123, "texture_span": 4000.0},
+        "sha256": {"a.tif": "deadbeef"},
+    }
+
+
+def _xmp_fields(path):
+    import re
+    import tifffile
+    with tifffile.TiffFile(path) as t:
+        raw = t.pages[0].tags[700].value
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    return raw, dict(re.findall(r"<nkfilm:(\w+)>([^<]*)</nkfilm:\1>", raw))
+
+
+def test_embedded_metadata_tags_and_xmp_tiff_and_dng():
+    import tifffile
+    from nkfilm import __version__, outputs
+    d = Path(tempfile.mkdtemp(prefix="nkfilm-meta-"))
+    arr = (np.random.default_rng(1).normal(30000, 3000, (32, 48, 3))).clip(0, 65535).astype(np.uint16)
+    meta = _meta_probe()
+    tif = d / "f.tif"
+    dngp = d / "f.dng"
+    outputs.save_tiff16(tif, arr, dpi=4000, compress="deflate", meta=meta)
+    outputs.save_dng16(dngp, arr, arr[..., 0], dpi=4000, compress="deflate", meta=meta)
+
+    for path in (tif, dngp):
+        with tifffile.TiffFile(path) as t:
+            pg = t.pages[0]
+            assert pg.tags[271].value == "Nikon", (path, pg.tags[271].value)
+            assert pg.tags[272].value == "Super Coolscan 4000 ED"
+            assert pg.tags[305].value == f"nkfilm {__version__}", pg.tags[305].value
+            assert pg.tags[306].value == "2026:12:29 22:01:00", pg.tags[306].value
+
+    raw, f = _xmp_fields(tif)
+    assert len(raw.encode("utf-8")) < 2560, len(raw)
+    assert f["rect"] == "10,20,3000,2000"
+    assert f["rows"] == "2000" and f["cols"] == "3000"
+    assert f["exposure_factor"] == "1.0"
+    assert f["clip_guard"] == "True"
+    assert (f["clip_red"], f["clip_green"], f["clip_blue"]) == ("0.0012", "0.0", "0.0031")
+    assert (f["margin_lead_mm"], f["margin_trail_mm"]) == ("1.85", "2.10")
+    assert f["ice_masked_fraction"] == "0.0123" and f["ice_clear_level"] == "221.5"
+    assert f["ice_frac"] == "1.0"
+    assert f["gem_level"] == "3.0" and f["gem_k"] == "0.42"
+    assert f["roc"] == "5"
+    assert f["smear"] == "clean"
+    assert f["focus_verdict"] == "measured" and f["focus_score"] == "0.123"
+    assert f["scanner"] == "Super Coolscan 4000 ED"
+    assert "sha256" not in raw and "deadbeef" not in raw
+    # the DNG carries the same packet
+    assert _xmp_fields(dngp)[1] == f
+
+    # no roc recorded reads as 'off'; None fields are skipped, not written as 'None'
+    meta2 = dict(meta, roc=None, ice=None, gem=None)
+    tif2 = d / "g.tif"
+    outputs.save_tiff16(tif2, arr, compress="deflate", meta=meta2)
+    _raw2, f2 = _xmp_fields(tif2)
+    assert f2["roc"] == "off"
+    assert "ice_masked_fraction" not in f2 and "gem_level" not in f2
+
+
+def test_corrupt_or_missing_meta_never_breaks_a_write():
+    import tifffile
+    from nkfilm import outputs
+    d = Path(tempfile.mkdtemp(prefix="nkfilm-meta-bad-"))
+    arr = np.full((16, 24, 3), 30000, dtype=np.uint16)
+    for name, meta in (("none", None), ("str", "garbage"), ("list", [1, 2]),
+                       ("baddate", {"written": "not-a-date"}),
+                       ("badrect", {"rect": [1, 2], "clip_fraction": "x"})):
+        p = d / f"{name}.tif"
+        outputs.save_tiff16(p, arr, compress="deflate", meta=meta)
+        with tifffile.TiffFile(p) as t:
+            pg = t.pages[0]
+            assert pg.tags[271].value == "Nikon"
+            assert pg.tags[305].value.startswith("nkfilm ")
+        q = d / f"{name}.dng"
+        outputs.save_dng16(q, arr, arr[..., 0], compress="deflate", meta=meta)
+        assert q.stat().st_size > 100
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

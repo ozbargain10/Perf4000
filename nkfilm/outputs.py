@@ -57,8 +57,116 @@ def downsample(arr, factor):
     return np.stack([one(arr[:, :, c]) for c in range(arr.shape[2])], axis=-1)
 
 
+MAKE = "Nikon"
+MODEL_FALLBACK = "Super Coolscan 4000 ED"
+
+
+def _software_version() -> str:
+    """'nkfilm 0.3.x' from the package itself, never the writer library."""
+    import nkfilm
+    return f"nkfilm {getattr(nkfilm, '__version__', '')}".strip()
+
+
+def _scanner_model(meta) -> str:
+    """The camera model for tag 272: meta['scanner'] or the constant."""
+    s = (meta or {}).get("scanner") if isinstance(meta, dict) else None
+    if isinstance(s, dict):
+        s = s.get("product") or s.get("model") or s.get("name")
+    s = str(s).strip() if s else ""
+    return s or MODEL_FALLBACK
+
+
+def _exif_datetime(meta) -> str:
+    """EXIF DateTime (306) 'YYYY:MM:DD HH:MM:SS' from meta['written'], else now."""
+    w = (meta or {}).get("written") if isinstance(meta, dict) else None
+    if w:
+        try:
+            return datetime.fromisoformat(str(w)).strftime("%Y:%m:%d %H:%M:%S")
+        except (ValueError, TypeError):
+            pass
+    return datetime.now().strftime("%Y:%m:%d %H:%M:%S")
+
+
+def _ascii_tag(code, text):
+    """An ASCII extra tag for tifffile.extratags."""
+    return (code, "s", None, str(text), False)
+
+
+def _embed_fields(meta: dict):
+    """The flat (name, value) pairs of the XMP packet; None means skipped.
+
+    The same keys, in the same order, every time: the sidecar carries the
+    whole story (with the sha256, which cannot go in the file), this is the
+    provenance someone opening the TIFF months later actually needs.
+    """
+    m = meta or {}
+
+    def g(*names):
+        for n in names:
+            if m.get(n) is not None:
+                return m[n]
+        return None
+
+    def sub(name, key):
+        d = m.get(name)
+        if isinstance(d, dict):
+            return d.get(key)
+        return None
+
+    def mm(v):
+        try:
+            return f"{float(v):.2f}"
+        except (TypeError, ValueError):
+            return None
+
+    rect = m.get("rect")
+    if isinstance(rect, (list, tuple)) and len(rect) == 4:
+        rect = ",".join(str(int(v)) for v in rect)
+    roc = m.get("roc")
+    if isinstance(roc, dict):
+        roc = roc.get("level")
+    if roc is None:
+        roc = "off"
+    smear = m.get("smear")
+    if isinstance(smear, dict):
+        smear = smear.get("verdict")
+    focus = m.get("focus_detail")
+    if isinstance(focus, dict):
+        focus_verdict, focus_score = focus.get("verdict"), focus.get("score")
+        focus_span = focus.get("texture_span")
+    else:
+        focus_verdict, focus_score, focus_span = focus, None, None
+
+    fields = [
+        ("film", g("film")), ("format", g("format")), ("film_stock", g("film_stock")),
+        ("roll", g("roll")), ("strip", g("strip")), ("frame", g("frame")),
+        ("scanner", _scanner_model(m) if m else None),
+        ("dpi", g("dpi")), ("out_dpi", g("out_dpi")), ("target", g("target")),
+        ("samples", g("samples")), ("exposure_factor", g("exposure_factor")),
+        ("passes", g("passes")), ("hdr_stops", g("hdr_stops")),
+        ("offset_mm", g("offset_mm")), ("rect", rect),
+        ("rows", g("rows")), ("cols", g("cols")),
+        ("clip_guard", g("clip_guard")),
+        ("clip_red", sub("clip_fraction", "red")),
+        ("clip_green", sub("clip_fraction", "green")),
+        ("clip_blue", sub("clip_fraction", "blue")),
+        ("clip_level", sub("clip_fraction", "level")),
+        ("margin_lead_mm", mm(sub("margins", "lead_mm"))),
+        ("margin_trail_mm", mm(sub("margins", "trail_mm"))),
+        ("ice_masked_fraction", sub("ice", "masked_fraction")),
+        ("ice_clear_level", sub("ice", "clear_level")),
+        ("ice_frac", sub("ice", "frac")),
+        ("gem_level", sub("gem", "level")), ("gem_k", sub("gem", "k")),
+        ("roc", roc), ("smear", smear),
+        ("focus_verdict", focus_verdict), ("focus_score", focus_score),
+        ("focus_texture_span", focus_span),
+        ("written", g("written")),
+    ]
+    return [(k, v) for k, v in fields if v is not None]
+
+
 def xmp_packet(meta: dict) -> bytes:
-    """A small XMP packet describing the frame: what, which roll and frame."""
+    """A small XMP packet describing the frame and how it was captured."""
     from xml.sax.saxutils import escape
 
     def tag(name, value):
@@ -71,14 +179,12 @@ def xmp_packet(meta: dict) -> bytes:
              'xmlns:dc="http://purl.org/dc/elements/1.1/" '
              'xmlns:nkfilm="urn:nkfilm:scanner">',
              '   <dc:format>image/tiff</dc:format>']
+    meta = meta if isinstance(meta, dict) else {}
     desc = meta.get("description") or f"film scan {meta.get('stem', '')}"
     lines.append(f"   <dc:description><rdf:Alt><rdf:li xml:lang='x-default'>"
                  f"{escape(desc)}</rdf:li></rdf:Alt></dc:description>")
-    for k in ("film", "format", "film_stock", "roll", "strip", "frame", "dpi",
-              "out_dpi", "target", "samples", "exposure_factor", "passes",
-              "hdr_stops", "offset_mm", "written"):
-        if meta.get(k) is not None:
-            lines.append(tag(k, meta[k]))
+    for k, v in _embed_fields(meta):
+        lines.append(tag(k, v))
     lines += ['  </rdf:Description>', ' </rdf:RDF>', '</x:xmpmeta>',
               "<?xpacket end='w'?>"]
     return "\n".join(lines).encode("utf-8")
@@ -214,16 +320,26 @@ def file_record(path) -> dict:
 def _write_tiff(path, arr, dpi=None, icc=None, compress=None, meta=None):
     import tifffile
 
+    if not isinstance(meta, dict):       # absent or corrupt: write without it
+        meta = None
     kwargs = {}
     if dpi:
         kwargs["resolution"] = (dpi, dpi)
     if icc:
         kwargs["iccprofile"] = icc
+    kwargs["software"] = _software_version()
+    kwargs["datetime"] = _exif_datetime(meta)
+    extra = [_ascii_tag(271, MAKE), _ascii_tag(272, _scanner_model(meta))]
     if meta:
-        xmp = xmp_packet(meta)
-        kwargs["description"] = (f"{meta.get('film', '')} scan "
-                                 f"{meta.get('roll', '')} frame {meta.get('frame', '')}").strip()
-        kwargs["extratags"] = [(700, "B", len(xmp), xmp, False)]
+        try:
+            xmp = xmp_packet(meta)
+        except Exception:  # noqa: BLE001 - metadata must never stop a frame
+            xmp = None
+        if xmp is not None:
+            kwargs["description"] = (f"{meta.get('film', '')} scan "
+                                     f"{meta.get('roll', '')} frame {meta.get('frame', '')}").strip()
+            extra.append((700, "B", len(xmp), xmp, False))
+    kwargs["extratags"] = extra
     kwargs = _compression_kwargs(kwargs, compress)
     if arr.ndim == 3 and arr.shape[2] == 3:
         tifffile.imwrite(path, arr, photometric="rgb", **kwargs)
@@ -273,6 +389,8 @@ def _write_dng(path, rgb, ir, dpi=None, icc=None, compress=None, meta=None):
     import numpy as np
     import tifffile
 
+    if not isinstance(meta, dict):
+        meta = None
     arr = np.concatenate([np.asarray(rgb, dtype=np.uint16),
                           np.asarray(ir, dtype=np.uint16)[..., None]], axis=2)
     kwargs = {"photometric": DNG_LINEAR_RAW, "planarconfig": "contig"}
@@ -281,12 +399,19 @@ def _write_dng(path, rgb, ir, dpi=None, icc=None, compress=None, meta=None):
     if icc:
         kwargs["iccprofile"] = icc
     extratags = [tuple(t) for t in DNG_TAGS]
+    extratags += [_ascii_tag(271, MAKE), _ascii_tag(272, _scanner_model(meta))]
     if meta:
-        xmp = xmp_packet(meta)
-        extratags.append((700, "B", len(xmp), xmp, False))
-        kwargs["description"] = (f"{meta.get('film', '')} scan "
-                                 f"{meta.get('roll', '')} frame {meta.get('frame', '')}").strip()
+        try:
+            xmp = xmp_packet(meta)
+        except Exception:  # noqa: BLE001 - metadata must never stop a frame
+            xmp = None
+        if xmp is not None:
+            extratags.append((700, "B", len(xmp), xmp, False))
+            kwargs["description"] = (f"{meta.get('film', '')} scan "
+                                     f"{meta.get('roll', '')} frame {meta.get('frame', '')}").strip()
     kwargs["extratags"] = extratags
+    kwargs["software"] = _software_version()
+    kwargs["datetime"] = _exif_datetime(meta)
     kwargs = _compression_kwargs(kwargs, compress)
     tifffile.imwrite(path, arr, **kwargs)
 
