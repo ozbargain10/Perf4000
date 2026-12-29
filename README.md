@@ -65,7 +65,10 @@ up to 5 s and then fail cleanly instead of fighting over the unit.
 ```
 
 `nkfilm progress [--json]` prints what a running preview / measure / scan is doing
-(phase, frame, percent, bytes) – the same data the GUI progress bar reads.
+(phase, frame, percent, bytes) – the same data the GUI progress bar reads. The record
+lives at `/tmp/nkfilm-progress.json` (`NKFILM_PROGRESS` overrides it); only an nkfilm
+process may drive the window, and the test suite points the variable at a private
+temp file so a test run can never take over a real scan's progress.
 
 The GUI (`./filmgui`) does the same steps with a strip view: Preview draws the frames over
 the thumbnail, each frame has an offset spin box in millimetres (or drag a zoomed box),

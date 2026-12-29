@@ -490,11 +490,15 @@ class PreviewArea(Gtk.DrawingArea):
             cr.move_to(bx + 4, by + 16)
             cr.show_text(str(i))
         if self.caption:
-            cr.set_source_rgb(0.95, 0.95, 0.95)
             cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL,
                                 cairo.FONT_WEIGHT_BOLD)
             cr.set_font_size(15)
-            cr.move_to(8, h - 10)
+            ext = cr.text_extents(self.caption)
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
+            cr.rectangle(0, h - 26, ext.width + 16, 26)
+            cr.fill()
+            cr.set_source_rgb(0.95, 0.95, 0.95)
+            cr.move_to(8, h - 8)
             cr.show_text(self.caption)
         return False
 
@@ -546,6 +550,8 @@ class NKFilmWindow(Gtk.Window):
             bar.pack_start(b, False, False, 0)
         self.status_label = Gtk.Label(label="idle")
         self.status_label.set_halign(Gtk.Align.START)
+        self.status_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.status_label.set_max_width_chars(48)
         bar.pack_start(self.status_label, True, True, 6)
         self.progress_bar = Gtk.ProgressBar()
         self.progress_bar.set_size_request(180, -1)

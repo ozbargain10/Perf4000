@@ -3,10 +3,17 @@
 Run:  venv/bin/python tests/test_core.py
 """
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
+
+# Never write the live progress record the GUI polls: a test run would
+# otherwise take over the window of a scan that is really running.
+os.environ.setdefault("NKFILM_PROGRESS",
+                      str(Path(tempfile.mkdtemp(prefix="nkfilm-test-")) / "progress.json"))
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 

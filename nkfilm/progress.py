@@ -29,6 +29,16 @@ def write(path=None, **fields):
         pass
 
 
+def _is_nkfilm(pid: int) -> bool:
+    """True when this pid looks like an nkfilm client (CLI, GUI or api runner)."""
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    cmd = raw.replace(b"\0", b" ").decode("utf-8", "replace")
+    return "nkfilm" in cmd and "test" not in cmd.lower()
+
+
 def read(path=None):
     """Current progress object, or None when nothing is running.
 
@@ -44,6 +54,10 @@ def read(path=None):
     pid = obj.get("pid")
     if not pid or not os.path.exists(f"/proc/{int(pid)}"):
         clear(p)
+        return None
+    # A record written by some other program (a test run, a bench script) is
+    # not ours to show: only an nkfilm process may drive the window.
+    if int(pid) != os.getpid() and not _is_nkfilm(int(pid)):
         return None
     # A finished operation is idle by definition. The record cannot be cleared
     # by its writer alone: the GUI runs its own preview in a worker thread of
