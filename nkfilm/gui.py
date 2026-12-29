@@ -24,7 +24,7 @@ try:  # Gtk 4 typelib is not installed on M90q; the app targets 3.0
 except (ValueError, ImportError) as exc:  # pragma: no cover
     raise SystemExit(f"GTK 3 is required: {exc}")
 
-from . import api, measure, outputs
+from . import api, measure, outputs, presets
 
 APP_ID = "au.homelab.nkfilm"
 DEFAULT_ROOT = Path.home() / "Pictures"
@@ -570,6 +570,11 @@ class NKFilmWindow(Gtk.Window):
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         side.set_size_request(430, -1)
 
+        # presets: five slots at the top of the column, one click loads one
+        self._preset_data = presets.load()
+        self._preset_active = 1          # 1..5, the slot a click or Save acts on
+        self._build_presets(side)
+
         f_scan = Gtk.Frame(label="The scan")
         opts = Gtk.Grid(column_spacing=8, row_spacing=4)
         opts.set_margin_top(2)
@@ -843,6 +848,185 @@ class NKFilmWindow(Gtk.Window):
         self.btn_stop.connect("clicked", self.on_stop_after_frame)
         self._apply_tips()
 
+
+    # --------------------------------------------------------------- presets
+    def _build_presets(self, side):
+        """Five saved-settings slots at the top of the right-hand column."""
+        f_pre = Gtk.Frame(label="Presets")
+        g = Gtk.Grid(column_spacing=4, row_spacing=4)
+        g.set_border_width(4)
+        row_btns = Gtk.Box(spacing=4)
+        self.preset_buttons = {}
+        for n in range(1, presets.SLOTS + 1):
+            b = Gtk.Button()
+            lbl = Gtk.Label(label=str(n))
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_max_width_chars(14)
+            b.add(lbl)
+            b.set_tooltip_text(self._preset_tip(n))
+            b.connect("clicked", self._preset_clicked, n)
+            row_btns.pack_start(b, True, True, 0)
+            self.preset_buttons[n] = b
+        g.attach(row_btns, 0, 0, 2, 1)
+        self.preset_name_entry = Gtk.Entry()
+        self.preset_name_entry.set_width_chars(14)
+        self.preset_name_entry.set_placeholder_text("Preset name")
+        self.preset_name_entry.set_tooltip_text(
+            "The name of the chosen preset slot. Type a name, then press "
+            "Save to store the settings showing now under that name.")
+        g.attach(self.preset_name_entry, 0, 1, 1, 1)
+        self.preset_save_btn = Gtk.Button(label="Save")
+        self.preset_save_btn.set_tooltip_text(
+            "Save the settings showing now into the chosen preset slot, under "
+            "the name in the box beside this button. The frame offsets and "
+            "the output folder are not part of a preset.")
+        self.preset_save_btn.connect("clicked", self._preset_save)
+        g.attach(self.preset_save_btn, 1, 1, 1, 1)
+        f_pre.add(g)
+        side.pack_start(f_pre, False, False, 0)
+        self._preset_refresh()
+
+    @staticmethod
+    def _preset_tip(n):
+        return (f"Preset slot {n}.\n"
+                "Click to fill every option with the settings saved in this slot.\n"
+                "To change what a slot holds, set the options you want, click "
+                "the slot, type a name and press Save.")
+
+    def _preset_refresh(self):
+        """Redraw the slot labels and mark the active one."""
+        for n in range(1, presets.SLOTS + 1):
+            entry = presets.get_slot(self._preset_data, n)
+            name = entry.get("name") or ""
+            btn = self.preset_buttons[n]
+            lbl = btn.get_child()
+            if name:
+                lbl.set_text(f"{n}  {name}")
+            else:
+                lbl.set_text(str(n))
+            tip = self._preset_tip(n)
+            if name and entry.get("settings"):
+                tip = f"Preset slot {n}: {name}\n" + tip.split("\n", 1)[1]
+            elif not entry.get("settings"):
+                tip += "\nThis slot is empty."
+            btn.set_tooltip_text(tip)
+            if n == self._preset_active:
+                btn.set_state_flags(Gtk.StateFlags.CHECKED, True)
+            else:
+                btn.unset_state_flags(Gtk.StateFlags.CHECKED)
+
+    def _preset_clicked(self, _btn, n):
+        self._preset_active = n
+        entry = presets.get_slot(self._preset_data, n)
+        self.preset_name_entry.set_text(entry.get("name") or "")
+        if entry.get("settings"):
+            self._apply_settings(entry["settings"])
+            self.set_status(f"preset {n} loaded: {entry.get('name') or n}")
+            self.log(f"preset {n} loaded: {entry.get('name') or n}")
+        else:
+            self.set_status(f"preset {n} is empty")
+        self._preset_refresh()
+
+    def _preset_save(self, *_):
+        n = self._preset_active
+        name = self.preset_name_entry.get_text().strip() or presets.default_name(n)
+        presets.put_slot(self._preset_data, n, name,
+                         self._settings_from_widgets())
+        try:
+            path = presets.save(self._preset_data)
+        except OSError as exc:
+            self.log(f"presets not saved: {exc}")
+            self.set_status("preset not saved")
+            return
+        self.preset_name_entry.set_text(name)
+        self._preset_refresh()
+        self.log(f"preset {n} saved: {name}  ({path})")
+        self.set_status(f"preset {n} saved")
+
+    def _settings_from_widgets(self):
+        """The scan options showing in the window right now, by plan field name."""
+        adv = self._advanced()
+        sel = self.measure_dpi.get_active_text() or "250"
+        try:
+            mdpi = int(sel.split()[0])
+        except ValueError:
+            mdpi = 250
+        return dict(
+            target=self.target_combo.get_active_text() or "negpy",
+            dpi=int(self.dpi_combo.get_active_text() or "4000"),
+            samples=int(self.samples_spin.get_value()),
+            measure_dpi=mdpi,
+            out_dpi=int(self.out_dpi_combo.get_active_text() or "4000"),
+            compress=self.compress_combo.get_active_text() or outputs.DEFAULT_COMPRESS,
+            frames=self.frames_entry.get_text().strip(),
+            exposure=adv["exposure"],
+            clip_guard=adv["clip_guard"],
+            hdr=adv["hdr"],
+            dust=adv["dust"],
+            ice_frac=adv["ice_frac"],
+            clean=adv["clean"],
+            gem=adv["gem"],
+            roc=adv["roc"],
+            wb_lock=adv["wb_lock"],
+            film_stock=adv["film_stock"],
+            overwrite=adv["overwrite"],
+        )
+
+    def _apply_settings(self, s):
+        """Fill every control from a preset's settings dict; unknown \
+values leave the control as it is."""
+        def by_text(combo, text):
+            model = combo.get_model()
+            if model is None:
+                return
+            for i, r in enumerate(model):
+                if r[0] == text:
+                    combo.set_active(i)
+                    return
+
+        if "target" in s:
+            by_text(self.target_combo, str(s["target"]))
+        if "dpi" in s:
+            by_text(self.dpi_combo, str(int(s["dpi"])))
+        if "samples" in s:
+            self.samples_spin.set_value(int(s["samples"]))
+        if "measure_dpi" in s:
+            want = str(int(s["measure_dpi"]))
+            model = self.measure_dpi.get_model()
+            for i, r in enumerate(model or []):
+                if r[0].split()[0] == want:
+                    self.measure_dpi.set_active(i)
+                    break
+        if "out_dpi" in s:
+            by_text(self.out_dpi_combo, str(int(s["out_dpi"])))
+        if "compress" in s:
+            by_text(self.compress_combo, str(s["compress"]))
+        if "frames" in s:
+            self.frames_entry.set_text(str(s["frames"] or ""))
+        if "exposure" in s:
+            self.exposure_spin.set_value(float(s["exposure"]))
+        if "clip_guard" in s:
+            self.clip_guard_check.set_active(bool(s["clip_guard"]))
+        if "hdr" in s:
+            self.hdr_combo.set_active_id(str(float(s["hdr"])))
+        if "dust" in s:
+            self.dust_check.set_active(bool(s["dust"]))
+        if "ice_frac" in s:
+            self.dust_combo.set_active_id(f"{float(s['ice_frac']):.2f}")
+        if "clean" in s:
+            self.hwice_check.set_active(bool(s["clean"]))
+        if "gem" in s:
+            self.gem_combo.set_active_id(str(int(float(s["gem"]))))
+        if "roc" in s:
+            self.roc_combo.set_active_id(str(int(s["roc"])))
+        if "wb_lock" in s:
+            wb = s["wb_lock"]
+            self.wb_combo.set_active_id(
+                "lock" if wb is True else ("unlock" if wb is False else "default"))
+        if "film_stock" in s:
+            self.stock_entry.set_text(str(s["film_stock"] or ""))
+        if "overwrite" in s:
+            self.overwrite_check.set_active(bool(s["overwrite"]))
 
     # ------------------------------------------------------------- hover tips
     def _apply_tips(self):

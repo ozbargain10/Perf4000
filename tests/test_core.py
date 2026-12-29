@@ -15,6 +15,41 @@ import numpy as np
 os.environ.setdefault("NKFILM_PROGRESS",
                       str(Path(tempfile.mkdtemp(prefix="nkfilm-test-")) / "progress.json"))
 
+
+def _start_xvfb_if_no_display():
+    """GTK's Python overrides note at import time whether they got a display, and
+    the preset widget test makes real widgets.  With no DISPLAY and an Xvfb on
+    the machine, start a private one now and stop it when the tests exit."""
+    if os.environ.get("DISPLAY"):
+        return
+    import atexit
+    import shutil
+    import subprocess
+    import time
+    if not shutil.which("Xvfb"):
+        return
+    for num in range(90, 130):
+        sock = f"/tmp/.X11-unix/X{num}"
+        if os.path.exists(sock):
+            continue
+        proc = subprocess.Popen(["Xvfb", f":{num}", "-screen", "0", "1280x1024x24",
+                                 "-nolisten", "tcp"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(80):
+            if os.path.exists(sock):
+                break
+            time.sleep(0.1)
+        else:
+            proc.terminate()
+            return
+        os.environ["DISPLAY"] = f":{num}"
+        atexit.register(proc.wait)
+        atexit.register(proc.terminate)
+        return
+
+
+_start_xvfb_if_no_display()
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from nkfilm import ice, measure, rolls, session  # noqa: E402
@@ -1035,6 +1070,160 @@ def test_frames_overlap_postprocessing_with_next_capture():
         fake.Session.scan_frame = real_scan
         cli._process_and_finish = real_proc
         session.nkscan = real
+
+
+def test_presets_round_trip_and_file_handling():
+    from nkfilm import presets
+    d = Path(tempfile.mkdtemp(prefix="nkfilm-presets-"))
+    p = d / "nkfilm" / "presets.json"
+    # a missing file reads as five empty slots, no crash
+    data = presets.load(p)
+    assert len(data["slots"]) == 5
+    assert all(s == {"name": "", "settings": {}} for s in data["slots"]), data
+    # save a slot, read it back
+    settings = {"target": "dng", "dpi": 2000, "samples": 4, "measure_dpi": 1000,
+                "out_dpi": 3000, "compress": "lzma", "frames": "1-3",
+                "exposure": 1.25, "clip_guard": False, "hdr": 1.5, "dust": False,
+                "ice_frac": 0.45, "clean": True, "gem": 2.0, "roc": 5,
+                "wb_lock": True, "film_stock": "Portra 400", "overwrite": True,
+                # things that are NOT part of a preset must be dropped
+                "output": "/tmp/out", "offset_mm": 0.4, "frames_offset": [[1, 0.5]]}
+    presets.put_slot(data, 3, "  Portra indoor  ", settings)
+    assert presets.get_slot(data, 3)["name"] == "Portra indoor"
+    presets.save(data, p)
+    assert p.is_file() and p.parent.is_dir()
+    back = presets.load(p)
+    assert back == data
+    got = presets.get_slot(back, 3)["settings"]
+    assert set(got) == set(presets.FIELDS), sorted(got)
+    # atomic write leaves no temp file and no missing file mid-way
+    assert not list(p.parent.glob(".presets-*"))
+    # rename: same slot, new name, settings untouched
+    presets.put_slot(back, 3, "Night film", got)
+    presets.save(back, p)
+    again = presets.load(p)
+    assert presets.get_slot(again, 3)["name"] == "Night film"
+    assert presets.get_slot(again, 3)["settings"] == got
+    # a blank name falls back to Preset N
+    presets.put_slot(again, 1, "   ", {"dpi": 4000})
+    assert presets.get_slot(again, 1)["name"] == "Preset 1"
+    # corrupt or odd files are tolerated and read as empty-ish slots
+    for junk in ("", "{not json", "[]", '{"slots": "x"}',
+                 '{"slots": [1, null, {"name": 7, "settings": "no"}]}'):
+        p.write_text(junk)
+        bad = presets.load(p)
+        assert len(bad["slots"]) == 5, junk
+        for s in bad["slots"]:
+            assert isinstance(s["name"], str) and isinstance(s["settings"], dict)
+        assert presets.get_slot(bad, 2)["name"] == ""
+        assert presets.get_slot(bad, 2)["settings"] == {}
+    # XDG_CONFIG_HOME decides where the file lives
+    old = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = str(d / "xdg")
+    try:
+        assert presets.config_path() == d / "xdg" / "nkfilm" / "presets.json"
+    finally:
+        if old is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = old
+
+
+def test_gui_preset_save_load_applies_every_widget():
+    """Save the window's settings into a slot, change everything, click the
+    slot, and every control is back where it was.  Headless: a private Xvfb is
+    started at the top of this file when the machine has no display."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    old_xdg = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="nkfilm-xdg-")
+    win = None
+    try:
+        from nkfilm import gui, presets
+        from gi.repository import Gtk
+        win = gui.NKFilmWindow()
+
+        def snapshot(w):
+            adv = w._advanced()
+            sel = w.measure_dpi.get_active_text() or ""
+            return dict(
+                target=w.target_combo.get_active_text(),
+                dpi=int(w.dpi_combo.get_active_text()),
+                samples=int(w.samples_spin.get_value()),
+                measure_dpi=int(sel.split()[0]),
+                out_dpi=int(w.out_dpi_combo.get_active_text()),
+                compress=w.compress_combo.get_active_text(),
+                frames=w.frames_entry.get_text(),
+                exposure=round(float(w.exposure_spin.get_value()), 2),
+                clip_guard=w.clip_guard_check.get_active(),
+                hdr=float(w.hdr_combo.get_active_id()),
+                dust=w.dust_check.get_active(),
+                ice_frac=float(w.dust_combo.get_active_id()),
+                clean=w.hwice_check.get_active(),
+                gem=float(w.gem_combo.get_active_id()),
+                roc=int(w.roc_combo.get_active_id()),
+                wb_lock=adv["wb_lock"],
+                film_stock=w.stock_entry.get_text(),
+                overwrite=w.overwrite_check.get_active(),
+            )
+
+        night = dict(target="dng", dpi=2000, samples=4, measure_dpi=1000,
+                     out_dpi=3000, compress="lzma", frames="2-3", exposure=1.25,
+                     clip_guard=False, hdr=2.0, dust=False, ice_frac=0.45,
+                     clean=True, gem=4.0, roc=10, wb_lock=False,
+                     film_stock="Portra 400", overwrite=True)
+        day = dict(target="negpy", dpi=4000, samples=1, measure_dpi=250,
+                   out_dpi=4000, compress="deflate", frames="", exposure=1.0,
+                   clip_guard=True, hdr=0.0, dust=True, ice_frac=0.40,
+                   clean=False, gem=0.0, roc=0, wb_lock=None,
+                   film_stock="Aerocolor 100", overwrite=False)
+
+        # five slot buttons exist, numbered 1..5; slot 1 is the active one
+        assert sorted(win.preset_buttons) == [1, 2, 3, 4, 5]
+        assert all(win.preset_buttons[n].get_child().get_text() == str(n)
+                   for n in range(1, 6))
+        assert win.preset_buttons[1].get_state_flags() & Gtk.StateFlags.CHECKED
+
+        # set every control to the night values, pick slot 2, name it, save
+        win._apply_settings(night)
+        assert snapshot(win) == night
+        win._preset_clicked(None, 2)
+        win.preset_name_entry.set_text("Night film")
+        win._preset_save(None)
+        assert presets.config_path().is_file()
+        saved = presets.load()
+        assert presets.get_slot(saved, 2)["name"] == "Night film"
+        assert presets.get_slot(saved, 2)["settings"] == night
+        # the slot button shows its number and name, and slot 2 is marked active
+        assert win.preset_buttons[2].get_child().get_text() == "2  Night film"
+        assert win.preset_buttons[2].get_state_flags() & Gtk.StateFlags.CHECKED
+        assert not (win.preset_buttons[1].get_state_flags() & Gtk.StateFlags.CHECKED)
+        assert "Night film" in win.preset_buttons[2].get_tooltip_text()
+
+        # change everything to the day values, then click the slot: all back
+        win._apply_settings(day)
+        assert snapshot(win) == day
+        win._preset_clicked(None, 2)
+        assert snapshot(win) == night
+        assert win.preset_name_entry.get_text() == "Night film"
+
+        # a fresh window reads the same slot from disk (persists across reload)
+        win2 = gui.NKFilmWindow()
+        try:
+            assert presets.get_slot(win2._preset_data, 2)["settings"] == night
+            win2._preset_clicked(None, 2)
+            assert snapshot(win2) == night
+            assert win2.preset_buttons[2].get_child().get_text() == "2  Night film"
+        finally:
+            win2.destroy()
+    finally:
+        if win is not None:
+            win.destroy()
+        if old_xdg is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = old_xdg
 
 
 if __name__ == "__main__":

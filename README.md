@@ -79,6 +79,15 @@ range - frames left out are not touched. **WB** (white balance) is `default` (wh
 film type normally wants: separate colour metering on negatives), `lock` (channels held
 together on one exposure) or `unlock` (forced apart).
 
+**Presets** sit at the top of the right-hand column: five slots (1-5). A slot holds a name
+the user types and the scan settings showing when Save was pressed - target, dpi,
+samples, measure dpi, out dpi, compress, frames, exposure, clip guard, HDR, dust removal
+and its strength, nkscan ICE, GEM, ROC, WB, film stock and overwrite. Frame offsets and
+the output folder are deliberately not part of a preset. Click a slot to fill every
+option from it; the chosen slot is shown pressed. They persist in
+`~/.config/nkfilm/presets.json` (`XDG_CONFIG_HOME` is honoured); a missing or corrupt
+file reads as five empty slots. The code is `nkfilm/presets.py`.
+
 ## Commands
 
 | command | what it does |
