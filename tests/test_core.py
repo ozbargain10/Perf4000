@@ -966,6 +966,70 @@ def test_roc_approx_is_identity_at_zero_and_monotone_above():
     assert after < before
 
 
+def test_frames_overlap_postprocessing_with_next_capture():
+    """The next frame's scan starts before the previous frame's dust/GEM
+    processing has finished: post-processing and the encode run on the writer
+    thread while the scanner is already capturing (scan-loop change of
+    2026-12-29 21:30)."""
+    import tempfile
+    import threading
+    import time as _time
+    from nkfilm import cli, fake, session
+
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    events = []
+    lock = threading.Lock()
+
+    def note(what):
+        with lock:
+            events.append((what, _time.monotonic()))
+
+    real_scan = fake.Session.scan_frame
+
+    def scan_frame(self, *a, **k):
+        note("scan_start")
+        try:
+            return real_scan(self, *a, **k)
+        finally:
+            note("scan_end")
+
+    real_proc = cli._process_and_finish
+
+    def slow_proc(*a, **k):
+        note("proc_start")
+        _time.sleep(0.6)                    # stand-in for ice.clean + GEM
+        try:
+            return real_proc(*a, **k)
+        finally:
+            note("proc_end")
+
+    d = Path(tempfile.mkdtemp())
+    try:
+        fake.Session.scan_frame = scan_frame
+        cli._process_and_finish = slow_proc
+        cli.main(["preview", "--out", str(d), "--thumbnail"])
+        assert cli.main(["measure", "--plan", str(d / "plan.json"), "--dpi", "250"]) == 0
+        rc = cli.main(["scan", "--plan", str(d / "plan.json"), "--dpi", "400",
+                       "--samples", "1", "--target", "negpy", "--out-dpi", "400",
+                       "--compress", "none", "--frames", "1,2", "--out", str(d / "out"),
+                       "--basename", "a"])
+        assert rc == 0, rc
+        procs = [e for e in events if e[0] == "proc_start"]
+        ends = [e for e in events if e[0] == "proc_end"]
+        assert len(procs) == 2 and len(ends) == 2, events
+        # a capture starts while the previous frame is still being processed
+        overlapped = any(procs[0][1] < e[1] < ends[0][1]
+                         for e in events if e[0] == "scan_start")
+        assert overlapped, ("frame 2 waited for frame 1's post-processing", events)
+        assert (d / "out" / "a_1.tif").is_file() and (d / "out" / "a_2.tif").is_file()
+    finally:
+        fake.Session.scan_frame = real_scan
+        cli._process_and_finish = real_proc
+        session.nkscan = real
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

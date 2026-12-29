@@ -48,6 +48,8 @@ measured from Nikon Scan itself (see ``tests/gem_ladder.py``).
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from scipy import fft as sfft
 from scipy import ndimage
@@ -690,11 +692,15 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
         from . import dllmeasure
         dll_luts, info["noise_table"], _ctx = dllmeasure.frame_inlut(
             rgb, VST_NOISE_F92)
-    for c in range(3):
+    def _measure_channel(c):
+        """Density, reference, grain curve, input LUT and noise PSD for one
+        channel.  The three channels are independent, so the caller runs them
+        in parallel (the ndimage and FFT work releases the GIL)."""
         plane = rgb[:, :, c].astype(np.float32)
         d = _to_density(plane, white)
         ref = _smooth_reference(d)
         edges, curve = measure_grain_strength(d, ref)
+        lut_entry = None
         if domain == "vst" and dll_luts is not None:
             # the DLL's own input transform: the per-frame noise table ->
             # FUN_100183a0 inlut, then sample -> LUT[sample]
@@ -705,7 +711,7 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
                 idx = idx * 257
             d = lut[idx].astype(np.float32)
             ref = _smooth_reference(d)
-            luts.append((lut, vmax))
+            lut_entry = (lut, vmax)
         elif domain == "vst":
             # the clip-band VST: sample -> LUT[sample], built from the grain
             # curve just measured, and undone after the reduction
@@ -715,15 +721,19 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
             lut = _vst_lut(edges, curve, white, vmax, hist)
             d = lut[np.clip(plane, 0, vmax - 1).astype(np.int32)]
             ref = _smooth_reference(d)
-            luts.append((lut, vmax))
-        else:
-            luts.append(None)
+            lut_entry = (lut, vmax)
+        return c, d, lut_entry, curve, measure_noise_psd(d, ref)
+
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="nkfilm-gem") as pool:
+        measured = sorted(pool.map(_measure_channel, range(3)), key=lambda t: t[0])
+    for c, d, lut_entry, curve, psd in measured:
+        luts.append(lut_entry)
         info["channels"]["RGB"[c]] = {
             "sigma_density": float(np.median(curve)),
             "sigma_min": float(curve.min()), "sigma_max": float(curve.max()),
         }
         dens[c] = d
-        psds.append(measure_noise_psd(d, ref))
+        psds.append(psd)
 
     # Reduction: blocks in lockstep across the three channels, coring the
     # spectrum of each, then overlap-add back to the image.

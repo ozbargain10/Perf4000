@@ -606,6 +606,66 @@ def _capture(s, rect, args, base, film, fmt, infrared, clean, base_density,
     return colors, ir, first, base
 
 
+def _process_and_finish(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, film,
+                        fmt, strip, off, rect, eff, used_exposures, clip, results, manifest,
+                        root, todo_n, smear, focus, dust):
+    """Dust removal, GEM and ROC, then _finish_frame - all on the writer thread.
+
+    None of these steps touch the scanner, so the capture loop hands the raw
+    frame over and starts the next scan at once: the post-processing runs
+    while the scanner is already capturing the next frame, instead of the
+    scanner sitting idle between frames.
+    """
+    ice_info = None
+    if dust:
+        # our own dust removal, from the IR plane, on the way to the RGB
+        if ir_arr is None:
+            print(f"frame {idx}: no IR plane returned; dust removal skipped", file=sys.stderr)
+        else:
+            cleaned, _mask, ice_info = ice.clean(
+                arr, ir_arr, leakage=getattr(args, "ice_leakage", None),
+                frac=(getattr(args, "ice_frac", None) or ice.DUST_FRAC))
+            arr = cleaned
+
+    gem_info = None
+    gem_level = float(getattr(args, "gem", 0.0) or 0.0)
+    if gem_level > 0:
+        # our own Digital-GEM grain reduction, on the way to the TIFF
+        arr, gem_info = gem.reduce_rgb(arr, gem_level)
+        print(f"frame {idx}: GEM {gem_level:.1f} applied "
+              f"({gem_info['k']}, mode {gem_info['coherence_mode']})", flush=True)
+
+    roc_info = None
+    roc_level = int(getattr(args, "roc", 0) or 0)
+    if roc_level > 0:
+        # APPROXIMATE Digital ROC (nkfilm/roc.py): histogram percentiles,
+        # NOT Nikon's curve.  Applied after GEM, in the style of Nikon's
+        # stage order (grain reduction, then ROC).
+        from . import roc as roc_mod
+        arr = roc_mod.apply(arr, roc_level)
+        roc_info = {"level": roc_level, "approximate": True}
+        print(f"frame {idx}: ROC {roc_level} applied (approximate)", flush=True)
+
+    pre_meta = {
+        "stem": stem, "film": film, "format": fmt, "dpi": result.dpi,
+        "out_dpi": args.out_dpi or result.dpi, "target": target,
+        "samples": args.samples, "exposure_factor": eff,
+        "passes": int(getattr(args, "passes", 1) or 1),
+        "hdr_stops": float(getattr(args, "hdr", 0.0) or 0.0),
+        "offset_mm": off, "written": outputs.now_iso(),
+    }
+    if getattr(args, "film_stock", None):
+        pre_meta["film_stock"] = args.film_stock
+    if roc_info:
+        pre_meta["roc"] = roc_info
+    if args.roll:
+        pre_meta["roll"], pre_meta["strip"] = args.roll, strip
+        pre_meta["frame"] = int(stem.rsplit("_f", 1)[1])
+    _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, film, fmt, strip,
+                  off, rect, eff, used_exposures, clip, ice_info, gem_info, pre_meta, results,
+                  manifest, root, todo_n, smear, focus)
+
+
 def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, film,
                   fmt, strip, off, rect, eff, used_exposures, clip, ice_info, gem_info,
                   pre_meta, results, manifest, root, todo_n, smear=None, focus=None):
@@ -874,56 +934,14 @@ def cmd_scan(args):
                     return 2
             focus = qc.focus_detail(arr)
 
-            ice_info = None
-            if dust:
-                # our own dust removal, from the IR plane, on the way to the RGB
-                if ir_arr is None:
-                    print(f"frame {idx}: no IR plane returned; dust removal skipped", file=sys.stderr)
-                else:
-                    cleaned, _mask, ice_info = ice.clean(
-                        arr, ir_arr, leakage=getattr(args, "ice_leakage", None),
-                        frac=(getattr(args, "ice_frac", None) or ice.DUST_FRAC))
-                    arr = cleaned
-
-            gem_info = None
-            gem_level = float(getattr(args, "gem", 0.0) or 0.0)
-            if gem_level > 0:
-                # our own Digital-GEM grain reduction, on the way to the TIFF
-                arr, gem_info = gem.reduce_rgb(arr, gem_level)
-                print(f"frame {idx}: GEM {gem_level:.1f} applied "
-                      f"({gem_info['k']}, mode {gem_info['coherence_mode']})", flush=True)
-
-            roc_info = None
-            roc_level = int(getattr(args, "roc", 0) or 0)
-            if roc_level > 0:
-                # APPROXIMATE Digital ROC (nkfilm/roc.py): histogram percentiles,
-                # NOT Nikon's curve.  Applied after GEM, in the style of Nikon's
-                # stage order (grain reduction, then ROC).
-                from . import roc as roc_mod
-                arr = roc_mod.apply(arr, roc_level)
-                roc_info = {"level": roc_level, "approximate": True}
-                print(f"frame {idx}: ROC {roc_level} applied (approximate)",
-                      flush=True)
-
-            pre_meta = {
-                "stem": stem, "film": film, "format": fmt, "dpi": result.dpi,
-                "out_dpi": args.out_dpi or result.dpi, "target": target,
-                "samples": args.samples, "exposure_factor": eff,
-                "passes": int(getattr(args, "passes", 1) or 1),
-                "hdr_stops": float(getattr(args, "hdr", 0.0) or 0.0),
-                "offset_mm": off, "written": outputs.now_iso(),
-            }
-            if getattr(args, "film_stock", None):
-                pre_meta["film_stock"] = args.film_stock
-            if roc_info:
-                pre_meta["roc"] = roc_info
-            if args.roll:
-                pre_meta["roll"], pre_meta["strip"] = args.roll, strip
-                pre_meta["frame"] = int(stem.rsplit("_f", 1)[1])
+            # Dust removal, GEM and ROC do not touch the scanner: they run on
+            # the writer thread, in front of the encode, so the scanner is
+            # already on the next frame while this one is being processed and
+            # written.  See _process_and_finish.
             writer.submit(functools.partial(
-                _finish_frame, args, out_dir, stem, idx, arr, ir_arr, result, icc,
+                _process_and_finish, args, out_dir, stem, idx, arr, ir_arr, result, icc,
                 target, film, fmt, strip, off, rect, eff, used_exposures, clip,
-                ice_info, gem_info, pre_meta, results, manifest, root, todo_n, smear, focus))
+                results, manifest, root, todo_n, smear, focus, dust))
 
         writer.close()   # flush the last frame; raises an encode failure
         if args.roll and manifest is not None:

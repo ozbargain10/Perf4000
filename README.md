@@ -220,15 +220,21 @@ scanner; grain is left to the downstream app.
 ### The background writer (overlapped save)
 
 `nkfilm/writer.py` – `OutputWriter`, one worker thread with a depth-1 queue. While the
-scanner captures frame N+1, the previous frame is saved, measured, sidecar'd and recorded
-on the worker thread. Order is strict (disk order = scanner order) and the depth-1 queue is
-backpressure: at most two frames are in memory (one being captured, one being written).
+scanner captures frame N+1, the previous frame is dust-cleaned, GEM/ROC'd, saved,
+measured, sidecar'd and recorded on the worker thread (`cli._process_and_finish` then
+`_finish_frame`). Order is strict (disk order = scanner order) and the depth-1 queue is
+backpressure: at most two frames are in memory (one being captured, one being processed).
 `submit()` blocks only if the worker is still busy with the previous frame; `close()`
-joins and re-raises any encode failure. `cmd_scan` wraps the whole loop in try/finally and
+joins and re-raises any failure. `cmd_scan` wraps the whole loop in try/finally and
 calls `abort()` on a capture error so the worker never hangs the process.
 
-Effect: `--compress jxl` adds ~10 s of encode per frame which no longer sits between
-frames, and lzma saves ~6 s per frame the same way.
+Effect: nothing but the capture itself runs between frames. Measured on a 5917x3946
+frame at 4000 dpi with dust removal and GEM 1: `ice.clean` 22 s, `gem.reduce_rgb` 54 s
+(53 s at GEM 4), `--compress jxl` 13 s — ~90 s that used to leave the scanner idle for
+a minute now overlaps the ~94 s capture. Only the last frame's work lands after its
+scan (`close()` waits for it). `gem.reduce_rgb` measures its three channels in a thread
+pool (2.5x on the measurement phase; the reduction loop is unchanged and deterministic,
+the output is bit-identical).
 
 ## Files
 
