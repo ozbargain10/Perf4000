@@ -928,6 +928,25 @@ def test_gui_probe_skips_while_the_scanner_is_busy():
     _with_temp_lock(body)
 
 
+def test_hdr_fuse_linear_passes_are_identity_per_channel():
+    """Three linear exposures of one RGB frame must fuse back to it exactly.
+
+    Regression for the per-channel weight denominator: wsum used to add only
+    the red weight (w[..., 0]) and divide all three channels by it, which is a
+    tone-dependent colour cast on any frame whose channels differ.
+    """
+    from nkfilm import hdr
+
+    rng = np.random.default_rng(0)
+    img = rng.integers(4000, 30000, size=(32, 32, 3)).astype(np.uint16)
+    img[:, :, 0] += 4000                      # make the channels differ
+    dark = np.clip(img * 0.5, 0, 65535).astype(np.uint16)
+    bright = np.clip(img * 2.0, 0, 65535).astype(np.uint16)
+    out = hdr.fuse([dark, img, bright], [0.5, 1.0, 2.0], ref_index=1)
+    d = np.abs(out.astype(np.int32) - img.astype(np.int32))
+    assert d.max() <= 1, int(d.max())
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

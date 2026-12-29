@@ -1585,6 +1585,37 @@ Per the acceptance rule (ship only if g0 stays inside 0.75-1.63 and f1 |F|
 moves toward the DLL reference) the noise-table path is NOT shipped: the clip
 band stays and VST_NOISE_TABLE is off.
 
+### The HDR colour cast was a real bug in the fusion, and it is fixed (2026-12-29 16:25 AEDT)
+
+Reported symptom: hdr_2.tif against base_2.tif in nkfilm-f1-comparison, mean B
+47.6 vs 57.3, G 59.3 vs 63.8, a green/yellow cast in the sky.
+
+Diagnosis (host only, the two TIFFs):
+- the difference is NOT confined to the clipped highlights: on the pixels that
+  are unclipped in base_2 the fused frame differs by R +91 (+0.4 %), G -1177
+  (-7.2 %), B -1991 (-13.5 %).  It is a whole-frame, tone-dependent cast:
+  binned by green value, G drops 38 % at G 4-8 k and 32 % at G 8-12 k, B drops
+  45 % / 44 % / 26 % over G 4-16 k, and B drops 23 % at the top (G 60 k+),
+  while R moves less than 4 % everywhere.
+- cause: nkfilm/hdr.py fuse() built the weight per pixel PER CHANNEL
+  (`w = _weight(a)` on the HxWx3 frame) and accumulated `acc += w * v`, but
+  the denominator only added the red channel's weight
+  (`wsum += w[..., 0]`, a HxW array) and then divided all three channels by
+  it.  Green and blue were therefore divided by the weight of a different
+  channel's value - a cast that grows wherever the channels differ, which is
+  every coloured area and most of all the sky.
+- proof on synthetic data: three exactly linear exposures (0.5x, 1x, 2x) of a
+  random RGB frame fuse to the input under the fix (max abs diff 0); under the
+  old code the same test raised G and B by 24 % (16933/17074/17011 in ->
+  16933/21165/21138 out).
+- fix: wsum is now the same shape as the frame and accumulates w per channel
+  (nkfilm/hdr.py fuse(), commit with this note).  Regression test added:
+  tests/test_core.py test_hdr_fuse_linear_passes_are_identity_per_channel.
+  50 tests pass.
+- the hdr_2.tif / hdr_ice_g1_2.tif files in nkfilm-f1-comparison were written
+  by the old fuse() and are stale; they need a re-scan (--hdr 1.0) to be
+  regenerated.  Not re-scanned here (scanner not on this task).
+
 ## 10. Reproducing this
 
 - Unpacked install: `unshield` on the retail ISO, `Twain_Source/DRAGNKL1.dll`.

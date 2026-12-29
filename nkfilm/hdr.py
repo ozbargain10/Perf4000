@@ -83,7 +83,11 @@ def fuse(images, factors, ref_index: int = 1):
     """
     ref = np.asarray(images[ref_index], dtype=np.float32)
     acc = np.zeros_like(ref)
-    wsum = np.zeros(ref.shape[:2], dtype=np.float32)
+    # the weight is per channel (a clipped red pixel still has a usable green):
+    # the denominator must be per channel too.  It used to accumulate w[..., 0]
+    # only, so green and blue were divided by the red weight of a different
+    # pixel value - a tone-dependent colour cast (fixed 2026-12-29).
+    wsum = np.zeros(ref.shape, dtype=np.float32)
     for i, (img, f) in enumerate(zip(images, factors)):
         a = np.asarray(img, dtype=np.float32)
         if i != ref_index:
@@ -95,7 +99,6 @@ def fuse(images, factors, ref_index: int = 1):
         # back to the metered scale: a half-exposure pass is multiplied by 2
         v = a * (1.0 / float(f))
         acc += w * v
-        wsum += w if w.ndim == 2 else w[..., 0]
-    ws = wsum if acc.ndim == 2 else wsum[..., None]
-    out = np.where(ws > 0, acc / np.maximum(ws, 1e-6), ref)
+        wsum += w
+    out = np.where(wsum > 0, acc / np.maximum(wsum, 1e-6), ref)
     return np.clip(np.rint(out), 0, 65535).astype(np.uint16)
