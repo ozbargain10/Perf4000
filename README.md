@@ -256,7 +256,7 @@ vuescan_frame_align.py   VueScan offset helper (no scanner access)
 
 MIT, see `LICENSE`. Not affiliated with Nikon, Applied Science Fiction or Kodak.
 
-- [nkscan](https://github.com/activexray/nkscan) 0.23.0 (MIT OR Apache-2.0) – the Nikon Coolscan driver, installed as a dependency into the venv and the deb. 0.23.0 is built from the v0.23.0 tag with `maturin build --release --features python` because the wheel is not on PyPI yet; it adds CCD-row banding removal (`Session.scan_frame(..., deband=True)`, `nkscan scan --no-deband`, and the nkfilm `--deband/--no-deband` flag, default on), faster batched dust cleaning and 3-6x faster CCD row-step measurement. `src/nkscan/` is a local checkout, not part of this repo.
+- [nkscan](https://github.com/activexray/nkscan) 0.24.1 (MIT OR Apache-2.0) – the Nikon Coolscan driver, installed as a dependency into the venv. 0.24.1 is the PyPI wheel; 0.24.0 added the `Discovery` return shape of `discover_frames()` (`d.frames`), and 0.24.1 is CLI-only fixes (no overwrite after a numbering gap, `--frames 0` errors). The `deband` work landed in 0.23.0: CCD-row banding removal (`Session.scan_frame(..., deband=True)`, `nkscan scan --no-deband`, the nkfilm `--deband/--no-deband` flag, default on), faster batched dust cleaning and 3-6x faster CCD row-step measurement.
 - [NegPy](https://github.com/marcinz606/NegPy) (GPL-3.0) – the negative converter the
 `negpy` target is written for. `src/NegPy/` is a local checkout used for reading its
 loader code and testing; it is not part of this repo and is not modified.
