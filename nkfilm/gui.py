@@ -242,6 +242,17 @@ DEFAULT_ROOT = Path.home() / "Pictures"
 # tip that is not already set, so anything written where the widget is made
 # wins over this table.
 # ---------------------------------------------------------------------------
+# Strip-pane zoom: 1.0x is fit-to-pane, 5.0x the closest look.
+ZOOM_MIN = 1.0
+ZOOM_MAX = 5.0
+ZOOM_STEP = 0.25
+
+
+def _zoom_text(z):
+    z = float(z)
+    return f"{z:.1f}x" if abs(z - round(z)) < 1e-9 else f"{z:g}x"
+
+
 PLAIN_TIPS = {
     # labels
     "Roll": "What to call this film roll. It becomes the start of every file "
@@ -471,17 +482,22 @@ class PreviewArea(Gtk.DrawingArea):
         self.on_moved = None     # callback(box index, delta_mm)
         self.locked = False      # True while a scan/preview is running
         self._drag = None        # (box index, x_start, cols0)
+        self._pan = None         # (x, y, hadj value, vadj value): scrolling drag
+        self._scroll_acc = 0.0   # wheel travel accumulated for smooth scrolling
         self._cursor = None
         self.caption = None      # overlay text over the image (live progress)
         self.busy_text = None    # shown instead of any image while an op runs
         self.set_size_request(760, 190)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK
                         | Gdk.EventMask.BUTTON_RELEASE_MASK
-                        | Gdk.EventMask.POINTER_MOTION_MASK)
+                        | Gdk.EventMask.POINTER_MOTION_MASK
+                        | Gdk.EventMask.SCROLL_MASK
+                        | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         self.connect("draw", self._on_draw)
         self.connect("button-press-event", self._on_press)
         self.connect("motion-notify-event", self._on_motion)
         self.connect("button-release-event", self._on_release)
+        self.connect("scroll-event", self._on_scroll)
 
     # ------------------------------------------------------------- geometry
     def _fit_scale(self):
@@ -612,7 +628,7 @@ class PreviewArea(Gtk.DrawingArea):
             self._drag = None
 
     def set_zoom(self, zoom):
-        self.zoom = max(1.0, float(zoom))
+        self.zoom = max(ZOOM_MIN, min(ZOOM_MAX, float(zoom)))
         self._drag = None
         # once zoomed past fit-to-pane the image is larger than the pane, so
         # the scrollbars are needed: show them always rather than letting the
@@ -629,21 +645,53 @@ class PreviewArea(Gtk.DrawingArea):
         self.queue_draw()
 
     # --------------------------------------------------------------- events
+    def _pannable(self):
+        """True when the picture is bigger than the pane, so dragging scrolls it."""
+        sw = getattr(self, "sw", None)
+        if sw is None or self.pixbuf is None:
+            return False
+        h, v = sw.get_hadjustment(), sw.get_vadjustment()
+        if h is None or v is None:
+            return False
+        return (h.get_upper() - h.get_lower()) > h.get_page_size() + 1 or \
+               (v.get_upper() - v.get_lower()) > v.get_page_size() + 1
+
     def _on_press(self, _w, ev):
         if ev.button != 1 or self.pixbuf is None or self.locked:
             return False
         idx = self._box_at(ev.x, ev.y)
-        if idx is None:
-            return False
-        self._drag = (idx, ev.x, list(self.boxes[idx]["cols"]))
-        return True
+        if idx is not None:
+            self._drag = (idx, ev.x, list(self.boxes[idx]["cols"]))
+            return True
+        if self._pannable():
+            sw = getattr(self, "sw", None)
+            h, v = sw.get_hadjustment(), sw.get_vadjustment()
+            self._pan = (ev.x_root, ev.y_root, h.get_value(), v.get_value())
+            win = self.get_window()
+            if win is not None:
+                win.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), "grabbing"))
+                self._cursor = "grabbing"
+            return True
+        return False
 
     def _on_motion(self, _w, ev):
         win = self.get_window()
+        if self._pan is not None:
+            sw = getattr(self, "sw", None)
+            if sw is not None:
+                x0, y0, hv, vv = self._pan
+                sw.get_hadjustment().set_value(hv - (ev.x_root - x0))
+                sw.get_vadjustment().set_value(vv - (ev.y_root - y0))
+            return True
         if self._drag is None:
             if win is not None:
                 hot = (not self.locked) and self._box_at(ev.x, ev.y) is not None
-                name = "ew-resize" if hot else "default"
+                if hot:
+                    name = "ew-resize"
+                elif self._pannable():
+                    name = "grab"
+                else:
+                    name = "default"
                 if name != self._cursor:
                     self._cursor = name
                     win.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), name))
@@ -655,6 +703,13 @@ class PreviewArea(Gtk.DrawingArea):
         return True
 
     def _on_release(self, _w, ev):
+        if self._pan is not None:
+            self._pan = None
+            win = self.get_window()
+            if win is not None:
+                self._cursor = None
+                win.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), "grab"))
+            return True
         if self._drag is None:
             return False
         idx, x0, cols0 = self._drag
@@ -666,6 +721,66 @@ class PreviewArea(Gtk.DrawingArea):
         if self.mm_per_col and self.on_moved:
             self.on_moved(idx, dcol * self.mm_per_col)
         self.queue_draw()
+        return True
+
+    def zoom_about(self, zoom, cx, cy):
+        """Zoom keeping the picture point under widget position (cx, cy) put.
+
+        The wheel zooms about the pointer, not about the pane's corner: the
+        detail you were looking at stays where it was.
+        """
+        sw = getattr(self, "sw", None)
+        anchor = None
+        if sw is not None and self.pixbuf is not None:
+            hadj, vadj = sw.get_hadjustment(), sw.get_vadjustment()
+            s_old = self._scale()
+            x0, y0 = self._origin()
+            anchor = ((cx - x0) / s_old, (cy - y0) / s_old,
+                      cx - hadj.get_value(), cy - vadj.get_value())
+        self.set_zoom(zoom)
+        if anchor is not None:
+            self._apply_anchor(anchor)
+            GLib.idle_add(self._apply_anchor, anchor)
+
+    def _apply_anchor(self, anchor):
+        sw = getattr(self, "sw", None)
+        if sw is None or self.pixbuf is None:
+            return False
+        tx, ty, vpx, vpy = anchor
+        s_new = self._scale()
+        nx, ny = self._origin()
+        h, v = sw.get_hadjustment(), sw.get_vadjustment()
+        h.set_value(tx * s_new + nx - vpx)
+        v.set_value(ty * s_new + ny - vpy)
+        return False
+
+    def _on_scroll(self, _w, ev):
+        """Mouse wheel zooms the strip picture in 0.25x steps (1.0x .. 5.0x)."""
+        if self.pixbuf is None:
+            return False
+        dy = 0.0
+        if ev.direction == Gdk.ScrollDirection.SMOOTH:
+            _ok, _dx, dy = ev.get_scroll_deltas()
+        elif ev.direction == Gdk.ScrollDirection.UP:
+            dy = -1.0
+        elif ev.direction == Gdk.ScrollDirection.DOWN:
+            dy = 1.0
+        else:
+            return False        # left/right: leave to the scrolled window
+        self._scroll_acc += dy
+        step = 0
+        while self._scroll_acc <= -1.0:
+            step += 1
+            self._scroll_acc += 1.0
+        while self._scroll_acc >= 1.0:
+            step -= 1
+            self._scroll_acc -= 1.0
+        if step:
+            z = max(ZOOM_MIN, min(ZOOM_MAX, round(self.zoom + ZOOM_STEP * step, 2)))
+            self.zoom_about(z, ev.x, ev.y)
+            cb = getattr(self, "on_zoom", None)
+            if cb:
+                cb(z)
         return True
 
     # --------------------------------------------------------------- drawing
@@ -872,6 +987,18 @@ class NKFilmWindow(Gtk.Window):
         self.roll_entry = Gtk.Entry()
         self.roll_entry.set_text("roll01")
         self.roll_entry.set_width_chars(10)
+        self.roll_entry.set_tooltip_text(
+            "The roll this strip belongs to. Type a new name, or pick one "
+            "already on disk to add another strip to that roll.")
+        self._roll_store = Gtk.ListStore(str)
+        comp = Gtk.EntryCompletion()
+        comp.set_model(self._roll_store)
+        comp.set_text_column(0)
+        comp.set_minimum_key_length(1)
+        comp.set_popup_single_match(True)
+        self.roll_entry.set_completion(comp)
+        self.roll_entry.connect("focus-in-event", lambda *_: self._refresh_roll_names())
+        self._refresh_roll_names()
         opts.attach(self.roll_entry, 1, row, 1, 1)
         row += 1
         opts.attach(Gtk.Label(label="Strip (0 auto)"), 0, row, 1, 1)
@@ -1107,6 +1234,7 @@ class NKFilmWindow(Gtk.Window):
         sw_prev.add(self.preview)
         self.preview.sw = sw_prev
         self.preview.on_view_reset = lambda: self.zoom_label.set_text("1.0x")
+        self.preview.on_zoom = lambda z: self.zoom_label.set_text(_zoom_text(z))
         sw_prev.connect("size-allocate", self.preview.refit)
         frame.add(sw_prev)
         pane.pack_start(frame, True, True, 0)
@@ -2093,12 +2221,10 @@ values leave the control as it is."""
         self.preview.set_preview(img, boxes)
 
     def _zoom_by(self, direction):
-        steps = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
-        z = self.preview.zoom
-        i = min(range(len(steps)), key=lambda k: abs(steps[k] - z))
-        i = max(0, min(len(steps) - 1, i + direction))
-        self.preview.set_zoom(steps[i])
-        self.zoom_label.set_text(f"{steps[i]:.1f}x")
+        z = round(self.preview.zoom / ZOOM_STEP) * ZOOM_STEP + direction * ZOOM_STEP
+        z = round(max(ZOOM_MIN, min(ZOOM_MAX, z)), 2)
+        self.preview.set_zoom(z)
+        self.zoom_label.set_text(_zoom_text(z))
 
     def _on_box_moved(self, box_index, delta_mm):
         """A frame box was dragged: apply the change to that frame's offset."""
@@ -2149,6 +2275,21 @@ values leave the control as it is."""
             self.set_status("measured")
 
         self._async(api.measure, plan_path, dpi, None, done=done)
+
+    def _refresh_roll_names(self):
+        """Fill the Roll completion with the rolls already on disk (newest first)."""
+        try:
+            from . import rolls as _rolls
+            from .cli import DEFAULT_ROOT
+            names = _rolls.recent_rolls(DEFAULT_ROOT)
+        except Exception:  # noqa: BLE001  (a missing folder must not break the GUI)
+            names = []
+        store = getattr(self, "_roll_store", None)
+        if store is None:
+            return
+        store.clear()
+        for n in names:
+            store.append([n])
 
     def _advanced(self):
         """The second options row: exposure, clip guard, passes, HDR and the rest."""

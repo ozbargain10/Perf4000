@@ -84,6 +84,11 @@ temp file so a test run can never take over a real scan's progress.
 
 The GUI (`./filmgui`) does the same steps with a strip view: Preview draws the frames over
 the thumbnail, each frame has an offset spin box in millimetres (or drag a zoomed box),
+mouse wheel zooms the strip picture in 0.25x steps from 1.0x to 5.0x (about the pointer),
+a drag on the background scrolls the zoomed picture, and the Roll field completes from the
+rolls already on disk so another strip of the same roll is one pick away. A strip whose
+files are already on disk is appended after as a new strip instead of stopping with an
+overwrite error (`--overwrite` replaces it deliberately),
 Scan runs the strip into a roll, Stop after frame halts cleanly after the current one,
 Stop now cancels the pass in the scanner at once, Eject hands the strip back. **Stop after
 frame** and **Stop now** are the two stops: `Stop after frame` lets the frame in the scanner
@@ -195,7 +200,7 @@ is loaded, so a preset cannot resurrect dust on a negpy run.
 | `--plan PLAN` | required | the plan from `preview` |
 | `--out DIR` | `scan` | output directory (with `--roll` it is `<root>/<roll>/`) |
 | `--basename` | `frame` | file stem when not using a roll |
-| `--roll ROLL` `--strip N` | none | roll id and strip number; files are `<roll>_s<N>_f<NN>`, plus `<roll>.json` manifest |
+| `--roll ROLL` `--strip N` | none | roll id and strip number; files are `<roll>_s<N>_f<NN>`, plus `<roll>.json` manifest. `0` or absent takes the next strip; a strip already on disk appends as a new strip unless `--overwrite` |
 | `--root DIR` | `~/Pictures` | where rolls live |
 | `--dpi` | 4000 | scan resolution |
 | `--samples` | 1 | samples per pixel, 1-16. Measured: 2 and 4 samples gave no noise gain on colour negative (film grain dominates) - may be useless |

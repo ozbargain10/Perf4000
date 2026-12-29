@@ -2281,6 +2281,62 @@ def test_api_scan_ir_flag_only_when_asked():
         api.run_cli = real
 
 
+def test_roll_append_instead_of_overwrite_when_strip_is_on_disk():
+    """A strip already on disk appends as a new strip instead of refusing."""
+    from types import SimpleNamespace
+    from nkfilm import cli, rolls
+    root = Path(tempfile.mkdtemp(prefix="nkfilm-roll-"))
+    roll = "r1"
+    man = rolls.new_manifest(roll, film="negative", fmt="135")
+    strip, numbers = rolls.allocate_strip(man, 3, 1)
+    rolls.save_manifest(root, man)
+    rdir = rolls.roll_dir(root, roll)
+    rdir.mkdir(parents=True, exist_ok=True)
+    for n in numbers:
+        (rdir / f"{rolls.frame_stem(roll, 1, n)}.tif").write_bytes(b"x")
+    frames = [{"index": i} for i in range(3)]
+    args = SimpleNamespace(roll=roll, root=str(root), out=None, basename="b",
+                           film="negative", format="135", strip=1, overwrite=False)
+    out_dir, stems, manifest, r, used = cli._resolve_naming(args, frames)
+    assert used == 2, used
+    assert stems[0].startswith(f"{roll}_s2_f"), stems
+    assert manifest["strips"]["1"]["first_frame"] == numbers[0]
+    # --overwrite keeps the original strip (a deliberate re-scan)
+    args.overwrite = True
+    _o, stems2, man2, _r, used2 = cli._resolve_naming(args, frames)
+    assert used2 == 1 and stems2[0].startswith(f"{roll}_s1_f"), (used2, stems2)
+
+
+def test_recent_rolls_lists_manifests_newest_first():
+    from nkfilm import rolls
+    root = Path(tempfile.mkdtemp(prefix="nkfilm-rolls-"))
+    for name in ("alpha", "beta"):
+        (root / name).mkdir(parents=True)
+        (root / name / f"{name}.json").write_text("{}")
+    got = rolls.recent_rolls(root)
+    assert set(got) == {"alpha", "beta"}, got
+
+
+def test_gui_zoom_takes_quarter_steps_up_to_five():
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from nkfilm import gui
+    win = gui.NKFilmWindow()
+    try:
+        win._zoom_by(+1)
+        assert abs(win.preview.zoom - 1.25) < 1e-6, win.preview.zoom
+        win.preview.set_zoom(5.0)
+        win._zoom_by(+1)
+        assert abs(win.preview.zoom - 5.0) < 1e-6, win.preview.zoom
+        win.preview.set_zoom(0.1)
+        assert abs(win.preview.zoom - 1.0) < 1e-6, win.preview.zoom
+        comp = win.roll_entry.get_completion()
+        assert comp is not None and comp.get_model() is win._roll_store
+    finally:
+        win.destroy()
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

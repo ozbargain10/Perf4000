@@ -536,17 +536,29 @@ def _resolve_naming(args, plan_frames):
         manifest = rolls.new_manifest(roll, film=args.film or "negative",
                                       fmt=args.format or "135")
     strip = args.strip
-    if strip is None:
+    if strip is None or int(strip) <= 0:
         strip = int(manifest.get("next_strip", 1))
     strip = int(strip)
+    rdir = rolls.roll_dir(root, roll)
     known = manifest["strips"].get(str(strip))
+    overwrite = bool(getattr(args, "overwrite", False))
     if known:
         first = int(known["first_frame"])
+        stems = [rolls.frame_stem(roll, strip, first + i) for i in range(len(plan_frames))]
+        # the strip is already on disk: append after it as a new strip instead
+        # of refusing with the overwrite error (--overwrite replaces it)
+        done = rdir.exists() and all(any(rdir.glob(st + "*")) for st in stems)
+        if done and not overwrite:
+            old_strip = strip
+            strip, numbers = rolls.allocate_strip(manifest, len(plan_frames), None)
+            first = numbers[0]
+            print(f"strip {old_strip} is already on disk; appending as strip {strip} "
+                  f"(frames {numbers[0]}-{numbers[-1]})", file=sys.stderr)
     else:
         strip, numbers = rolls.allocate_strip(manifest, len(plan_frames), strip)
         first = numbers[0]
     stems = [rolls.frame_stem(roll, strip, first + i) for i in range(len(plan_frames))]
-    return rolls.roll_dir(root, roll), stems, manifest, root, strip
+    return rdir, stems, manifest, root, strip
 
 
 def _strip_fingerprint(discovery):
@@ -1418,7 +1430,8 @@ def build_parser():
     p.add_argument("--out", default="scan", help="output directory (or default ~/Pictures with --roll)")
     p.add_argument("--basename", default="frame")
     p.add_argument("--roll", default=None, help="roll id (roll01): names files and keeps a manifest")
-    p.add_argument("--strip", type=int, default=None, help="strip number within the roll")
+    p.add_argument("--strip", type=int, default=None,
+                   help="strip number within the roll (0 or absent: the next strip; an existing strip with files on disk appends after it)")
     p.add_argument("--root", default=str(DEFAULT_ROOT), help="where rolls live (default ~/Pictures)")
     p.add_argument("--dpi", type=int, default=4000)
     p.add_argument("--samples", type=int, default=1,
@@ -1525,7 +1538,8 @@ def build_parser():
                    help="plan.json to write and read (its folder gets the "
                         "thumbnail and the scan plan)")
     p.add_argument("--roll", default=None, help="roll id (roll01): names files and keeps a manifest")
-    p.add_argument("--strip", type=int, default=None, help="strip number within the roll")
+    p.add_argument("--strip", type=int, default=None,
+                   help="strip number within the roll (0 or absent: the next strip; an existing strip with files on disk appends after it)")
     p.add_argument("--root", default=str(DEFAULT_ROOT), help="where rolls live (default ~/Pictures)")
     p.add_argument("--film", default="negative")
     p.add_argument("--format", default="135")

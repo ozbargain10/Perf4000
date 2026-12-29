@@ -69,6 +69,27 @@ def frame_stem(roll: str, strip: int, frame_num: int) -> str:
     return f"{roll}_s{int(strip)}_f{int(frame_num):02d}"
 
 
+def recent_rolls(root, limit: int = 25):
+    """Roll names that already have a manifest under `root`, newest first.
+
+    Used by the GUI's Roll field so a roll already on disk (another strip of
+    the same roll) is one pick away instead of retyped from memory.
+    """
+    found = []
+    try:
+        for p in Path(root).glob("*/*.json"):
+            if p.stem == p.parent.name:
+                found.append((p.stat().st_mtime, p.stem))
+    except OSError:
+        return []
+    found.sort(reverse=True)
+    out = []
+    for _m, name in found:
+        if name not in out:
+            out.append(name)
+    return out[:limit]
+
+
 def allocate_strip(manifest: dict, count: int, strip=None):
     """Reserve `count` frame numbers for a new strip; returns (strip, [numbers])."""
     strip = int(strip) if strip is not None else int(manifest.get("next_strip", 1))

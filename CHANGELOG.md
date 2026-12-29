@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+- Renamed the app to Perf4000 (display name, window title, new logo); repo ozbargain10/Perf4000.
+- Strip pane: mouse wheel zooms 1.0x-5.0x in 0.25 steps about the pointer; drag the background
+  to scroll a zoomed picture; zoom buttons use the same 0.25 steps.
+- Roll field completes from the rolls already on disk (newest first).
+- A strip whose files are already on disk is appended after as a new strip by default
+  instead of the overwrite error (--overwrite replaces deliberately).
+- Flat look: tooltip text is black on the white popup, scrollbars are visible again.
+
 ## 0.4.0
 
 - **Flat, modern look** for the GTK app (CSS only, layout unchanged): white rounded cards,
