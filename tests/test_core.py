@@ -1416,8 +1416,11 @@ def test_gui_sensitivity_follows_scanner_and_writer_state():
                 win.btn_eject.get_sensitive(),
                 all(w.get_sensitive() for w in settings))
 
-    # Stop now is the red one (GTK destructive-action)
-    assert win.btn_stop_now.get_style_context().has_class("destructive-action")
+    # Stop now is the pink one: own class, widget-level CSS, not GTK's red
+    ctx_sn = win.btn_stop_now.get_style_context()
+    assert ctx_sn.has_class("nk-stop-now")
+    assert not ctx_sn.has_class("destructive-action")
+    assert win._stop_now_css is not None
 
     # idle, film loaded: everything usable, nothing to stop
     win.busy = False

@@ -28,6 +28,48 @@ except (ValueError, ImportError) as exc:  # pragma: no cover
 from . import api, measure, outputs, presets
 
 APP_ID = "au.homelab.nkfilm"
+
+# Stop now: the red destructive-action colour toned down ~50% toward white, so
+# the one button that drops the frame in the scanner reads as "stop", not as an
+# alarm.  Dark text on pink, a shade deeper on hover and press.
+STOP_NOW_CSS = b"""
+button.nk-stop-now {
+    background-image: none;
+    background-color: #f1989c;
+    border-color: #d38388;
+    color: #3d1519;
+    text-shadow: none;
+}
+button.nk-stop-now:hover {
+    background-image: none;
+    background-color: #e78388;
+    border-color: #c87379;
+    color: #3d1519;
+}
+button.nk-stop-now:active,
+button.nk-stop-now:checked {
+    background-image: none;
+    background-color: #da6e74;
+    border-color: #b9646a;
+    color: #2e0f12;
+}
+button.nk-stop-now:disabled {
+    background-image: none;
+    background-color: #e8d6d7;
+    border-color: #cfc0c1;
+    color: #8a7a7b;
+}
+"""
+
+
+def _style_stop_now(btn):
+    """Pink Stop now button: class + widget-level CSS (no screen-wide provider)."""
+    ctx = btn.get_style_context()
+    ctx.add_class("nk-stop-now")
+    provider = Gtk.CssProvider()
+    provider.load_from_data(STOP_NOW_CSS)
+    ctx.add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    return provider
 DEFAULT_ROOT = Path.home() / "Pictures"
 
 # ---------------------------------------------------------------------------
@@ -592,8 +634,7 @@ class NKFilmWindow(Gtk.Window):
         # Stop now: the hard stop.  It cancels the pass in the scanner at once
         # (nkscan's designed mid-pass cancel) and never touches the writer.
         self.btn_stop_now = Gtk.Button(label="Stop now")
-        ctx = self.btn_stop_now.get_style_context()
-        ctx.add_class("destructive-action")
+        self._stop_now_css = _style_stop_now(self.btn_stop_now)
         self.btn_stop_now.set_tooltip_text(
             "stop the scanner at once, even in the middle of a frame: the frame "
             "in the scanner is discarded, the frames already scanned are still "

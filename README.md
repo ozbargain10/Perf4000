@@ -76,7 +76,7 @@ Scan runs the strip into a roll, Stop after frame halts cleanly after the curren
 Stop now cancels the pass in the scanner at once, Eject hands the strip back. **Stop after
 frame** and **Stop now** are the two stops: `Stop after frame` lets the frame in the scanner
 finish, saves it and then stops at the safe point (its frames are skipped on the next run);
-`Stop now` (red) cancels the pass wherever it is - mid-frame pass, metering, preview,
+`Stop now` (pink) cancels the pass wherever it is - mid-frame pass, metering, preview,
 measure, discovery - using nkscan's designed mid-pass cancel (the progress callback
 returns False, the call raises `ScanCancelled`, the driver drains the unread remainder
 itself; nothing is aborted or killed, the unit is left fine). The frame in the scanner is
