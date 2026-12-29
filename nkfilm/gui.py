@@ -1,4 +1,4 @@
-"""NKFilm - a GTK 3 desktop application for the Nikon Coolscan LS-4000.
+"""Perf4000 - a GTK 3 desktop application for the Nikon Coolscan LS-4000.
 
 One window, the strip on screen: Preview discovers the frames and draws the
 six rectangles over the thumbnail; each frame has an offset you can nudge in
@@ -173,11 +173,35 @@ progressbar progress {
     border-radius: 4px;
     min-height: 6px;
 }
+scrollbar {
+    background-color: transparent;
+    border: none;
+}
+scrollbar trough {
+    background-color: transparent;
+    border: none;
+}
 scrollbar slider {
-    background-color: #c5cbd5;
+    background-color: #aab2be;
+    border: none;
     border-radius: 4px;
-    min-width: 8px;
-    min-height: 8px;
+    min-width: 9px;
+    min-height: 9px;
+}
+scrollbar slider:hover {
+    background-color: #7f8996;
+}
+scrollbar slider:active {
+    background-color: #5f6874;
+}
+tooltip, tooltip.background {
+    background-color: #ffffff;
+    color: #1d2127;
+    border: 1px solid #c9cfd8;
+    border-radius: 6px;
+}
+tooltip label {
+    color: #1d2127;
 }
 checkbutton check:checked {
     background-image: none;
@@ -714,7 +738,7 @@ class NKFilmWindow(Gtk.Window):
     def __init__(self, application=None):
         from . import __version__
         super().__init__(application=application,
-                         title=f"NKFilm {__version__} - Coolscan LS-4000")
+                         title=f"Perf4000 {__version__} - Coolscan LS-4000")
         self.set_default_size(1150, 850)
         self.plan_path = None
         self.plan = None

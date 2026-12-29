@@ -1,6 +1,8 @@
 status: live – the Nikon LS-4000 scanner app (nkfilm-gui) and vuescan_frame_align.py.
 
-# nkfilm
+# Perf4000
+
+*(formerly nkfilm; the repo is now `ozbargain10/Perf4000` — the Python package is still `nkfilm` and will be renamed in a later step)*
 
 Drive a Nikon Coolscan LS-4000 ED over FireWire, find the frames on a strip, scan them to
 16-bit TIFF (or DNG), and hand the frames to a negative converter (NegPy, Negative Lab Pro).
