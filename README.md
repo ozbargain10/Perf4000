@@ -101,7 +101,12 @@ being scanned or the last one saved, and the caption says so and names it
 (`SHOWING PREVIOUS FRAME 4 of 6`) followed by the live statistics of the frame the
 scanner is on now (`SCAN frame 5 of 6 ...`). Before the first frame lands the pane is
 blank as before; when the run ends the label goes. Preview and measure still blank the
-pane while they work. The **Frames** box beside Compress picks frames the way
+pane while they work. The landed frame is recorded in its own part of the progress
+object - `"last": {output, frame, frames_total, frames_done}`, beside `"writer"` - which
+`progress.write()` and `progress.write_writer()` preserve and only a new command
+(`cmd_preview`, `cmd_measure`, `cmd_scan`) or `progress.clear()` removes; a field in the
+scan part itself would be wiped within milliseconds by the next frame's capture
+callbacks. `progress.write_last(**fields)` sets it and `progress.last_of(p)` reads it. The **Frames** box beside Compress picks frames the way
 VueScan's frame list does: blank for all, `3` for one, `1,4` for a list, `1-2,4` for a
 range - frames left out are not touched. **WB** (white balance) is `default` (what the
 film type normally wants: separate colour metering on negatives), `lock` (channels held

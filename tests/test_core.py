@@ -1635,9 +1635,12 @@ def test_gui_keeps_previous_frame_on_screen_during_scan():
         assert "frame 1 of 3" in (win.preview.busy_text or "")
         assert "PREVIOUS" not in (win.preview.busy_text or "")
 
-        # frame 1 lands: its picture is shown, plain live caption
+        # frame 1 lands: its record part says so (the scan part itself carries
+        # no output field), its picture is shown, plain live caption
         prog.write(op="scan", frame=1, frames_total=3, phase="frame_done",
-                   output=str(files[0]), frames_done=1, percent=33)
+                   frames_done=1, percent=33)
+        prog.write_last(output=str(files[0]), frame=1, frames_total=3,
+                        frames_done=1)
         win._tick_progress()
         assert win.preview.pixbuf is not None
         shown = win.preview.pixbuf
@@ -1663,7 +1666,9 @@ def test_gui_keeps_previous_frame_on_screen_during_scan():
 
         # frame 2 lands: the pane switches to frame 2, no 'previous' label
         prog.write(op="scan", frame=2, frames_total=3, phase="frame_done",
-                   output=str(files[1]), frames_done=2, percent=66)
+                   frames_done=2, percent=66)
+        prog.write_last(output=str(files[1]), frame=2, frames_total=3,
+                        frames_done=2)
         win._tick_progress()
         assert win.preview.pixbuf is not shown
         assert "SHOWING PREVIOUS" not in win.preview.caption
@@ -1696,6 +1701,219 @@ def test_gui_keeps_previous_frame_on_screen_during_scan():
         assert win.preview.pixbuf is None
         assert "PREVIOUS" not in (win.preview.busy_text or "")
         assert win.preview.caption is None
+    finally:
+        prog.DEFAULT_PATH = old
+        if win is not None:
+            win.busy = False
+            win.destroy()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+def test_last_record_part_survives_scan_progress_and_never_flickers():
+    """The landed frame has its own record part ("last"): the capture thread's
+    progress callbacks (write()) rewrite the scan part ten times a second and
+    must not wipe it, so a watcher reading the file while the NEXT frame is
+    being scanned always sees the frame that landed.  Also: a real fake 2-frame
+    scan puts the landed path there, and the GUI reads it."""
+    import tempfile
+    import threading
+    from nkfilm import cli, fake, progress as prog, session
+    tmp = Path(tempfile.mkdtemp(prefix="nklast_"))
+    p = tmp / "prog.json"
+    try:
+        # --- the record parts, unit level
+        prog.write(p, op="scan", frame=1, frames_total=2, phase="frame_done",
+                   frames_done=1, percent=50)
+        prog.write_last(p, output="/x/a_1.tif", frame=1, frames_total=2, frames_done=1)
+        # a capture progress write keeps it
+        prog.write(p, op="scan", frame=2, frames_total=2, phase="scanning",
+                   frames_done=1, percent=55)
+        rec = prog.read(p)
+        assert prog.last_of(rec)["output"] == "/x/a_1.tif", rec
+        assert prog.scan_of(rec)["frame"] == 2
+        # write_writer keeps it too, and clearing the writer part does not touch it
+        prog.write_writer(p, step="encode", frame=1, frames_total=2, percent=40)
+        assert prog.last_of(prog.read(p))["output"] == "/x/a_1.tif"
+        prog.write_writer(p)
+        assert prog.last_of(prog.read(p))["output"] == "/x/a_1.tif"
+        # a dead pid in the last part reads as absent
+        raw = json.loads(Path(p).read_text())
+        raw["last"]["pid"] = 999999
+        Path(p).write_text(json.dumps(raw))
+        assert prog.last_of(prog.read(p)) is None
+        prog.write_last(p)                      # no fields clears it
+        assert prog.last_of(prog.read(p)) is None
+
+        # --- no flicker: frame 2's callbacks hammer the scan part while a
+        # watcher polls the file, and every sample sees frame 1's path
+        prog.write(p, op="scan", frame=2, frames_total=2, phase="scanning",
+                   frames_done=1, percent=52)
+        prog.write_last(p, output="/x/a_1.tif", frame=1, frames_total=2, frames_done=1)
+        stop = threading.Event()
+        errors = []
+
+        def hammer():
+            i = 0
+            while not stop.is_set():
+                i += 1
+                prog.write(p, op="scan", frame=2, frames_total=2,
+                           phase="scanning", frames_done=1,
+                           percent=52 + (i % 40), frame_percent=i % 100)
+        t = threading.Thread(target=hammer, daemon=True)
+        t.start()
+        try:
+            for _ in range(300):
+                rec = prog.read(p)
+                last = prog.last_of(rec)
+                if not last or last.get("output") != "/x/a_1.tif":
+                    errors.append((rec or {}).get("frame"), last)
+                assert prog.scan_of(rec) is not None
+        finally:
+            stop.set()
+            t.join(timeout=5)
+        assert not errors, errors[:5]
+
+        # --- a real fake 2-frame scan writes it, and it names frame 1's file
+        # while frame 2 is being captured
+        real = session.nkscan
+        session.nkscan = fake
+        old_path = prog.DEFAULT_PATH
+        prog.DEFAULT_PATH = p
+        import time as _time
+        seen = []
+        real_finish = cli._finish_frame
+        real_scan = fake.Session.scan_frame
+        scan_no = [0]
+
+        def scan_frame(self, *a, **k):
+            scan_no[0] += 1
+            if scan_no[0] == 2:
+                # frame 2 is about to be captured: wait for frame 1 to land
+                deadline = _time.time() + 10
+                while _time.time() < deadline:
+                    l = prog.last_of(prog.read(p))
+                    if l and l.get("output"):
+                        break
+                    _time.sleep(0.01)
+                seen.append((prog.last_of(prog.read(p)) or {}).get("output"))
+            res = real_scan(self, *a, **k)
+            if scan_no[0] == 2:
+                # frame 2's capture progress callbacks have fired all through
+                # the pass: the landed frame is still the one named
+                seen.append((prog.last_of(prog.read(p)) or {}).get("output"))
+            return res
+
+        landed_calls = []
+        real_write_last = prog.write_last
+
+        def spy_write_last(path=None, **f):
+            if f:
+                landed_calls.append(f.get("output"))
+            return real_write_last(path, **f)
+
+        d = tmp / "scan"
+        d.mkdir()
+        try:
+            fake.reset()
+            fake.Session.scan_frame = scan_frame
+            prog.write_last = spy_write_last
+            assert cli.main(["preview", "--out", str(d), "--thumbnail"]) == 0
+            assert cli.main(["scan", "--plan", str(d / "plan.json"), "--dpi", "400",
+                             "--samples", "1", "--target", "negpy", "--out-dpi", "400",
+                             "--compress", "none", "--frames", "1,2", "--out",
+                             str(d / "out"), "--basename", "a"]) == 0
+        finally:
+            fake.Session.scan_frame = real_scan
+            cli._finish_frame = real_finish
+            prog.write_last = real_write_last
+            session.nkscan = real
+            prog.DEFAULT_PATH = old_path
+        assert len(seen) >= 2, seen
+        assert seen[0].endswith("a_1.tif") and seen[1].endswith("a_1.tif"), seen
+        # each landed frame was recorded in the "last" part, frame 1 then frame 2
+        assert len(landed_calls) == 2, landed_calls
+        assert landed_calls[0].endswith("a_1.tif"), landed_calls
+        assert landed_calls[1].endswith("a_2.tif"), landed_calls
+        # a new command starts with no landed frame
+        prog.write_last(p, output="/x/old.tif", frame=1, frames_total=1, frames_done=1)
+        session.nkscan = fake
+        prog.DEFAULT_PATH = p
+        try:
+            d2 = tmp / "scan2"
+            d2.mkdir()
+            assert cli.main(["preview", "--out", str(d2), "--thumbnail"]) == 0
+        finally:
+            session.nkscan = real
+            prog.DEFAULT_PATH = old_path
+        assert prog.last_of(prog.read(p)) is None, prog.read(p)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_gui_shows_the_landed_frame_again_when_rescanning_to_the_same_path():
+    """Frame 1 scanned to the same output path twice (resume / overwrite): the
+    picture is shown both times; _last_output from the first run does not
+    suppress the second, and the pane is blank again until the new run lands."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    import tifffile
+    from nkfilm import gui, progress as prog
+    tmp = Path(tempfile.mkdtemp(prefix="nksame_"))
+    old = prog.DEFAULT_PATH
+    prog.DEFAULT_PATH = tmp / "progress.json"
+    win = None
+    try:
+        f1 = tmp / "a_1.tif"
+        tifffile.imwrite(f1, (np.random.rand(40, 60, 3) * 4000).astype(np.uint16))
+        win = gui.NKFilmWindow()
+        win.busy = True
+
+        # first run
+        win._begin_progress()
+        prog.write(op="scan", frame=1, frames_total=2, phase="scanning",
+                   frames_done=0, percent=10)
+        win._tick_progress()
+        assert win.preview.pixbuf is None
+        prog.write(op="scan", frame=1, frames_total=2, phase="frame_done",
+                   frames_done=1, percent=100)
+        prog.write_last(output=str(f1), frame=1, frames_total=2, frames_done=1)
+        win._tick_progress()
+        first = win.preview.pixbuf
+        assert first is not None and win._last_output == str(f1)
+        prog.write(op="scan", phase="done", frames_total=2, frames_done=2, percent=100)
+        win._tick_progress()
+        win.busy = False
+        win._tick_progress()
+
+        # second run, same path: the CLI clears 'last' at the start of the scan
+        win.busy = True
+        prog.write_last()
+        prog.write(op="scan", frame=1, frames_total=2, phase="scanning",
+                   frames_done=0, percent=10)
+        win._tick_progress()
+        assert win._last_output is None, "the previous run's frame counts as this run's"
+        assert win.preview.pixbuf is None, "the pane must be blank until this run lands"
+        prog.write(op="scan", frame=1, frames_total=2, phase="frame_done",
+                   frames_done=1, percent=100)
+        prog.write_last(output=str(f1), frame=1, frames_total=2, frames_done=1)
+        win._tick_progress()
+        assert win.preview.pixbuf is not None, "the same path must display again"
+        assert win.preview.pixbuf is not first
+        assert "frame 1 of 2" in (win.preview.caption or ""), win.preview.caption
+
+        # ... and the same when only _begin_progress() marks the new run (the
+        # in-process GUI scan clears the record itself)
+        win._begin_progress()
+        prog.write(op="scan", frame=1, frames_total=2, phase="scanning",
+                   frames_done=0, percent=10)
+        win._tick_progress()
+        prog.write(op="scan", frame=1, frames_total=2, phase="frame_done",
+                   frames_done=1, percent=100)
+        prog.write_last(output=str(f1), frame=1, frames_total=2, frames_done=1)
+        win._tick_progress()
+        assert win.preview.pixbuf is not None
     finally:
         prog.DEFAULT_PATH = old
         if win is not None:

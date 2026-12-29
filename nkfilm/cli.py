@@ -312,6 +312,8 @@ def _discover_and_write_plan(s, out_dir, film, fmt, bright=None, blank_std=None,
 
 
 def cmd_preview(args):
+    # a new command: the landed-frame record of any earlier scan is stale
+    progress.write_last()
     s = _open(args)
     try:
         if not s.media_loaded():
@@ -471,6 +473,7 @@ def cmd_measure(args):
     needs the frame rectangles, so measure prepares them rather than failing.
     """
     plan_path = Path(args.plan)
+    progress.write_last()
     s = _open(args)
     try:
         if not s.media_loaded():
@@ -797,6 +800,10 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
                    phase="frame_done", output=str(saved[0]),
                    frames_done=len(results),
                    percent=progress.percent(len(results), todo_n))
+    # ... and the same frame in its own record part, which the capture thread's
+    # progress callbacks cannot wipe while the next frame is being scanned
+    progress.write_last(output=str(saved[0]), frame=idx, frames_total=todo_n,
+                        frames_done=len(results))
     # this job is done: the save bar goes away until the next frame is handed
     # to the writer (write() keeps the writer record, write_writer() keeps the
     # scan record, so the two never erase each other)
@@ -804,6 +811,9 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
 
 
 def cmd_scan(args):
+    # a new scan run: forget the previous run's landed frame, so the window
+    # shows the frame of THIS run even when it lands on the same path
+    progress.write_last()
     plan = json.loads(Path(args.plan).read_text())
     film = args.film or plan.get("film") or "negative"
     fmt = args.format or plan.get("format") or "135"

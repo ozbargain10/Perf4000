@@ -44,17 +44,41 @@ def _update(path, mutate):
 def write(path=None, **fields):
     """Replace the scan part of the progress object atomically.
 
-    The writer record (if any) is preserved: the two are written by different
-    threads and neither may erase the other.
+    The writer record and the landed-frame record (if any) are preserved: they
+    are written by another thread and neither may erase the scan part, nor the
+    scan part erase them.
     """
     def mutate(obj):
         writer = obj.get("writer")
+        last = obj.get("last")
         obj.clear()
         obj.update(fields)
         obj.setdefault("pid", os.getpid())
         obj["t"] = round(time.time(), 3)
         if writer is not None:
             obj["writer"] = writer
+        if last is not None:
+            obj["last"] = last
+
+    _update(path, mutate)
+
+
+def write_last(path=None, **fields):
+    """Set the landed-frame record (the frame the writer has just saved).
+
+    Its own record part, like "writer": the capture thread rewrites the scan
+    part about ten times a second while the NEXT frame is being scanned, so a
+    field inside the scan part is gone within milliseconds - long before the
+    window's 500 ms poll could see it.  No fields clears the record.
+    """
+    def mutate(obj):
+        if not fields:
+            obj.pop("last", None)
+            return
+        rec = dict(fields)
+        rec.setdefault("pid", os.getpid())
+        rec["t"] = round(time.time(), 3)
+        obj["last"] = rec
 
     _update(path, mutate)
 
@@ -153,6 +177,9 @@ def read(path=None):
     writer = obj.pop("writer", None)
     if not _live(writer, p):
         writer = None
+    last = obj.pop("last", None)
+    if not _live(last, p):
+        last = None
     scan = None
     if _live(obj, p):
         # A finished operation is idle by definition. The record cannot be
@@ -174,6 +201,8 @@ def read(path=None):
     out = dict(scan) if scan is not None else {}
     if writer is not None:
         out["writer"] = writer
+    if last is not None:
+        out["last"] = last
     return out
 
 
@@ -187,6 +216,11 @@ def scan_of(p):
 def writer_of(p):
     """The writer (post-processing / saving) part of a read() result, or None."""
     return (p or {}).get("writer") or None
+
+
+def last_of(p):
+    """The landed-frame part of a read() result, or None."""
+    return (p or {}).get("last") or None
 
 
 def describe_writer(w):

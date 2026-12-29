@@ -1431,11 +1431,23 @@ values leave the control as it is."""
             self.progress_bar.set_fraction(max(0.0, min(1.0, float(pc) / 100.0)))
         if self.busy or p.get("phase") not in ("done", "error"):
             self.set_status(prog.describe(p))
-        out = p.get("output")
+        # the landed frame lives in its own record part ("last"): the capture
+        # thread rewrites the scan part ten times a second while the NEXT
+        # frame is being scanned, so a field inside it would be gone before
+        # this 500 ms poll ever saw it
+        last = prog.last_of(p)
+        out = (last or {}).get("output")
+        if (p.get("op") == "scan" and not last
+                and getattr(self, "_last_output", None)):
+            # a new scan run has started: nothing of IT has landed yet, so the
+            # frame shown from an earlier run must not count as this run's
+            self._last_output = None
+            self._shown_frame = None
+            self._shown_total = None
         if out and out != getattr(self, "_last_output", None) and Path(out).is_file():
             self._last_output = out
-            self._shown_frame = p.get("frame")
-            self._shown_total = p.get("frames_total")
+            self._shown_frame = (last or {}).get("frame")
+            self._shown_total = (last or {}).get("frames_total")
             try:
                 # a frame has landed: show it, labelled with what is still
                 # running, so the pane is never silently stale
