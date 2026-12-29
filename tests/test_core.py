@@ -1592,6 +1592,104 @@ def test_stop_now_during_discovery_is_a_normal_cancel():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_gui_keeps_previous_frame_on_screen_during_scan():
+    """While the next frame scans the pane keeps the previous frame's picture
+    and says so; before any frame lands it is blank; a preview leaves no
+    'previous' label behind."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    import tifffile
+    from nkfilm import gui, progress as prog
+    tmp = Path(tempfile.mkdtemp(prefix="nkprev_"))
+    old = prog.DEFAULT_PATH
+    prog.DEFAULT_PATH = tmp / "progress.json"
+    win = None
+    try:
+        files = [tmp / f"f{i}.tif" for i in (1, 2, 3)]
+        for f in files:
+            tifffile.imwrite(f, (np.random.rand(40, 60, 3) * 4000).astype(np.uint16))
+        win = gui.NKFilmWindow()
+        win.busy = True                 # a job of this window owns the progress file
+        win._begin_progress()
+
+        # frame 1 scanning: nothing has landed yet -> blank pane, live line only
+        prog.write(op="scan", frame=1, frames_total=3, phase="scanning",
+                   frames_done=0, percent=10, frame_percent=20)
+        win._tick_progress()
+        assert win.preview.pixbuf is None
+        assert "frame 1 of 3" in (win.preview.busy_text or "")
+        assert "PREVIOUS" not in (win.preview.busy_text or "")
+
+        # frame 1 lands: its picture is shown, plain live caption
+        prog.write(op="scan", frame=1, frames_total=3, phase="frame_done",
+                   output=str(files[0]), frames_done=1, percent=33)
+        win._tick_progress()
+        assert win.preview.pixbuf is not None
+        shown = win.preview.pixbuf
+        assert "frame 1 of 3" in win.preview.caption
+        assert "PREVIOUS" not in win.preview.caption
+
+        # frame 2 scanning (no output key in the record): the picture STAYS,
+        # the caption says it is the previous frame and carries the live line
+        prog.write(op="scan", frame=2, frames_total=3, phase="scanning",
+                   frames_done=1, percent=45, frame_percent=23)
+        win._tick_progress()
+        assert win.preview.pixbuf is shown          # not reloaded, not blanked
+        cap = win.preview.caption
+        assert cap.startswith("SHOWING PREVIOUS FRAME 1 of 3"), cap
+        assert "SCAN" in cap and "frame 2 of 3" in cap, cap
+        assert "frame 23%" in cap and "roll 45%" in cap, cap
+
+        # the same while the writer is on frame 1 in parallel
+        prog.write_writer(step="encode", frame=1, frames_total=3, percent=40)
+        win._tick_progress()
+        assert win.preview.pixbuf is shown
+        assert "SHOWING PREVIOUS FRAME 1 of 3" in win.preview.caption
+
+        # frame 2 lands: the pane switches to frame 2, no 'previous' label
+        prog.write(op="scan", frame=2, frames_total=3, phase="frame_done",
+                   output=str(files[1]), frames_done=2, percent=66)
+        win._tick_progress()
+        assert win.preview.pixbuf is not shown
+        assert "SHOWING PREVIOUS" not in win.preview.caption
+        assert "frame 2 of 3" in win.preview.caption
+        shown2 = win.preview.pixbuf
+
+        # frame 3 scanning: frame 2 is now the previous one
+        prog.write(op="scan", frame=3, frames_total=3, phase="scanning",
+                   frames_done=2, percent=80, frame_percent=12)
+        win._tick_progress()
+        assert win.preview.pixbuf is shown2
+        assert win.preview.caption.startswith("SHOWING PREVIOUS FRAME 2 of 3")
+
+        # idle after the run: the label goes, the picture stays as it is
+        prog.clear()
+        win._tick_progress()
+        assert win.preview.pixbuf is shown2
+        assert "SHOWING PREVIOUS" not in (win.preview.caption or "")
+
+        # writer-only tail (scanner done, last frame still saving): no label
+        prog.write_writer(step="hash", frame=3, frames_total=3, percent=100)
+        win._tick_progress()
+        assert "SHOWING PREVIOUS" not in (win.preview.caption or "")
+        prog.write_writer()
+
+        # a preview run blanks the pane as before and leaves no such label
+        win._begin_progress()
+        prog.write(op="preview", frame=1, frames_total=3, phase="scanning", percent=15)
+        win._tick_progress()
+        assert win.preview.pixbuf is None
+        assert "PREVIOUS" not in (win.preview.busy_text or "")
+        assert win.preview.caption is None
+    finally:
+        prog.DEFAULT_PATH = old
+        if win is not None:
+            win.busy = False
+            win.destroy()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

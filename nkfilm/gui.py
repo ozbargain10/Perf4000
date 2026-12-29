@@ -208,6 +208,20 @@ def _live_caption(p):
     return "   ".join(bits)
 
 
+def _previous_caption(p, frame=None, total=None):
+    """The live line, prefixed so the picture is plainly the PREVIOUS frame.
+
+    While frame N+1 is being scanned the pane deliberately keeps frame N on
+    screen.  The line must say so and name it, then carry the live statistics
+    of the frame the scanner is on now.
+    """
+    label = "SHOWING PREVIOUS FRAME"
+    if frame is not None:
+        label += f" {frame}" + (f" of {total}" if total else "")
+    live = _live_caption(p)
+    return f"{label}   {live}" if live else label
+
+
 def _offset_set(e):
     """Has this frame's offset been set - by a drag or by the measuring pass?
 
@@ -358,6 +372,16 @@ class PreviewArea(Gtk.DrawingArea):
         self.busy_text = None
         self._drag = None
         self.reset_view()
+        self.queue_draw()
+
+    def set_caption(self, text):
+        """Replace only the caption line: the picture and zoom stay put.
+
+        Used while a scan runs and the pane deliberately keeps the previous
+        frame up: the label has to follow the frame the scanner is on without
+        reloading (and so redrawing) the picture that is already there.
+        """
+        self.caption = text
         self.queue_draw()
 
     def set_busy(self, text):
@@ -1106,6 +1130,8 @@ values leave the control as it is."""
         from . import progress as prog
         prog.clear()
         self._last_output = None
+        self._shown_frame = None
+        self._shown_total = None
 
     # ------------------------------------------------- scanner state dot
     @staticmethod
@@ -1227,6 +1253,7 @@ values leave the control as it is."""
                                     if self.preview.locked
                                     else "(drag a box along the strip to set its offset)")
         if not p:
+            self._clear_previous_label()
             if not self.busy:
                 self.progress_bar.set_fraction(0.0)
                 # a background (CLI) operation has just finished: reload the plan
@@ -1246,6 +1273,7 @@ values leave the control as it is."""
             # the scanner is done and only the writer is finishing the last
             # frame: the scan bar belongs to the scanner, so it goes idle while
             # the save bar shows the writing
+            self._clear_previous_label()
             if not self.busy:
                 self.progress_bar.set_fraction(0.0)
             self.set_status(prog.describe_writer(writer))
@@ -1259,6 +1287,8 @@ values leave the control as it is."""
         out = p.get("output")
         if out and out != getattr(self, "_last_output", None) and Path(out).is_file():
             self._last_output = out
+            self._shown_frame = p.get("frame")
+            self._shown_total = p.get("frames_total")
             try:
                 # a frame has landed: show it, labelled with what is still
                 # running, so the pane is never silently stale
@@ -1269,10 +1299,29 @@ values leave the control as it is."""
                 self.log(f"frame view: {exc}")
                 self.preview.set_busy(_live_caption(p))
         elif not getattr(self, "_last_output", None):
-            # mid-move, nothing new to show: blank the old thumbnail rather
-            # than leave a picture from another moment on screen
+            # nothing of this run has landed yet: there is no previous frame,
+            # so the old thumbnail is blanked rather than left on screen
             self.preview.set_busy(_live_caption(p))
+        elif p.get("op") == "scan":
+            # the frame already on screen is the PREVIOUS one: keep the
+            # picture (the user asked for exactly this) and relabel it so it
+            # cannot be mistaken for the frame now being scanned
+            self.preview.set_caption(
+                _previous_caption(p, getattr(self, "_shown_frame", None),
+                                  getattr(self, "_shown_total", None)))
         return True
+
+    def _clear_previous_label(self):
+        """Take the 'SHOWING PREVIOUS FRAME n' prefix off the caption.
+
+        Called once the scanner is idle (the run has ended or only the writer
+        is left): the pane then shows what it always showed, with no label
+        claiming a frame is still being scanned.
+        """
+        cap = getattr(self.preview, "caption", None) or ""
+        if cap.startswith("SHOWING PREVIOUS FRAME"):
+            rest = cap.split("   ", 1)
+            self.preview.set_caption(rest[1] if len(rest) > 1 else None)
 
     def _sync_panel_state(self, p):
         """The offset panel follows what the scanner is doing.

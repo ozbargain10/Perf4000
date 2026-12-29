@@ -95,7 +95,13 @@ a scanner operation is in flight and `Eject` only while the scanner is idle and 
 film to hand back - which includes
 the moment after the last frame is captured while the writer is still saving it
 (`scan --eject-after` ejects the strip at that moment). The window refuses to close
-while a save is still running, so the writer always drains. The **Frames** box beside Compress picks frames the way
+while a save is still running, so the writer always drains. While a scan runs the strip pane deliberately keeps the PREVIOUS frame on screen once
+one frame of the run has landed: the picture is not blanked while the next frame is
+being scanned or the last one saved, and the caption says so and names it
+(`SHOWING PREVIOUS FRAME 4 of 6`) followed by the live statistics of the frame the
+scanner is on now (`SCAN frame 5 of 6 ...`). Before the first frame lands the pane is
+blank as before; when the run ends the label goes. Preview and measure still blank the
+pane while they work. The **Frames** box beside Compress picks frames the way
 VueScan's frame list does: blank for all, `3` for one, `1,4` for a list, `1-2,4` for a
 range - frames left out are not touched. **WB** (white balance) is `default` (what the
 film type normally wants: separate colour metering on negatives), `lock` (channels held
