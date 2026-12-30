@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import mmap
 import struct
+import sys
 import time
 from pathlib import Path
 
@@ -60,6 +61,26 @@ def _to_u8(values: np.ndarray) -> np.ndarray:
     return np.rint((v ** (1.0 / 2.2)) * 255.0).astype(np.uint8)
 
 
+def _down_columns(rgb, disp_h, ky):
+    """Average `rgb` (rows, width, 3) down the sensor rows, `ky` at a time.
+
+    The row count is rarely a multiple of `ky` (3946 rows at 6 to a canvas row
+    leaves 4 over), so the last canvas row averages only the rows that exist
+    instead of being dropped or padded into the mean.
+    """
+    rows, width, _ = rgb.shape
+    full = disp_h * ky
+    if rows == full:
+        return (rgb.astype(np.float32)
+                .reshape(disp_h, ky, width, 3).mean(axis=1))
+    ext = np.zeros((full, width, 3), np.float32)
+    ext[:rows] = rgb
+    sums = ext.reshape(disp_h, ky, width, 3).sum(axis=1)
+    counts = np.full(disp_h, ky, np.float32)
+    counts[-1] = rows - (disp_h - 1) * ky
+    return sums / counts[:, None, None]
+
+
 def _planes_to_rgb(bands, rows, width):
     """The band's planes as one (rows, width, 3) uint16 array.
 
@@ -90,14 +111,19 @@ class Sink:
         self._acc = None
         self._count = None
         self._filled = 0
+        self.error = None          # first thing that went wrong, if anything did
 
     # -- the callback --------------------------------------------------
     def __call__(self, columns, cols, bands):
         """nkscan `live(columns, cols, bands)`: feed it, never raise at it."""
         try:
             self.feed(columns, cols, bands)
-        except Exception:  # noqa: BLE001 - a broken preview must not fail a scan
-            pass
+        except Exception as exc:  # noqa: BLE001 - a broken preview must not fail a scan
+            # recorded once so a silent preview can be explained afterwards,
+            # and the pass goes on: the scan is the job, the picture is not
+            if self.error is None:
+                self.error = f"{type(exc).__name__}: {exc}"
+                print(f"live preview: {self.error}", file=sys.stderr)
 
     # -- feeding ---------------------------------------------------------
     def feed(self, columns, cols, bands):
@@ -115,9 +141,7 @@ class Sink:
             self._reset_pass()
 
         rgb = _planes_to_rgb(bands, rows, width)
-        usable = self._disp_h * self._ky
-        block = (rgb[:usable].astype(np.float32)
-                 .reshape(self._disp_h, self._ky, width, 3).mean(axis=1))
+        block = _down_columns(rgb, self._disp_h, self._ky)
 
         kx = self._kx
         for d in range(first // kx, (columns - 1) // kx + 1):

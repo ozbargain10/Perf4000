@@ -3017,6 +3017,34 @@ def test_live_canvas_fills_from_the_bands():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_live_canvas_at_the_real_frame_geometry():
+    """A 4000 dpi frame (3946 rows, 5959 columns) fills the canvas too.
+
+    The rows do not divide by the canvas row height, which is what a real scan
+    has and the small fake does not: the last canvas row averages the rows
+    that exist, and the sink never raises (an exception would have been
+    swallowed as a silent no-show)."""
+    from perf4000 import liveframe
+    tmp = Path(tempfile.mkdtemp(prefix="p4-live-real-"))
+    try:
+        rows, cols = 3946, 5959
+        path = tmp / "live.bin"
+        sink = liveframe.Sink(path=path)
+        col = 0
+        while col < cols:
+            w = min(100, cols - col)
+            bands = {k: np.full((rows, w), 30000, np.uint16)
+                     for k in ("red", "green", "blue")}
+            sink(col + w, cols, bands)
+            col += w
+        assert sink.error is None, sink.error
+        arr, filled = liveframe.Reader(path=path).read(max_age=3600)
+        assert filled == arr.shape[1], (filled, arr.shape)
+        assert (arr > 0).all(), arr.min()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_cli_scan_with_live_fills_the_canvas():
     """--live: the CLI writes the frame it scanned into the live canvas."""
     from perf4000 import cli, fake, liveframe, progress as prog, session

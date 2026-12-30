@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.5
+
+- **Live preview now works on a real frame.** The sink assumed the sensor row count divided by the
+  canvas row height (`_ky`); a 4000 dpi frame's 3946 rows at 6 rows per canvas row do not, the
+  reshape raised, and `Sink.__call__` swallowed it, so the canvas was never written and the pane
+  stayed on the previous frame. The last canvas row now averages the rows that exist. The sink
+  also records its first error (`Sink.error`) and prints it once to stderr, so a silent preview
+  says why in the log instead of failing quietly. Regression test at the real 3946 x 5959 geometry.
+
 ## 0.4.4
 
 - **Live preview while a frame scans**: with `--live` (the window always passes it) the CLI hands
