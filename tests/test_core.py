@@ -2893,6 +2893,101 @@ def test_progress_legacy_path_is_read_when_new_file_absent():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_plain_tips_are_the_final_plain_wording():
+    """The tooltips are the plainer drafting pass: exact Target text (no stale
+    vuescan target, nlp keeps no infrared file), no measured timings, and the
+    two phrases the app's own tip test checks."""
+    from perf4000 import gui
+    t = gui.PLAIN_TIPS
+    assert t["Target"] == (
+        "Which program opens the saved files - it also decides their names and what is "
+        "saved beside them.\n"
+        "negpy - Perf4000's own editor: an RGB TIFF plus a matching _IR.tif infrared file. "
+        "Dust removal and nkscan ICE are greyed out here, because negpy does its own "
+        "cleaning from that IR file. negpy is the usual choice.\n"
+        "nlp - Negative Lab Pro inside Lightroom: an RGB TIFF only; the infrared pass is "
+        "used to make it and then not kept.\n"
+        "dng - a Camera Raw style file for Lightroom / Photoshop: the infrared goes inside "
+        "the one file.")
+    assert t["Compress"].endswith(
+        "jxl - default, smallest | lzma - previous default | deflate - most widely "
+        "readable | zstd | none")
+    assert t["GEM"].startswith("Our own rebuild of Nikon Digital GEM grain reduction.")
+    assert t["ROC"].startswith("Our own rebuild of Digital ROC for faded film")
+    assert t["Passes"] == ("How many times each frame is scanned and the results averaged.\n"
+                           "More passes means less noise, and a scan that takes that many "
+                           "times longer.")
+    # the button tips come from this same dict by label text - a key dropped
+    # here means a button loses its hover text
+    for key in ("Status", "Preview strip", "Load plan", "Measure", "Scan strip",
+                "Full auto", "Eject", "Stop after frame", "1.0x"):
+        assert key in t and len(t[key]) > 20, key
+    for key, text in t.items():
+        low = text.lower()
+        assert "vuescan" not in low, (key, text)
+        for stale in ("14%", "7 seconds", "10 seconds", "2 and 4 samples", "4 passes"):
+            assert stale not in text, (key, stale)
+
+
+def test_activity_line_is_really_visible_during_a_scan():
+    """The status line and the activity line sit on their own row: with the
+    stop buttons and both progress bars up, the activity text must still get a
+    usable width (it used to be squeezed to a few pixels)."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    import time
+    from perf4000 import gui, progress as prog
+    Gtk = gui.Gtk
+    tmp = Path(tempfile.mkdtemp(prefix="nact_"))
+    old = prog.DEFAULT_PATH
+    prog.DEFAULT_PATH = tmp / "progress.json"
+    win = None
+    try:
+        win = gui.NKFilmWindow()
+        win.show_all()
+        win.busy = True
+        win._begin_progress()
+        prog.write(op="scan", phase="scan", frame=3, frames_total=6, frames_done=2,
+                   percent=45)
+        prog.write_writer(step="ice", frame=2, frames_total=6, frames_done=2, percent=60)
+        win._tick_progress()
+        deadline = time.time() + 0.7
+        while time.time() < deadline:
+            Gtk.main_iteration_do(False)
+            time.sleep(0.01)
+        lab = win.activity_label
+        assert lab.get_visible() and lab.get_child_visible()
+        assert lab.get_text() == "saving frame 2 of 6 - cleaning dust"
+        need = lab.create_pango_layout(lab.get_text()).get_pixel_size()[0]
+        assert lab.get_allocation().width >= need - 8, (lab.get_allocation().width, need)
+        # and the status line sits on the same row, not in the button row
+        assert lab.get_parent() is win.status_label.get_parent()
+    finally:
+        if win is not None:
+            win.destroy()
+        prog.DEFAULT_PATH = old
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_readme_quickstart_and_screenshots():
+    """The README carries the 'Your first roll' quickstart before the normal
+    workflow, and both screenshots it references exist and are real images."""
+    root = Path(__file__).resolve().parent.parent
+    text = (root / "README.md").read_text()
+    assert "## Your first roll" in text
+    assert text.index("![Perf4000 GUI](docs/screenshot.png)") < text.index("## Your first roll")
+    assert text.index("## Your first roll") < text.index("## The normal workflow")
+    for shot in ("docs/quickstart-preview.png", "docs/quickstart-scan.png"):
+        assert shot in text, shot
+        p = root / shot
+        assert p.exists() and p.stat().st_size > 40_000, shot
+        head = p.read_bytes()[:8]
+        assert head == b"\x89PNG\r\n\x1a\n", (shot, head)
+    for step in ("1.", "2.", "3.", "4.", "5."):
+        assert f"**{step} " in text, step
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

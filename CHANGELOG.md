@@ -4,7 +4,9 @@
 
 - **Activity line** in the header, in plain words from the progress record: `scanning frame 4 of 6`,
   `saving frame 3 of 6 - cleaning dust`, `- grain reduction (GEM)`, `- colour restoration (ROC)`,
-  `- encoding`, `- measuring`, `- checksum`; hidden while nothing runs.
+  `- encoding`, `- measuring`, `- checksum`; hidden while nothing runs. The status line and the
+  activity line now sit on their own row under the buttons: in the button row, with both progress
+  bars and the two stop buttons up, they were squeezed to a few pixels and neither could be read.
 - **Strip-complete notification** (`notify-send`, "Perf4000 / Strip complete - N frames saved")
   when a scan or auto job finishes with frames and the window is not in front.
 - **Empty-state hint** in the strip pane: "Press Preview strip to find the frames".
@@ -13,7 +15,13 @@
 - **Per-frame summary** from the frame sidecar in small grey text, e.g. `cleaned 0.7 % - GEM 1 - ROC off`.
 - **Restore last session** prompt at launch (settings, roll and scan folder saved to `config.json`
   under `last_session`; Restore or Start fresh).
-- **Tooltips** expanded for Strip and Target (and the wrong "nlp has no infrared file" claim fixed).
+- **Tooltips** rewritten in plain words for every setting (Target corrected: `nlp` saves an RGB
+  TIFF only and uses the infrared pass without keeping it, `dng` embeds it, `negpy` writes
+  `<stem>_IR.tif`; the stale `vuescan` target line removed; no measured numbers or internal
+  jargon).
+- **README "Your first roll"** quickstart: five steps from a strip in the scanner to files on
+  disk, with two fresh screenshots (`docs/quickstart-preview.png`, `docs/quickstart-scan.png`),
+  rendered from the simulated scanner.
 - **Rename finished**: the Python package is `perf4000`, commands `perf4000` / `perf4000-gui`,
   deb `perf4000_<ver>_amd64.deb` (Conflicts/Replaces nkfilm), `/usr/lib/perf4000`,
   `perf4000.desktop`, config `~/.config/perf4000` (migrated on first run), log

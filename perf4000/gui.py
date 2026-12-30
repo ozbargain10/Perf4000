@@ -261,72 +261,63 @@ def _zoom_text(z):
 PLAIN_TIPS = {
     # labels
     "Roll": "What to call this film roll. It becomes the start of every file "
-            "name, and the writer puts the notes and the roll log in a folder "
-            "of the same name.",
+            "name, and the notes and the roll log go in a folder of the same "
+            "name.",
     "Strip (0 auto)": "Which strip of frames on the film you are scanning. "
                       "Leave it at 0 and the app finds the strips itself. "
                       "A strip number that is already on disk puts the new "
                       "frames after the existing ones instead of overwriting them.",
-    "Target": "Which program will open the saved files.\n"
-              "negpy - our own editor: saves the matching infrared file too\n"
-              "nlp - Negative Lab Pro inside Lightroom: also saves the matching infrared file\n"
-              "dng - a Camera Raw style file for Lightroom / Photoshop: infrared goes inside the file\n"
-              "vuescan - plain names, for comparing against VueScan.\n"
-              "negpy is the usual choice: it saves the matching infrared file, "
-              "and dust removal plus nkscan ICE are switched off and greyed out "
-              "here because NegPy does its own cleaning from that IR file.",
-    "DPI": "How finely the scanner samples the film. 4000 dpi is full "
-           "resolution for this scanner; lower is quicker and smaller.",
-    "Samples": "How many times the scanner reads each line as the film moves "
-               "past. More samples means less electronic fizz in the result, "
-               "and a slower scan. Measured on colour negative: 2 and 4 samples "
-               "gave no noise gain - may be useless.",
+    "Target": "Which program opens the saved files - it also decides their "
+              "names and what is saved beside them.\n"
+              "negpy - Perf4000's own editor: an RGB TIFF plus a matching "
+              "_IR.tif infrared file. Dust removal and nkscan ICE are greyed "
+              "out here, because negpy does its own cleaning from that IR "
+              "file. negpy is the usual choice.\n"
+              "nlp - Negative Lab Pro inside Lightroom: an RGB TIFF only; "
+              "the infrared pass is used to make it and then not kept.\n"
+              "dng - a Camera Raw style file for Lightroom / Photoshop: the "
+              "infrared goes inside the one file.",
+    "DPI": "How finely the scanner samples the film.\n"
+           "4000 is full resolution for this scanner; lower is quicker and "
+           "smaller.",
+    "Samples": "How many times the scanner reads each line as the film moves.\n"
+               "More means less electronic fizz, and a slower scan.",
     "Measure dpi": "How carefully the quick Measure pass looks for the frame "
-                   "edges. 250 is fast and usually enough; 1000 is slower "
-                   "and picks out fainter edge lines.",
-    "Out dpi": "Size of the saved picture. 4000 keeps every pixel the scanner "
-               "captured; 3000 shrinks the saved file to three quarters on the "
-               "way out.",
-    "Compress": "How the picture is packed into the TIFF on disk.\n"
-                "Every option here is lossless - the picture is unchanged.\n"
-                "jxl - default: JPEG XL, about 14% smaller than lzma, about 10 seconds a frame\n"
-                "lzma - the previous default, about 7 seconds a frame\n"
-                "deflate - plain zip-style, the most widely readable\n"
-                "zstd - similar size to deflate, faster\n"
-                "none - the bare pixels, biggest file.",
-    "GEM": "Our own grain reduction, the same operation as Nikon's Digital GEM\n"
-           "(rebuilt from the scanner driver and checked against it).\n"
-           "off - no change (default)\n"
-           "1 - lightest ... 4 - strongest\n"
-           "Applied to each frame after dust removal, on the way to the TIFF.\n"
-           "It works on the grain only: dust and dirt are dust removal's job.",
-    "ROC": "APPROXIMATE Digital ROC: tone and colour restoration for faded film.\n"
-           "off - no change (default)\n"
-           "1 - lightest ... 10 - strongest (Nikon's default is 5)\n"
-           "Not Nikon's exact curve: the real one needs a statistics image only\n"
-           "Nikon Scan can make. This is a histogram-percentile approximation\n"
-           "that restores the colour balance of a faded frame.\n"
-           "Applied after GEM, on the way to the TIFF.",
-    "Exposure": "Brightness multiplier on top of what the scanner measured. "
-                "1.00 is the scanner's own choice; 0.50 is one stop darker, "
-                "2.00 is one stop brighter.",
-    "Passes": "How many times each frame is scanned and the results averaged. "
-              "More passes means less noise and cleaner colour, and a scan "
-              "that takes that many times longer. Measured on colour negative: "
-              "4 passes gave no noise gain - may be useless.",
+                   "edges.\n250 is fast and usually enough; 1000 is slower "
+                   "and picks up fainter edges.",
+    "Out dpi": "Size of the saved picture.\n"
+               "4000 keeps every pixel the scanner captured; 3000 saves "
+               "smaller.",
+    "Compress": "How the picture is packed into the TIFF. Every option is "
+                "lossless.\n"
+                "jxl - default, smallest | lzma - previous default | "
+                "deflate - most widely readable | zstd | none",
+    "GEM": "Our own rebuild of Nikon Digital GEM grain reduction.\n"
+           "off (default) to 4 (strongest); applied after dust removal, on the "
+           "grain only, on the way to the TIFF.",
+    "ROC": "Our own rebuild of Digital ROC for faded film - approximate: a "
+           "histogram-percentile version, not Nikon's exact curve.\n"
+           "off (default) to 10 (Nikon's default is 5); applied after GEM, on "
+           "the way to the TIFF.",
+    "Exposure": "Brightness multiplier on top of what the scanner measured.\n"
+                "1.00 is the scanner's own choice; 0.50 one stop darker, 2.00 "
+                "one stop brighter.",
+    "Passes": "How many times each frame is scanned and the results averaged.\n"
+              "More passes means less noise, and a scan that takes that many "
+              "times longer.",
     "HDR": "Also scan a darker and a brighter copy of each frame and merge "
-           "them, so the brightest and darkest parts of the negative both "
-           "keep their detail. Slow.",
-    "Frames": "Which frames to scan, as their numbers on the strip. Leave it "
-              "empty for every frame, or type one (3), a list (1,4) or a range "
-              "(1-2,4). Frames you leave out are not touched.",
-    "WB": "White balance. default is the usual choice for the film type: on "
-          "negatives each colour is metered separately, so the orange cast is "
-          "taken out frame by frame. lock keeps the three colour channels on "
-          "one shared exposure; unlock forces them apart.",
-    "Film stock": "The film make and type. Only a label: it is written into "
-                  "the note beside the image and into the file's own details. "
-                  "It does not change how the scan is made.",
+           "them, so highlights and shadows both keep detail. Slow.",
+    "Frames": "Which frames to scan, by their number on the strip.\n"
+              "Empty scans all; or one (3), a list (1,4) or a range (1-2,4). "
+              "The rest are left alone.",
+    "WB": "White balance.\n"
+          "default - each colour is metered per frame, taking out the orange "
+          "cast on negatives\n"
+          "lock - one shared exposure across channels; unlock - forces them "
+          "apart",
+    "Film stock": "The film make and type. Only a label: written into the note "
+                  "beside the image and into the file's own details. It does "
+                  "not change how the scan is made.",
     "Frames (offset in mm)": "One line for each frame the scanner found. The "
                              "number is how far the frame sits along the "
                              "strip, in millimetres, from where it was "
@@ -1114,7 +1105,6 @@ class NKFilmWindow(Gtk.Window):
         self.status_label.set_halign(Gtk.Align.START)
         self.status_label.set_ellipsize(Pango.EllipsizeMode.END)
         self.status_label.set_max_width_chars(48)
-        bar.pack_start(self.status_label, True, True, 6)
         self.progress_bar = Gtk.ProgressBar()
         self.progress_bar.set_size_request(180, -1)
         self.progress_bar.set_tooltip_text(CONTROL_TIPS["progress_bar"])
@@ -1138,7 +1128,6 @@ class NKFilmWindow(Gtk.Window):
         self.activity_label.set_tooltip_text(
             "What the app is doing right now, in plain words: the frame the "
             "scanner is capturing, or the frame being cleaned up and saved.")
-        bar.pack_start(self.activity_label, False, False, 6)
         self.scanner_label = Gtk.Label()
         self.scanner_label.set_halign(Gtk.Align.END)
         self.scanner_label.set_tooltip_text(
@@ -1146,6 +1135,13 @@ class NKFilmWindow(Gtk.Window):
             "red = not found on the machine")
         bar.pack_end(self.scanner_label, False, False, 6)
         outer.pack_start(bar, False, False, 0)
+        # the status line and the activity line get a row of their own: in the
+        # button row, with both progress bars and the stop buttons up, they
+        # were squeezed to a few pixels and the user saw neither
+        info = Gtk.Box(spacing=6)
+        info.pack_start(self.status_label, False, False, 0)
+        info.pack_start(self.activity_label, False, False, 6)
+        outer.pack_start(info, False, False, 0)
 
         # ---- right-hand sidebar: every option, grouped by what it changes
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
