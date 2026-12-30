@@ -30,10 +30,13 @@ is loaded.
 **2. Find the frames.** Press **Preview strip**. A few seconds later the strip
 picture appears with a box round every frame it found, and each box is listed
 on the right with the frame's lead and trail margins and the offset it
-suggests. ![Preview strip with the frames found](docs/quickstart-preview.png)
+suggests.
 
-*Preview strip: the six frames found, a box on each, and the frame list with
-the suggested offsets. A blank frame is boxed in yellow and marked `BLANK`.*
+![Preview strip with the frames found](docs/quickstart-preview.png)
+
+*Preview strip: the six frames found, a green box on each, the frame list with
+the suggested offsets, and the blank frame (the 6th) boxed in yellow. The
+frame list scrolls when there are more rows than fit.*
 
 **3. Check the boxes.** If a box sits off the picture, drag it along the strip
 (or click its row to light it up and see where it is) - the number beside the
@@ -48,10 +51,12 @@ cleaning uses that file - set **Compress** to `jxl` unless you need a TIFF that
 other programs can read more easily (`deflate`), then press **Scan strip**.
 **Full auto** does preview, measure, scan and eject in one go with the measured
 offsets. While it runs the header says what is happening in plain words.
+
 ![Scanning a strip](docs/quickstart-scan.png)
 
-*Mid-scan: the activity line reads `saving frame 2 of 6 - cleaning dust`, the
-preview keeps the last finished frame on screen, and **Stop after frame** /
+*Mid-scan: the header carries the live line (`scan frame 3 of 6  scan  roll
+45%  saving frame 2 of 6 - cleaning dust`), the preview keeps the last finished
+frame on screen and says so in its caption, and **Stop after frame** /
 **Stop now** end the run safely.*
 
 **5. Where the files land.** Everything goes in a folder named after the roll

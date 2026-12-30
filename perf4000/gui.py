@@ -934,11 +934,13 @@ class PreviewArea(Gtk.DrawingArea):
                                 cairo.FONT_WEIGHT_BOLD)
             cr.set_font_size(15)
             ext = cr.text_extents(self.caption)
+            # the pane's horizontal scrollbar is always on: keep the bar clear of
+            # it (it is drawn over the bottom ~16 px of the widget)
             cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
-            cr.rectangle(0, h - 26, ext.width + 16, 26)
+            cr.rectangle(0, h - 42, ext.width + 16, 26)
             cr.fill()
             cr.set_source_rgb(0.95, 0.95, 0.95)
-            cr.move_to(8, h - 8)
+            cr.move_to(8, h - 24)
             cr.show_text(self.caption)
         return False
 

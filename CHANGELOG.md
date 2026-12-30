@@ -21,7 +21,9 @@
   jargon).
 - **README "Your first roll"** quickstart: five steps from a strip in the scanner to files on
   disk, with two fresh screenshots (`docs/quickstart-preview.png`, `docs/quickstart-scan.png`),
-  rendered from the simulated scanner.
+  rendered from the simulated scanner by `scripts/capture_quickstart.py`.
+- The strip pane's caption bar sits 16 px clear of the bottom edge: the horizontal scrollbar is
+  always on and was drawing over the descenders of the live caption line.
 - **Rename finished**: the Python package is `perf4000`, commands `perf4000` / `perf4000-gui`,
   deb `perf4000_<ver>_amd64.deb` (Conflicts/Replaces nkfilm), `/usr/lib/perf4000`,
   `perf4000.desktop`, config `~/.config/perf4000` (migrated on first run), log
