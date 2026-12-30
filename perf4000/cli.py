@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ice, gem, logfile, measure, outputs, progress, qc, rolls, rollhist, safety, session, writer as writer_mod
+from . import ice, gem, liveframe, logfile, measure, outputs, progress, qc, rolls, rollhist, safety, session, writer as writer_mod
 
 MEDIA_ERROR_HINT = ("eject the film, re-seat it (check the orientation; trim the leader "
                     "if a sticker or tape is at the end), then Preview again")
@@ -587,8 +587,12 @@ def _capture(s, rect, args, base, film, fmt, infrared, clean, base_density,
 
     focus = _focus_arg(args)
     meter_area = _meter_area(args)
+    # the picture the window fills in while this frame is scanned: None
+    # unless --live was given, so a terminal scan pays nothing for it
+    live_cb = liveframe.callback(args)
 
     def one(exposures, progress_cb, superfine):
+        live = {"live": live_cb} if live_cb is not None else {}
         return session.call_with_recovery(
             s.scan_frame, rect, dpi=args.dpi, samples=args.samples,
             superfine=superfine, infrared=infrared, clean=clean,
@@ -596,7 +600,7 @@ def _capture(s, rect, args, base, film, fmt, infrared, clean, base_density,
             film=film, format=fmt, base_density=base_density,
             lock_white_balance=getattr(args, "wb_lock", None),
             focus=focus, meter_area=meter_area,
-            exposures=exposures, progress=progress_cb)
+            exposures=exposures, progress=progress_cb, **live)
 
     def planes_of(result):
         cols = result.colors
@@ -1196,7 +1200,8 @@ def cmd_auto(args):
         gem=getattr(args, "gem", 0.0), roc=getattr(args, "roc", 0),
         focus=getattr(args, "focus", "auto"), meter_crop=getattr(args, "meter_crop", 0.0),
         overwrite=getattr(args, "overwrite", False),
-        allow_smear=getattr(args, "allow_smear", False), device=args.device))
+        allow_smear=getattr(args, "allow_smear", False),
+        live=getattr(args, "live", False), device=args.device))
     if rc != 0:
         return rc
     if args.roll:
@@ -1524,6 +1529,10 @@ def build_parser():
                    help="eject the strip as soon as the last frame is captured, without "
                         "waiting for the writer to finish saving it")
     p.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--live", action="store_true", default=False,
+                   help="write the frame being scanned to a live canvas as it fills "
+                        "(the window shows it in the strip pane; off for a terminal scan, "
+                        "which has nobody to show it to)")
     p.set_defaults(func=cmd_scan)
 
     p = sub.add_parser("eject", help="eject the loaded strip")
@@ -1595,6 +1604,9 @@ def build_parser():
                    help="meter a smaller centred area: fraction cut off the width and "
                         "height of the native metered area (0 = full native area)")
     p.add_argument("--no-eject", action="store_true", help="leave the strip in the scanner at the end")
+    p.add_argument("--live", action="store_true", default=False,
+                   help="write the frame being scanned to a live canvas as it fills "
+                        "(the window shows it in the strip pane)")
     p.set_defaults(func=cmd_auto)
 
     p = sub.add_parser("check", help="measure margins on an existing TIFF")

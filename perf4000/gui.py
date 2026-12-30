@@ -27,7 +27,7 @@ try:  # Gtk 4 typelib is not installed on M90q; the app targets 3.0
 except (ValueError, ImportError) as exc:  # pragma: no cover
     raise SystemExit(f"GTK 3 is required: {exc}")
 
-from . import api, measure, outputs, presets
+from . import api, liveframe, measure, outputs, presets
 
 APP_ID = "au.homelab.perf4000"
 
@@ -674,6 +674,18 @@ class PreviewArea(Gtk.DrawingArea):
         self.reset_view()
         self.queue_draw()
 
+    def set_live(self, img, caption=None):
+        """The frame being scanned, as far as it has filled so far.
+
+        Unlike set_preview the view is left alone: the canvas is the same size
+        every tick, so the zoom and pan the user set stay put while it fills.
+        """
+        self.pixbuf = _pil_to_pixbuf(img)
+        self.boxes = []
+        self.busy_text = None
+        self.caption = caption
+        self.queue_draw()
+
     def set_caption(self, text):
         """Replace only the caption line: the picture and zoom stay put.
 
@@ -960,6 +972,9 @@ class NKFilmWindow(Gtk.Window):
         self._scanner_media = None      # True/False once probed, else None
         self._scanner_probe_at = 0.0
         self._scanner_probe_running = False
+        self.live_reader = liveframe.Reader()
+        self._live_arr = None           # the last live canvas shown
+        self._live_caption = ""
         self._build()
         # always poll the progress file: a scan started from the CLI (or any
         # other client) still shows here while it runs
@@ -1416,6 +1431,13 @@ class NKFilmWindow(Gtk.Window):
         hdr.pack_start(self.zoom_in, False, False, 0)
         self.drag_hint = Gtk.Label(label="(drag a box along the strip to set its offset)")
         hdr.pack_start(self.drag_hint, False, False, 8)
+        self.positive_check = Gtk.CheckButton(label="Show as positive")
+        self.positive_check.set_active(False)
+        self.positive_check.set_tooltip_text(
+            "Invert the live picture while a frame is scanned, for a rough look at "
+            "how the negative will come out. Display only: it changes no saved file.")
+        self.positive_check.connect("toggled", self._on_positive_toggled)
+        hdr.pack_start(self.positive_check, False, False, 8)
         hdr.show_all()
         frame.set_label_widget(hdr)
         sw_prev = Gtk.ScrolledWindow()
@@ -1960,6 +1982,8 @@ values leave the control as it is."""
             except Exception as exc:  # noqa: BLE001
                 self.log(f"frame view: {exc}")
                 self.preview.set_busy(_live_caption(p))
+        elif self._poll_live(p):
+            pass  # the frame being scanned is filling the pane
         elif not getattr(self, "_last_output", None):
             # nothing of this run has landed yet: there is no previous frame,
             # so the old thumbnail is blanked rather than left on screen
@@ -1972,6 +1996,47 @@ values leave the control as it is."""
                 _previous_caption(p, getattr(self, "_shown_frame", None),
                                   getattr(self, "_shown_total", None)))
         return True
+
+    def _poll_live(self, p):
+        """Show the frame being scanned as far as it has filled.
+
+        The CLI writes a live canvas while it scans (--live, which the window
+        passes); this paints it in the strip pane.  True when it did, so the
+        caller leaves the pane alone.  The canvas is a copy: the writer is
+        still filling it, and the pane's 500 ms tick redraws it as it grows.
+        """
+        if (p or {}).get("op") != "scan":
+            return False
+        got = self.live_reader.read()
+        if got is None:
+            return False
+        arr, filled = got
+        if filled <= 0:
+            return False
+        self._live_arr = arr
+        self._live_caption = _live_caption(p)
+        self._show_live()
+        return True
+
+    def _show_live(self):
+        """Paint the last live canvas, as it is or inverted for a rough positive."""
+        import numpy as np
+        from PIL import Image
+        arr = getattr(self, "_live_arr", None)
+        if arr is None:
+            return
+        positive = self.positive_check.get_active()
+        img = 255 - arr if positive else arr
+        tag = "LIVE POSITIVE" if positive else "LIVE NEGATIVE"
+        cap = (getattr(self, "_live_caption", "") or "").strip()
+        self.preview.set_live(Image.fromarray(np.ascontiguousarray(img)),
+                              f"{tag}   {cap}" if cap else tag)
+
+    def _on_positive_toggled(self, *_):
+        """Flip the live picture without re-reading it or rescanning."""
+        cap = getattr(self.preview, "caption", None) or ""
+        if cap.startswith("LIVE"):
+            self._show_live()
 
     def _clear_previous_label(self):
         """Take the 'SHOWING PREVIOUS FRAME n' prefix off the caption.
@@ -2684,7 +2749,7 @@ values leave the control as it is."""
         frames = self.frames_entry.get_text().strip() or None
         self._async(api.scan, self.plan_path, None, roll, strip, str(self._scan_root()),
                     target, dpi, samples, frames, False, True, None, done=done,
-                    out_dpi=out_dpi, compress=compress, **adv)
+                    out_dpi=out_dpi, compress=compress, live=True, **adv)
 
     def on_auto(self, *_):
         """Preview, measure, scan and eject in one go, no steps in between."""
@@ -2745,7 +2810,7 @@ values leave the control as it is."""
         self._async(api.auto, plan_path, roll, strip, str(self._scan_root()),
                     "negative", "135", target, dpi, samples, out_dpi, compress,
                     mdpi, None, None, True, done=done, frames=frames,
-                    **self._advanced())
+                    live=True, **self._advanced())
 
     # ------------------------------------------------------ scan complete
     @staticmethod

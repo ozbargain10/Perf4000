@@ -2988,6 +2988,103 @@ def test_readme_quickstart_and_screenshots():
         assert f"**{step} " in text, step
 
 
+def test_live_canvas_fills_from_the_bands():
+    """liveframe: the sink turns the bands the decoder hands over into a canvas
+    that fills left to right; the reader copies it out; an unfed canvas is stale."""
+    from perf4000 import liveframe
+    tmp = Path(tempfile.mkdtemp(prefix="p4-live-test-"))
+    try:
+        rows, cols = 8, 16
+        path = tmp / "live.bin"
+        sink = liveframe.Sink(path=path, max_width=8, max_height=4)
+        full = {k: np.full((rows, cols), 40000, np.uint16)
+                for k in ("red", "green", "blue")}
+        sink(8, cols, {k: v[:, :8] for k, v in full.items()})
+        reader = liveframe.Reader(path=path)
+        got = reader.read()
+        assert got is not None
+        arr, filled = got
+        assert arr.shape == (4, 8, 3), arr.shape
+        assert filled == 4, filled
+        assert (arr[:, :4] > 0).all() and (arr[:, 4:] == 0).all()
+        sink(16, cols, {k: v[:, 8:] for k, v in full.items()})
+        arr, filled = reader.read()
+        assert filled == 8, filled
+        assert (arr > 0).all()
+        # nobody feeding it any more: stale, whatever the file still holds
+        assert reader.read(max_age=-1) is None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_cli_scan_with_live_fills_the_canvas():
+    """--live: the CLI writes the frame it scanned into the live canvas."""
+    from perf4000 import cli, fake, liveframe, progress as prog, session
+    tmp = Path(tempfile.mkdtemp(prefix="p4-live-scan-"))
+    old_live = liveframe.DEFAULT_PATH
+    old_prog = prog.DEFAULT_PATH
+    real = session.nkscan
+    session.nkscan = fake
+    liveframe.DEFAULT_PATH = tmp / "live.bin"
+    prog.DEFAULT_PATH = tmp / "prog.json"
+    try:
+        fake.reset()
+        d = tmp / "scan"
+        d.mkdir()
+        assert cli.main(["preview", "--out", str(d), "--thumbnail"]) == 0
+        assert cli.main(["scan", "--plan", str(d / "plan.json"), "--dpi", "400",
+                         "--samples", "1", "--target", "negpy", "--out-dpi", "400",
+                         "--compress", "none", "--frames", "1", "--out",
+                         str(tmp / "out"), "--live"]) == 0
+        got = liveframe.Reader(path=liveframe.DEFAULT_PATH).read(max_age=3600)
+        assert got is not None
+        arr, filled = got
+        assert arr.ndim == 3 and arr.shape[2] == 3, arr.shape
+        assert filled == arr.shape[1], (filled, arr.shape)
+        assert (arr > 0).any()
+    finally:
+        session.nkscan = real
+        liveframe.DEFAULT_PATH = old_live
+        prog.DEFAULT_PATH = old_prog
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_live_preview_shows_in_the_pane_and_the_positive_box_flips_it():
+    """The live canvas is painted in the strip pane as it fills, and 'Show as
+    positive' inverts the picture without touching the canvas or re-reading it."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from perf4000 import gui, liveframe
+    tmp = Path(tempfile.mkdtemp(prefix="p4-live-gui-"))
+    old_live = liveframe.DEFAULT_PATH
+    liveframe.DEFAULT_PATH = tmp / "live.bin"
+    win = gui.NKFilmWindow()
+    try:
+        win.live_reader = liveframe.Reader(path=liveframe.DEFAULT_PATH)
+        assert win.positive_check.get_active() is False    # default: negative
+        sink = liveframe.Sink(path=liveframe.DEFAULT_PATH, max_width=8, max_height=4)
+        full = {k: np.full((8, 16), 40000, np.uint16)
+                for k in ("red", "green", "blue")}
+        sink(8, 16, {k: v[:, :8] for k, v in full.items()})
+        p = {"op": "scan", "phase": "scanning", "frame": 1, "frames_total": 6}
+        assert win._poll_live(p) is True
+        assert win.preview.caption.startswith("LIVE NEGATIVE"), win.preview.caption
+        before = np.frombuffer(win.preview.pixbuf.get_pixels(), np.uint8).copy()
+        win.positive_check.set_active(True)
+        assert win.preview.caption.startswith("LIVE POSITIVE"), win.preview.caption
+        after = np.frombuffer(win.preview.pixbuf.get_pixels(), np.uint8).copy()
+        assert (before.astype(int) + after.astype(int) == 255).all()
+        # the canvas itself is what the sink wrote: the toggle is display only
+        arr, filled = win.live_reader.read()
+        assert filled == 4 and (arr[:, :4] > 0).all() and (arr[:, 4:] == 0).all()
+        assert win._poll_live({"op": "preview"}) is False   # not a scan: nothing
+    finally:
+        win.destroy()
+        liveframe.DEFAULT_PATH = old_live
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

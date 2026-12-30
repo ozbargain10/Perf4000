@@ -307,6 +307,18 @@ def _infrared(rows, cols, red, seed):
     return np.clip(np.rint(base), 0, 65535).astype(np.uint16)
 
 
+def _feed_live(live, cols, colors):
+    """Hand the `live` callback the frame in bands, as the decoder fills it."""
+    pieces = 4
+    edges = [round(cols * i / pieces) for i in range(pieces + 1)]
+    for i in range(pieces):
+        a, b = edges[i], edges[i + 1]
+        if b <= a:
+            continue
+        bands = {k: v[:, a:b] for k, v in colors.items()}
+        live(b, cols, bands)
+
+
 # ------------------------------------------------------------------ session
 class Session:
     def __init__(self):
@@ -418,7 +430,7 @@ class Session:
     def scan_frame(self, frame, dpi=None, samples=1, superfine=False, infrared=False,
                    clean=False, film=None, format=None, base_density=None,
                    lock_white_balance=None, exposures=None, focus=None, progress=None,
-                   meter_area=None, deband=True):
+                   meter_area=None, deband=True, live=None):
         if not self._media:
             raise MediaError("no film loaded")
         dpi = int(dpi or FULL_DPI)
@@ -444,4 +456,6 @@ class Session:
         if infrared or clean:
             ir = _infrared(rows, cols, colors["red"], top // 9973)
             exp.setdefault("ir", int(METER_EXPOSURE * factor_rgb))
+        if live is not None:
+            _feed_live(live, cols, colors)
         return ScanResult(colors, ir, dpi, rows, cols, exp, cleaned=None, complete=True)

@@ -312,6 +312,24 @@ is loaded, so a preset cannot resurrect dust on a negpy run.
 | `--overwrite` | off | replace an existing output file of the same name; the default is to **refuse** before the scanner moves |
 | `--allow-smear` | off | keep a frame the smear check flagged as stopped-transport smear (default: refuse and do not write it) |
 | `--resume` / `--no-resume` | on | skip frames already on disk |
+| `--live` | off | write the frame being scanned to a live canvas as it fills (`/dev/shm/perf4000-live.bin`); the window passes it and paints it in the strip pane. A terminal scan pays nothing for a canvas nobody reads |
+
+### Live preview while a frame scans
+
+With `--live` (the window always passes it) the CLI hands nkscan's `live` callback a
+small RGB8 canvas that fills from left to right as the decoder unscrambles the frame:
+`perf4000/liveframe.py` averages each band down to about 900 px wide and writes it
+into a file under `/dev/shm`; the strip pane maps that file on its 500 ms tick and
+paints the columns that have arrived. What is shown is the raw scan: the sensor's
+own numbers, before deband, dust removal, GEM, ROC or the negative conversion, so a
+negative looks orange and reversed.
+
+**Show as positive** (a checkbox beside the strip zoom, off by default) inverts that
+picture for a rough look at how the negative comes out. It is a display toggle only:
+the canvas is unchanged and no saved file is touched.
+
+`live` is not in the PyPI nkscan: it is the patch carried by the fork
+(`ozbargain10/nkscan`, branch `live-preview`, built into the venv as a local wheel).
 
 ### Compression (`--compress`)
 
@@ -464,7 +482,7 @@ restores the colour balance of a faded frame; it is not Nikon's curve.
 
 MIT, see `LICENSE`. Not affiliated with Nikon, Applied Science Fiction or Kodak.
 
-- [nkscan](https://github.com/activexray/nkscan) 0.24.1 (MIT OR Apache-2.0) – the Nikon Coolscan driver, installed as a dependency into the venv. 0.24.1 is the PyPI wheel; 0.24.0 added the `Discovery` return shape of `discover_frames()` (`d.frames`), and 0.24.1 is CLI-only fixes (no overwrite after a numbering gap, `--frames 0` errors). The `deband` work landed in 0.23.0: CCD-row banding removal (`Session.scan_frame(..., deband=True)`, `nkscan scan --no-deband`, the Perf4000 `--deband/--no-deband` flag, default on), faster batched dust cleaning and 3-6x faster CCD row-step measurement.
+- [nkscan](https://github.com/ozbargain10/nkscan) 0.24.1 fork (MIT OR Apache-2.0) – the Nikon Coolscan driver, built into the venv from our fork of [activexray/nkscan](https://github.com/activexray/nkscan). The fork adds one thing: `Session.scan_frame(..., live=callback)`, which hands the callback each band of feed columns as the decoder writes it (and `Progress.columns`/`rows`/`cols`, which say how much of the buffer is real). That is what the live preview above is painted from; the rest of 0.24.1 is upstream unchanged. 0.24.1 is the PyPI wheel; 0.24.0 added the `Discovery` return shape of `discover_frames()` (`d.frames`), and 0.24.1 is CLI-only fixes (no overwrite after a numbering gap, `--frames 0` errors). The `deband` work landed in 0.23.0: CCD-row banding removal (`Session.scan_frame(..., deband=True)`, `nkscan scan --no-deband`, the Perf4000 `--deband/--no-deband` flag, default on), faster batched dust cleaning and 3-6x faster CCD row-step measurement.
 - [NegPy](https://github.com/marcinz606/NegPy) (GPL-3.0) – the negative converter the
 `negpy` target is written for. `src/NegPy/` is a local checkout used for reading its
 loader code and testing; it is not part of this repo and is not modified.
@@ -473,7 +491,7 @@ loader code and testing; it is not part of this repo and is not modified.
 ## Tests
 
 ```sh
-./venv/bin/python tests/test_core.py          # 42 tests, no scanner needed
+./venv/bin/python tests/test_core.py          # 96 tests, no scanner needed
 PERF4000_FAKE=1 ./venv/bin/python -m perf4000 scan ...   # run any command against the simulator
 ```
 

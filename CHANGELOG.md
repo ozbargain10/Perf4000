@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.4
+
+- **Live preview while a frame scans**: with `--live` (the window always passes it) the CLI hands
+  nkscan the new `live` callback and paints the frame as the decoder fills it, left to right, in
+  the strip pane (`perf4000/liveframe.py` averages it to a ~900 px canvas in `/dev/shm`, the pane
+  maps it on its 500 ms tick). Raw scan only: before deband, dust removal, GEM, ROC or the negative
+  conversion.
+- **Show as positive** checkbox beside the strip zoom (off by default): inverts the live picture
+  for a rough look at the negative. Display only; no saved file changes.
+- **nkscan fork**: `Session.scan_frame(..., live=callback)` plus `Progress.columns/rows/cols`, and
+  `samples` on the progress callbacks so a callback can read what is filled. Built into the venv
+  from `ozbargain10/nkscan` (branch `live-preview`, based on v0.24.1) as a local wheel.
+- `perf4000 scan --live` / `auto --live`; the simulator (`PERF4000_FAKE=1`) feeds the same bands.
+
 ## 0.4.3
 
 - **Activity line** in the header, in plain words from the progress record: `scanning frame 4 of 6`,
