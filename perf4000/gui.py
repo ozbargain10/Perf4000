@@ -475,6 +475,35 @@ def frame_summary(sidecar):
     return " - ".join(bits)
 
 
+def saved_frame_files(text):
+    """The RGB TIFFs a scan printed as saved, in the order it printed them.
+
+    The paths are printed indented, one per line, and a roll name may contain
+    spaces ("2609 - XA2 - Aerocolor 100 (3)"), so the line is split on the
+    indent only: a line counts when its stripped form is an absolute .tif path.
+    The infrared sidecars are dropped - they are not frames.
+    """
+    out = []
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if s.startswith("/") and s.endswith(".tif") and not s.endswith("_IR.tif"):
+            out.append(s)
+    return out
+
+
+def saved_frame_count(text, files=None):
+    """How many frames a finished scan saved.
+
+    Prefers the CLI's own count ("frames saved: N"), readable whatever the
+    roll name looks like, and falls back to counting the printed paths.
+    """
+    import re
+    m = re.search(r"^frames saved:\s*(\d+)\s*$", text or "", re.M)
+    if m:
+        return int(m.group(1))
+    return len(saved_frame_files(text) if files is None else files)
+
+
 def notify_argv(n_frames):
     """The notify-send command line for a finished strip (None if none saved)."""
     if not n_frames:
@@ -3082,11 +3111,8 @@ values leave the control as it is."""
 
     def _scan_finished(self, text, roll, strip, offer_eject=True):
         """A scan has just finished: say so, show the output, offer eject."""
-        import re
-
-        files = re.findall(r"^\s+(/\S+\.tif)\s*$", text, re.M)
-        rgb = [f for f in files if not f.endswith("_IR.tif")]
-        n = len(rgb)
+        rgb = saved_frame_files(text)
+        n = saved_frame_count(text, rgb)
         strip_no = strip
         if strip_no is None and roll:
             try:

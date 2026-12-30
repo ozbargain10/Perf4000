@@ -1081,6 +1081,7 @@ def cmd_scan(args):
         outputs.write_text_atomic(out_dir / "scan_report.json", json.dumps(results, indent=2))
         progress.write(op="scan", phase="done", frames_total=todo_n, percent=100,
                        frames_done=len(results))
+        print(f"frames saved: {len(results)}", flush=True)
         if stopped:
             left = todo_n - len(results)
             print(f"stopped after frame {len(results)} of {todo_n}; {left} frame(s) still to scan - "

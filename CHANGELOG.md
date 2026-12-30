@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.8
+
+- **The strip-complete count is right again.** After a real strip the popup and the log said
+  `0 frames` though every frame was saved: the window found saved files with a regex that
+  required paths to have no spaces (`/\S+\.tif`), and a roll name like
+  `2609 - XA2 - Aerocolor 100 (3)` has them. Paths are now read whole (`saved_frame_files`),
+  the infrared sidecars are still left out, and the count prefers the CLI's own
+  `frames saved: N` line (`saved_frame_count`), which `scan` now prints at the end. The same
+  list feeds the per-frame summaries and the FINAL OUTPUT picture, so both come back too.
+
 ## 0.4.7
 
 - **Clearer confirm prompts.** "Scan the strip now?" and "Run the whole strip unattended?" list one

@@ -2624,6 +2624,33 @@ def test_activity_line_words_from_progress_record():
     assert prog.describe_activity({"op": "measure", "phase": "measure"}) == "measuring the frames"
 
 
+def test_saved_frame_count_handles_spaces_in_the_roll_name():
+    """A finished strip reports the frames it really saved.
+
+    The roll name "2609 - XA2 - Aerocolor 100 (3)" contains spaces, so a
+    whitespace-delimited regex found no .tif lines and the window said
+    "0 frames" after six good scans.  The path lines must be read whole, the
+    _IR sidecars must not count, and the CLI's own count wins when present.
+    """
+    from perf4000 import gui
+
+    roll = "/home/dylan/Pictures/2609 - XA2 - Aerocolor 100 (3)"
+    lines = []
+    for i in range(1, 7):
+        lines.append("  -> 3946x5959 @ 4000 dpi  complete=true  cleaned=2  lead 0.75  trail 0.50 mm")
+        lines.append(f"     {roll}/2609 - XA2 - Aerocolor 100 (3)_s2_f{i:02d}.tif")
+        lines.append(f"     {roll}/2609 - XA2 - Aerocolor 100 (3)_s2_f{i:02d}_IR.tif")
+    text = "\n".join(lines) + "\n"
+
+    files = gui.saved_frame_files(text)
+    assert len(files) == 6
+    assert files[0].endswith("_s2_f01.tif") and not any("_IR" in f for f in files)
+    assert gui.saved_frame_count(text) == 6
+    assert gui.saved_frame_count(text + "frames saved: 5\n") == 5
+    assert gui.saved_frame_count("") == 0
+    assert gui.saved_frame_count("frames saved: 0\n") == 0
+
+
 def test_activity_label_hidden_without_a_record_and_notify_argv():
     """The header label is hidden when nothing runs; the notify-send line uses
     the real frame count and is skipped when nothing was saved."""
