@@ -14,6 +14,61 @@ Drive a Nikon Coolscan LS-4000 ED over FireWire, find the frames on a strip, sca
 *The desktop app on a simulated strip (`PERF4000_FAKE=1`): preview with the six frames found,
 frame offsets, log, and the settings column.*
 
+## Your first roll
+
+Five steps from a strip in the scanner to files on disk. Nothing here is
+destructive: the scanner only reads the film, and a frame that already exists is
+never overwritten without asking.
+
+**1. Open Perf4000 and name the roll.** Start the app (`perf4000-gui`, or
+`./filmgui` in this folder) and type a name in **Roll** - the field offers the
+rolls you have used before. The name becomes the start of every file name and
+the folder they go in, so `roll01` gives `roll01_s1_f01.tif`. Put the strip in
+the scanner, film holder latched, and press **Status**: it should say the film
+is loaded.
+
+**2. Find the frames.** Press **Preview strip**. A few seconds later the strip
+picture appears with a box round every frame it found, and each box is listed
+on the right with the frame's lead and trail margins and the offset it
+suggests. ![Preview strip with the frames found](docs/quickstart-preview.png)
+
+*Preview strip: the six frames found, a box on each, and the frame list with
+the suggested offsets. A blank frame is boxed in yellow and marked `BLANK`.*
+
+**3. Check the boxes.** If a box sits off the picture, drag it along the strip
+(or click its row to light it up and see where it is) - the number beside the
+frame is the shift in millimetres and is what the scan will use. If the margins
+look wrong or the offsets are clearly off, press **Measure** for a quick
+low-resolution pass that looks for the real frame edges; **Apply all
+suggestions** puts every measured offset in at once.
+
+**4. Choose what the files are for, and scan.** Leave **Target** at `negpy` - it
+saves an RGB TIFF plus the matching `_IR.tif` infrared file and its own dust
+cleaning uses that file - set **Compress** to `jxl` unless you need a TIFF that
+other programs can read more easily (`deflate`), then press **Scan strip**.
+**Full auto** does preview, measure, scan and eject in one go with the measured
+offsets. While it runs the header says what is happening in plain words.
+![Scanning a strip](docs/quickstart-scan.png)
+
+*Mid-scan: the activity line reads `saving frame 2 of 6 - cleaning dust`, the
+preview keeps the last finished frame on screen, and **Stop after frame** /
+**Stop now** end the run safely.*
+
+**5. Where the files land.** Everything goes in a folder named after the roll
+under the **Scan folder** (default `~/Pictures`):
+
+```sh
+~/Pictures/roll01/roll01_s1_f01.tif        # the frame, 16-bit RGB TIFF
+~/Pictures/roll01/roll01_s1_f01_IR.tif     # the infrared plane (negpy target)
+~/Pictures/roll01/roll01_s1_f01.json       # that frame's sidecar: settings, margins, cleaning
+~/Pictures/roll01/roll01.json              # the roll manifest: which strips and frames are done
+```
+
+`roll01_s1_f01` reads as roll, strip, frame. A second strip becomes
+`roll01_s2_f01` and carries on with the next frame numbers, so a roll can be
+scanned over several sittings. The same files can be produced from a terminal -
+see **The normal workflow** below for the commands.
+
 Two front ends over one engine:
 
 - `python -m perf4000 <command>` – the CLI (all commands below).
