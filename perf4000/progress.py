@@ -254,6 +254,63 @@ WRITER_STEP_WORDS = {
 }
 
 
+# The name shown in the first column of the progress panel, by operation
+OP_ROW_NAMES = {"scan": "Scanner", "preview": "Preview", "measure": "Measure"}
+
+
+def op_word(p):
+    """The status label's short state word while a record is being ticked."""
+    if not p:
+        return "idle"
+    if writer_of(p):
+        return "saving"
+    op = p.get("op") or "working"
+    return {"scan": "scanning", "preview": "previewing the strip",
+            "measure": "measuring"}.get(op, op)
+
+
+def scan_row(p):
+    """(name, text, percent) for the scanner row of the progress panel, or None.
+
+    `percent` is the whole operation - frames already done plus this frame's
+    fraction - so the bar creeps across the roll rather than restarting at
+    every frame; the text says which frame that keeps it honest.
+    """
+    s = scan_of(p)
+    if not s:
+        return None
+    op = s.get("op") or "working"
+    name = OP_ROW_NAMES.get(op, op.capitalize())
+    frame, of = s.get("frame"), s.get("frames_total")
+    phase = s.get("phase") or ""
+    if op == "preview" and phase == "discover":
+        text = "finding the frames"
+    elif frame is not None:
+        text = f"frame {frame} of {of}" if of else f"frame {frame}"
+    else:
+        text = ""
+    pct = s.get("percent")
+    return name, text, (int(pct) if pct is not None else None)
+
+
+def writer_row(w):
+    """(name, text, percent) for the saving row of the progress panel, or None.
+
+    `percent` is the writer's own step-weighted estimate of the current frame
+    (clean 22 %, GEM 70 %, ROC 76 %, encode 91 %, measure 96 %, hash 100 %).
+    """
+    if not w:
+        return None
+    frame, of = w.get("frame"), w.get("frames_total")
+    text = (f"frame {frame}" + (f" of {of}" if of else "")
+            if frame is not None else "")
+    word = WRITER_STEP_WORDS.get(w.get("step"))
+    if word:
+        text = f"{text} - {word}" if text else word
+    pct = w.get("percent")
+    return "Saving", text, (int(pct) if pct is not None else None)
+
+
 def describe_activity(p):
     """The header activity line: the story of the run in plain words.
 

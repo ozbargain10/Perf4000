@@ -26,6 +26,8 @@ XDG = Path(tempfile.mkdtemp(prefix="p4x-"))
 os.environ["XDG_CONFIG_HOME"] = str(XDG / "cfg")
 os.environ["XDG_STATE_HOME"] = str(XDG / "state")
 os.environ["PERF4000_PROGRESS"] = str(TMP / "progress.json")
+# a real scan running on the host must not paint its canvas into these shots
+os.environ["PERF4000_LIVE"] = str(TMP / "live.bin")
 os.environ["PERF4000_ROLLS_DB"] = str(TMP / "rolls.db")
 os.environ["PERF4000_LOG"] = str(TMP / "log.txt")
 

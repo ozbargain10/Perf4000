@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.6
+
+- **Progress panel redesigned.** The two unnamed bars under the buttons are now two labelled rows,
+  **Scanner** and **Saving**, each with its own bar and its own percent, and a word above says what
+  the app is doing (`scanning`, `saving`, `previewing the strip`, `measuring`). The Scanner bar spans
+  the whole run (frames finished plus this frame's share) and names its frame (`frame 3 of 6`);
+  the Saving bar is the writer's step-weighted percent for its frame with the step beside it
+  (`frame 2 of 6 - cleaning dust`). Each row hides when it has nothing to say. `progress.py` gains
+  `op_word`, `scan_row` and `writer_row`.
+- **Live view during preview and measure.** `preview --live` and `measure --live` (the window
+  passes them) hand the `live` callback to `discover_frames` and to the measuring passes, so the
+  strip preview and the measure pass fill the pane the same way a frame scan does.
+- **Rotate button** beside the strip zoom: turns the picture a quarter turn; display only, the
+  file is not touched. Greyed while a preview or measure runs, and while the boxed thumbnail is on
+  screen (a turn would move the boxes off the frames they mark).
+- **Show as positive** now applies to every picture in the pane, not only the live canvas: the plan
+  thumbnail, a landed frame and the final output follow the checkbox. Still display only.
+- Needs the second nkscan fork commit: `discover_frames(live=...)`.
+
 ## 0.4.5
 
 - **Live preview now works on a real frame.** The sink assumed the sensor row count divided by the

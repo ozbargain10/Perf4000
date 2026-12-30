@@ -97,7 +97,7 @@ def status(device=None):
 
 
 def preview(out, film="negative", fmt="135", thumbnail=True, blank_std=8.0,
-            device=None, measure=False, measure_dpi=None):
+            device=None, measure=False, measure_dpi=None, live=False):
     argv = ["preview", "--out", str(out), "--film", film, "--format", fmt,
             "--blank-std", str(blank_std)]
     if not measure:
@@ -106,6 +106,8 @@ def preview(out, film="negative", fmt="135", thumbnail=True, blank_std=8.0,
         argv += ["--measure-dpi", str(measure_dpi)]
     if thumbnail:
         argv.append("--thumbnail")
+    if live:
+        argv.append("--live")
     return run_cli(argv, device)
 
 
@@ -116,7 +118,7 @@ def align(plan, apply=True, device=None):
     return run_cli(argv, device)
 
 
-def measure(plan, dpi=None, frames=None, device=None, fast=False):
+def measure(plan, dpi=None, frames=None, device=None, fast=False, live=False):
     """Low-dpi measuring pass: real margins, suggest_mm written into the plan."""
     argv = ["measure", "--plan", str(plan)]
     if fast:
@@ -126,6 +128,8 @@ def measure(plan, dpi=None, frames=None, device=None, fast=False):
     if frames:
         argv += ["--frames", frames if isinstance(frames, str)
                  else ",".join(str(x) for x in frames)]
+    if live:
+        argv.append("--live")
     return run_cli(argv, device)
 
 

@@ -369,15 +369,18 @@ class Session:
         return None
 
     # ---------------------------------------------------------- discovery
-    def discover_frames(self, format=None, film=None, progress=None):
+    def discover_frames(self, format=None, film=None, progress=None, live=None):
         if not self._media:
             raise MediaError("no film loaded")
+        thumb = _thumbnail()
         if progress:
             for i in range(4):
                 if progress("thumbnail", 0, i + 1, 4) is False:
                     raise ScanCancelled("cancelled by progress callback")
+        if live is not None:
+            _feed_live(live, thumb["red"].shape[1], thumb)
         cols, rows = _addresses()
-        return Discovery(_frame_rects(), _thumbnail(), cols, rows, None, _cache_bytes())
+        return Discovery(_frame_rects(), thumb, cols, rows, None, _cache_bytes())
 
     def resume_frames(self, cache, format=None, film=None):
         try:

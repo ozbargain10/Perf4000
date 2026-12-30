@@ -18,6 +18,9 @@ os.environ.setdefault("PERF4000_PROGRESS",
 # ... nor the user's real log file: a test run must not fill it with test lines
 os.environ.setdefault("PERF4000_LOG",
                       str(Path(tempfile.mkdtemp(prefix="nkfilm-log-test-")) / "nkfilm.log"))
+# ... nor the live canvas a real scan running on the host is filling
+os.environ.setdefault("PERF4000_LIVE",
+                      str(Path(tempfile.mkdtemp(prefix="nkfilm-live-test-")) / "live.bin"))
 # ... nor the user's roll history database or app config
 os.environ.setdefault("PERF4000_ROLLS_DB",
                       str(Path(tempfile.mkdtemp(prefix="nkfilm-rolls-test-")) / "rolls.db"))
@@ -1660,8 +1663,8 @@ def test_gui_keeps_previous_frame_on_screen_during_scan():
         assert win.preview.pixbuf is shown          # not reloaded, not blanked
         cap = win.preview.caption
         assert cap.startswith("SHOWING PREVIOUS FRAME 1 of 3"), cap
-        assert "SCAN" in cap and "frame 2 of 3" in cap, cap
-        assert "frame 23%" in cap and "roll 45%" in cap, cap
+        assert "SCANNER" in cap and "frame 2 of 3" in cap, cap
+        assert "45 %" in cap, cap
 
         # the same while the writer is on frame 1 in parallel
         prog.write_writer(step="encode", frame=1, frames_total=3, percent=40)
@@ -2630,13 +2633,17 @@ def test_activity_label_hidden_without_a_record_and_notify_argv():
         return
     win = gui.NKFilmWindow()
     try:
-        win._update_activity(None)
+        win._update_progress(None)
         assert not win.activity_label.get_visible()
-        win._update_activity({"writer": {"frame": 3, "frames_total": 6, "step": "gem"}})
+        assert not win.progress_panel.get_visible()
+        win._update_progress({"writer": {"frame": 3, "frames_total": 6, "step": "gem"}})
         assert win.activity_label.get_visible()
-        assert win.activity_label.get_text() == "saving frame 3 of 6 - grain reduction (GEM)"
-        win._update_activity({})
+        assert win.activity_label.get_text() == "frame 3 of 6 - grain reduction (GEM)"
+        assert win.prog_save_name.get_text() == "Saving"
+        assert win.progress_panel.get_visible()
+        win._update_progress({})
         assert not win.activity_label.get_visible()
+        assert not win.progress_panel.get_visible()
         # notify: stubbed subprocess; in front -> no call, behind -> the argv
         calls = []
         real_run = gui.subprocess.run
@@ -2930,9 +2937,9 @@ def test_plain_tips_are_the_final_plain_wording():
 
 
 def test_activity_line_is_really_visible_during_a_scan():
-    """The status line and the activity line sit on their own row: with the
-    stop buttons and both progress bars up, the activity text must still get a
-    usable width (it used to be squeezed to a few pixels)."""
+    """The progress panel is its own block under the status line: two named
+    rows (Scanner / Saving), each with a text, a bar and a figure, all at a
+    usable width while a scan and a save run together."""
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
@@ -2957,12 +2964,27 @@ def test_activity_line_is_really_visible_during_a_scan():
             Gtk.main_iteration_do(False)
             time.sleep(0.01)
         lab = win.activity_label
+        assert win.progress_panel.get_visible() and win.progress_panel.get_child_visible()
         assert lab.get_visible() and lab.get_child_visible()
-        assert lab.get_text() == "saving frame 2 of 6 - cleaning dust"
+        assert lab.get_text() == "frame 2 of 6 - cleaning dust"
         need = lab.create_pango_layout(lab.get_text()).get_pixel_size()[0]
         assert lab.get_allocation().width >= need - 8, (lab.get_allocation().width, need)
-        # and the status line sits on the same row, not in the button row
-        assert lab.get_parent() is win.status_label.get_parent()
+        # the two named rows: what it is, what it is on, the bar, the figure
+        assert win.prog_scan_name.get_text() == "Scanner"
+        assert win.prog_scan_text.get_text() == "frame 3 of 6"
+        assert win.prog_scan_pct.get_text() == "45 %"
+        assert win.progress_bar.get_fraction() == 0.45
+        assert win.prog_save_name.get_text() == "Saving"
+        assert win.prog_save_pct.get_text() == "60 %"
+        assert win.progress_save.get_fraction() == 0.6
+        # the name and text of a row are siblings in the one grid, on its row
+        assert win.prog_scan_name.get_parent() is win.progress_panel
+        assert win.activity_label.get_parent() is win.progress_panel
+        assert win.progress_bar.get_parent() is win.progress_panel
+        assert not win.progress_bar.get_parent() is win.status_label.get_parent()
+        need_name = win.prog_scan_text.create_pango_layout(
+            win.prog_scan_text.get_text()).get_pixel_size()[0]
+        assert win.prog_scan_text.get_allocation().width >= need_name - 8
     finally:
         if win is not None:
             win.destroy()
@@ -3077,6 +3099,41 @@ def test_cli_scan_with_live_fills_the_canvas():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_cli_preview_and_measure_with_live_fill_the_canvas():
+    """--live on preview and measure: the pass being run fills the canvas too."""
+    from perf4000 import cli, fake, liveframe, progress as prog, session
+    tmp = Path(tempfile.mkdtemp(prefix="p4-live-pv-"))
+    old_live = liveframe.DEFAULT_PATH
+    old_prog = prog.DEFAULT_PATH
+    real = session.nkscan
+    session.nkscan = fake
+    liveframe.DEFAULT_PATH = tmp / "live.bin"
+    prog.DEFAULT_PATH = tmp / "prog.json"
+    try:
+        fake.reset()
+        d = tmp / "pv"
+        d.mkdir()
+        assert cli.main(["preview", "--out", str(d), "--thumbnail", "--live"]) == 0
+        got = liveframe.Reader(path=liveframe.DEFAULT_PATH).read(max_age=3600)
+        assert got is not None
+        arr, filled = got
+        assert arr.ndim == 3 and filled == arr.shape[1], (arr.shape, filled)
+        assert (arr > 0).any()
+        # measure runs its own low-dpi pass per frame: the canvas fills again
+        liveframe.DEFAULT_PATH.unlink()
+        assert cli.main(["measure", "--plan", str(d / "plan.json"), "--dpi", "250",
+                         "--frames", "1", "--live"]) == 0
+        got = liveframe.Reader(path=liveframe.DEFAULT_PATH).read(max_age=3600)
+        assert got is not None
+        arr, filled = got
+        assert filled == arr.shape[1] and (arr > 0).any()
+    finally:
+        session.nkscan = real
+        liveframe.DEFAULT_PATH = old_live
+        prog.DEFAULT_PATH = old_prog
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_live_preview_shows_in_the_pane_and_the_positive_box_flips_it():
     """The live canvas is painted in the strip pane as it fills, and 'Show as
     positive' inverts the picture without touching the canvas or re-reading it."""
@@ -3106,11 +3163,89 @@ def test_live_preview_shows_in_the_pane_and_the_positive_box_flips_it():
         # the canvas itself is what the sink wrote: the toggle is display only
         arr, filled = win.live_reader.read()
         assert filled == 4 and (arr[:, :4] > 0).all() and (arr[:, 4:] == 0).all()
-        assert win._poll_live({"op": "preview"}) is False   # not a scan: nothing
+        # preview and measure have a live canvas too now; an op that never
+        # draws one (align, status) still leaves the pane alone
+        assert win._poll_live({"op": "preview", "phase": "discover"}) is True
+        assert win._poll_live({"op": "measure", "frame": 2}) is True
+        assert win._poll_live({"op": "align"}) is False
     finally:
         win.destroy()
         liveframe.DEFAULT_PATH = old_live
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_rotate_turns_the_live_picture_only_and_greys_out_for_preview():
+    """Rotate is display only: it turns the picture on screen by 90 degrees a
+    click, never the saved frame, and it is greyed while a preview or measure
+    view is on screen."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from perf4000 import gui, liveframe
+    tmp = Path(tempfile.mkdtemp(prefix="p4-rot-"))
+    old_live = liveframe.DEFAULT_PATH
+    liveframe.DEFAULT_PATH = tmp / "live.bin"
+    win = gui.NKFilmWindow()
+    try:
+        win.live_reader = liveframe.Reader(path=liveframe.DEFAULT_PATH)
+        sink = liveframe.Sink(path=liveframe.DEFAULT_PATH, max_width=16, max_height=8)
+        full = {k: np.full((8, 32), 30000, np.uint16)
+                for k in ("red", "green", "blue")}
+        sink(32, 32, full)
+        assert win._poll_live({"op": "scan", "phase": "scanning", "frame": 1,
+                               "frames_total": 6}) is True
+        w0, h0 = win.preview.pixbuf.get_width(), win.preview.pixbuf.get_height()
+        win.rotate_btn.emit("clicked")
+        assert win.rotate_deg == 90
+        assert win.rotate_btn.get_label() == "Rotate 90\u00b0"
+        w1, h1 = win.preview.pixbuf.get_width(), win.preview.pixbuf.get_height()
+        assert (w1, h1) == (h0, w0), ((w0, h0), (w1, h1))   # a quarter turn
+        # the canvas in the shm file is untouched: the turn is display only
+        arr, _filled = win.live_reader.read(max_age=3600)
+        assert arr.shape == (8, 16, 3) or arr.shape[1] == 16
+        # greyed while the preview/measure view (or its run) is on screen
+        win.preview.boxes = [{"cols": [0, 10], "rows": [0, 4], "blank": False}]
+        win._update_sensitivity({"op": "preview", "phase": "discover"})
+        assert win.rotate_btn.get_sensitive() is False
+        win._update_sensitivity({"op": "measure", "phase": "scanning", "frame": 1})
+        assert win.rotate_btn.get_sensitive() is False
+        win.preview.boxes = []
+        win._update_sensitivity({"op": "scan", "phase": "scanning", "frame": 1})
+        assert win.rotate_btn.get_sensitive() is True
+        # back to 0: four clicks come round
+        for _ in range(3):
+            win.rotate_btn.emit("clicked")
+        assert win.rotate_deg == 0
+    finally:
+        win.destroy()
+        liveframe.DEFAULT_PATH = old_live
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_positive_box_inverts_the_static_preview_too():
+    """'Show as positive' inverts the preview thumbnail (and a landed frame)
+    as well as the live canvas; the boxes overlay is left alone."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from perf4000 import gui
+    from PIL import Image
+    win = gui.NKFilmWindow()
+    try:
+        img = Image.fromarray(np.full((10, 20, 3), 40, np.uint8))
+        boxes = [{"cols": [2, 8], "rows": [1, 5], "blank": False}]
+        win.positive_check.set_active(False)
+        win.preview.set_preview(img, boxes)
+        before = np.frombuffer(win.preview.pixbuf.get_pixels(), np.uint8).copy()
+        win.positive_check.set_active(True)
+        after = np.frombuffer(win.preview.pixbuf.get_pixels(), np.uint8).copy()
+        assert (before.astype(int) + after.astype(int) == 255).all()
+        assert win.preview.boxes == boxes           # geometry unchanged
+        win.positive_check.set_active(False)
+        again = np.frombuffer(win.preview.pixbuf.get_pixels(), np.uint8).copy()
+        assert (again == before).all()
+    finally:
+        win.destroy()
 
 
 if __name__ == "__main__":

@@ -54,10 +54,10 @@ offsets. While it runs the header says what is happening in plain words.
 
 ![Scanning a strip](docs/quickstart-scan.png)
 
-*Mid-scan: the header carries the live line (`scan frame 3 of 6  scan  roll
-45%  saving frame 2 of 6 - cleaning dust`), the preview keeps the last finished
-frame on screen and says so in its caption, and **Stop after frame** /
-**Stop now** end the run safely.*
+*Mid-scan: the header carries two labelled progress rows - **Scanner** (`frame 3
+of 6`, 45 %) and **Saving** (`frame 2 of 6 - cleaning dust`, 60 %) - the preview
+keeps the last finished frame on screen and says so in its caption, and **Stop
+after frame** / **Stop now** end the run safely.*
 
 **5. Where the files land.** Everything goes in a folder named after the roll
 under the **Scan folder** (default `~/Pictures`):
@@ -118,8 +118,9 @@ up to 5 s and then fail cleanly instead of fighting over the unit.
 
 The GTK app (`perf4000-gui`; the `nkfilm-gui` name still works) follows the
 same steps with buttons: Status, Preview strip, Measure (or Full auto), then Scan strip.
-A plain-English **activity line** in the header says what is happening (`scanning frame 4 of 6`,
-`saving frame 3 of 6 - cleaning dust`); a finished strip sends a desktop notification when the
+A plain-English word in the header says what the app is doing (`scanning`, `saving`,
+`previewing the strip`, `measuring`), over the two **Scanner** / **Saving** progress rows; a
+finished strip sends a desktop notification when the
 window is not in front; with nothing previewed yet the strip pane shows
 "Press Preview strip to find the frames". Clicking a row in the frame list lights and centres
 its box on the strip; **Apply all suggestions** sets every measured offset at once; each row
@@ -197,8 +198,8 @@ one frame of the run has landed: the picture is not blanked while the next frame
 being scanned or the last one saved, and the caption says so and names it
 (`SHOWING PREVIOUS FRAME 4 of 6`) followed by the live statistics of the frame the
 scanner is on now (`SCAN frame 5 of 6 ...`). Before the first frame lands the pane is
-blank as before; when the run ends the label goes. Preview and measure still blank the
-pane while they work. The landed frame is recorded in its own part of the progress
+blank as before; when the run ends the label goes. Preview and measure fill the pane
+live as well (`--live`, see below), then show the finished thumbnail. The landed frame is recorded in its own part of the progress
 object - `"last": {output, frame, frames_total, frames_done}`, beside `"writer"` - which
 `progress.write()` and `progress.write_writer()` preserve and only a new command
 (`cmd_preview`, `cmd_measure`, `cmd_scan`) or `progress.clear()` removes; a field in the
@@ -316,17 +317,24 @@ is loaded, so a preset cannot resurrect dust on a negpy run.
 
 ### Live preview while a frame scans
 
-With `--live` (the window always passes it) the CLI hands nkscan's `live` callback a
-small RGB8 canvas that fills from left to right as the decoder unscrambles the frame:
+With `--live` - on `scan`, `auto`, `preview` and `measure` (the window always
+passes it) - the CLI hands nkscan's `live` callback a small RGB8 canvas that
+fills from left to right as the decoder unscrambles the frame or the strip:
 `perf4000/liveframe.py` averages each band down to about 900 px wide and writes it
 into a file under `/dev/shm`; the strip pane maps that file on its 500 ms tick and
 paints the columns that have arrived. What is shown is the raw scan: the sensor's
 own numbers, before deband, dust removal, GEM, ROC or the negative conversion, so a
 negative looks orange and reversed.
 
-**Show as positive** (a checkbox beside the strip zoom, off by default) inverts that
-picture for a rough look at how the negative comes out. It is a display toggle only:
-the canvas is unchanged and no saved file is touched.
+**Show as positive** (a checkbox beside the strip zoom, off by default) inverts the
+picture for a rough look at how the negative comes out. It applies to every picture
+in the pane - the live canvas, the plan thumbnail, a landed frame, the final output.
+It is a display toggle only: no saved file is touched.
+
+**Rotate** (the button beside it) turns the picture a quarter turn at a time, also
+for display only. It is greyed while a preview or measure runs, and while the boxed
+thumbnail is on screen: the boxes are drawn in the picture's own columns and a turn
+would move them off the frames they mark.
 
 `live` is not in the PyPI nkscan: it is the patch carried by the fork
 (`ozbargain10/nkscan`, branch `live-preview`, built into the venv as a local wheel).

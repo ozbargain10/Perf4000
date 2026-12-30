@@ -238,7 +238,7 @@ def _cmd_status(args):
 # ------------------------------------------------------------------ preview
 
 def _discover_and_write_plan(s, out_dir, film, fmt, bright=None, blank_std=None,
-                             op="preview"):
+                             op="preview", live=None):
     """Discover the frames on the loaded strip and write plan.json (+ thumbnail).
 
     Returns (discovery, plan, plan_path).  Used by preview, and by measure when
@@ -249,8 +249,9 @@ def _discover_and_write_plan(s, out_dir, film, fmt, bright=None, blank_std=None,
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     progress.write(op=op, phase="discover", percent=0)
+    live_kw = {"live": live} if live is not None else {}
     discovery = s.discover_frames(format=fmt, film=film,
-                                  progress=_progress_cb(op, None, None))
+                                  progress=_progress_cb(op, None, None), **live_kw)
     frames = discovery.frames
     report = []
     print(f"frames found: {len(frames)}")
@@ -320,9 +321,10 @@ def cmd_preview(args):
             print("no holder loaded - insert a strip and retry", file=sys.stderr)
             return 2
         s.stage()
+        live_cb = liveframe.callback(args)
         discovery, plan, plan_path = _discover_and_write_plan(
             s, args.out, args.film, args.format,
-            bright=args.bright, blank_std=args.blank_std)
+            bright=args.bright, blank_std=args.blank_std, live=live_cb)
         if args.thumbnail and discovery.thumbnail:
             print(f"thumbnail saved to {Path(args.out) / 'preview_thumbnail.tif'}")
         if getattr(args, "measure", False) and plan["frames"]:
@@ -330,7 +332,8 @@ def cmd_preview(args):
             print(f"measuring margins at {dpi} dpi (samples 1, no IR)")
             _measure_frames(s, discovery, plan, plan_path, dpi,
                             args.film, args.format,
-                            bright=args.bright, blank_std=args.blank_std)
+                            bright=args.bright, blank_std=args.blank_std,
+                            live=live_cb)
         progress.write(op="preview", phase="done", percent=100)
         return 0
     finally:
@@ -375,7 +378,8 @@ def cmd_align(args):
 # ------------------------------------------------------------------ measure
 
 def _measure_frames(s, discovery, plan, plan_path, dpi, film, fmt,
-                    wanted=None, bright=None, blank_std=None, max_shift=None):
+                    wanted=None, bright=None, blank_std=None, max_shift=None,
+                    live=None):
     """Scan each frame at a low dpi and write real margins into the plan.
 
     A thumbnail is too coarse to find the inter-frame band (about 0.26 mm per
@@ -407,12 +411,14 @@ def _measure_frames(s, discovery, plan, plan_path, dpi, film, fmt,
         progress.write(op="measure", frame=idx, frames_total=len(todo),
                        phase="scanning", frames_done=done_n,
                        percent=progress.percent(done_n, len(todo)))
+        live_kw = {"live": live} if live is not None else {}
         with safety.in_flight():
             result = session.call_with_recovery(
                 s.scan_frame, rect, dpi=dpi, samples=1,
                 infrared=False, clean=False, film=film, format=fmt,
                 base_density=discovery.base_density, exposures=exposures,
                 focus=focus, progress=_progress_cb("measure", idx, len(todo), done_n),
+                **live_kw,
             )
         if exposures is None:
             exposures = result.exposures
@@ -480,6 +486,7 @@ def cmd_measure(args):
             print("no holder loaded", file=sys.stderr)
             return 2
         s.stage()
+        live_cb = liveframe.callback(args)
         plan = None
         discovery = None
         if plan_path.exists():
@@ -507,13 +514,14 @@ def cmd_measure(args):
             discovery, plan, plan_path = _discover_and_write_plan(
                 s, plan_path.parent, film, fmt,
                 bright=args.bright, blank_std=args.blank_std,
-                op="measure")
+                op="measure", live=live_cb)
             print("plan written; measuring")
 
         dpi = MEASURE_FAST_DPI if args.fast else args.dpi
         return _measure_frames(s, discovery, plan, plan_path, dpi, film, fmt,
                                wanted=args.frames, bright=args.bright,
-                               blank_std=args.blank_std, max_shift=args.max_shift)
+                               blank_std=args.blank_std, max_shift=args.max_shift,
+                               live=live_cb)
     finally:
         _close(s)
 
@@ -1410,6 +1418,9 @@ def build_parser():
                         "or --measure for the one-shot preview+measure)")
     p.add_argument("--measure-dpi", type=int, default=MEASURE_DPI,
                    help=f"resolution of the measuring pass (default {MEASURE_DPI})")
+    p.add_argument("--live", action="store_true", default=False,
+                   help="write the strip being previewed to the live canvas as it fills "
+                        "(the window shows it in the strip pane)")
     p.set_defaults(func=cmd_preview)
 
     p = sub.add_parser("align", help="compute per-frame offsets from the plan margins")
@@ -1434,6 +1445,9 @@ def build_parser():
     p.add_argument("--bright", type=float, default=None)
     p.add_argument("--blank-std", type=float, default=8.0)
     p.add_argument("--max-shift", type=float, default=None, help="clamp offset magnitude (mm)")
+    p.add_argument("--live", action="store_true", default=False,
+                   help="write each frame being measured to the live canvas as it fills "
+                        "(the window shows it in the strip pane)")
     p.set_defaults(func=cmd_measure)
 
     p = sub.add_parser("scan", help="scan frames from a plan")

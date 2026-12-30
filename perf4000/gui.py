@@ -175,6 +175,17 @@ progressbar progress {
     border-radius: 4px;
     min-height: 6px;
 }
+/* the progress panel's own bars: tall enough to read at a glance */
+progressbar.nk-prog trough, progressbar.nk-prog progress {
+    min-height: 12px;
+}
+.nk-prog-name {
+    font-weight: 600;
+    color: #2b3138;
+}
+.nk-prog-pct {
+    color: #2b3138;
+}
 scrollbar {
     background-color: transparent;
     border: none;
@@ -368,8 +379,13 @@ CONTROL_TIPS = {
     "roc_combo": PLAIN_TIPS["ROC"],
     "wb_combo": PLAIN_TIPS["WB"],
     "stock_entry": PLAIN_TIPS["Film stock"],
-    "status_label": "What the app is doing right now.",
-    "progress_bar": "How far through the current job the app is.",
+    "status_label": "What the app is doing right now, in one word.",
+    "progress_bar": "Scanner row: how far through the whole run the scanner is - the frames \
+already saved plus the part of the frame it is scanning now.",
+    "progress_save": "Saving row: how far through cleaning up and saving one frame the \
+app is - dust removal, GEM, ROC, the encode, the margins and the checksum. It \
+shows while a frame is being written, which carries on after the scanner has \
+moved to the next frame.",
     "preview": "The strip as the scanner sees it.",
 }
 
@@ -407,22 +423,22 @@ def _load_frame_view(path, target_w=1100):
 
 
 def _live_caption(p):
-    """One line of live text for the strip pane while an operation runs."""
-    op = (p.get("op") or "working").upper()
-    bits = [op]
-    frame = p.get("frame")
-    if frame is not None:
-        of = p.get("frames_total")
-        bits.append(f"frame {frame}" + (f" of {of}" if of else ""))
-    phase = p.get("phase")
-    if phase:
-        bits.append(str(phase))
-    pc = p.get("percent")
-    fpc = p.get("frame_percent")
-    if fpc is not None:
-        bits.append(f"frame {fpc}%")
-    if pc is not None:
-        bits.append(f"roll {pc}%")
+    """One line of live text for the strip pane while an operation runs.
+
+    The same words as the scanner row of the progress panel, in capitals:
+    'SCANNER   frame 3 of 6   45 %'.  The pane and the panel must not tell
+    the story with different words.
+    """
+    from . import progress as prog
+    row = prog.scan_row(p)
+    if not row:
+        return ""
+    name, text, pct = row
+    bits = [name.upper()]
+    if text:
+        bits.append(text)
+    if pct is not None:
+        bits.append(f"{pct} %")
     return "   ".join(bits)
 
 
@@ -529,6 +545,9 @@ class PreviewArea(Gtk.DrawingArea):
         self._cursor = None
         self.caption = None      # overlay text over the image (live progress)
         self.busy_text = None    # shown instead of any image while an op runs
+        self.positive = False    # display only: invert the picture (Show as positive)
+        self.rotation = 0        # display only: 0/90/180/270 degrees clockwise
+        self.src = None          # the last picture handed in, before display flags
         self.highlight = None    # box index briefly lit when its row is clicked
         self.set_size_request(760, 190)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK
@@ -597,6 +616,23 @@ class PreviewArea(Gtk.DrawingArea):
                 w, h = aw - 4.0, ah - 4.0
         return min(w / pw, h / ph)
 
+    def _viewport(self):
+        """(x, y, w, h) of the part of the widget the scrolled pane shows.
+
+        The widget can be larger than the viewport (zoomed, or a picture taller
+        than the pane); anything drawn at its foot is then scrolled out of sight
+        or sits under the scrollbars.  With no scrolled window (a bare widget in
+        a test) the whole allocation is the viewport.
+        """
+        sw = getattr(self, "sw", None)
+        if sw is not None:
+            hadj, vadj = sw.get_hadjustment(), sw.get_vadjustment()
+            if hadj is not None and vadj is not None:
+                w, h = hadj.get_page_size(), vadj.get_page_size()
+                if w > 0 and h > 0:
+                    return hadj.get_value(), vadj.get_value(), w, h
+        return 0.0, 0.0, self.get_allocated_width(), self.get_allocated_height()
+
     def _scale(self):
         """Pixels per thumbnail pixel: 1.0x is fit-to-pane, zoom multiplies it."""
         return self._fit_scale() * self.zoom
@@ -664,9 +700,35 @@ class PreviewArea(Gtk.DrawingArea):
             cb()
         self.queue_draw()
 
+    def _display(self, img, boxes=None):
+        """The picture as it is shown: rotated and/or inverted, for display only.
+
+        Neither flag ever reaches a saved file.  `boxes` are drawn in the
+        picture's own coordinates, so the rotation is applied only to a picture
+        with none on it (the live canvas, a saved frame); the invert leaves the
+        coordinates alone and so works on the boxed thumbnail too.
+        """
+        import numpy as np
+        from PIL import Image
+        out = img
+        if self.rotation and not boxes:
+            out = out.rotate(-self.rotation, expand=True)
+        if self.positive:
+            out = Image.fromarray(255 - np.asarray(out))
+        return out
+
+    def redisplay(self):
+        """Redraw the picture on screen under the current display flags."""
+        if self.src is None:
+            return
+        self.pixbuf = _pil_to_pixbuf(self._display(self.src, self.boxes))
+        self._resize()
+        self.queue_draw()
+
     def set_preview(self, img, boxes, caption=None):
         if img is not None:
-            self.pixbuf = _pil_to_pixbuf(img)
+            self.src = img
+            self.pixbuf = _pil_to_pixbuf(self._display(img, boxes))
         self.boxes = boxes or []
         self.caption = caption
         self.busy_text = None
@@ -680,7 +742,8 @@ class PreviewArea(Gtk.DrawingArea):
         Unlike set_preview the view is left alone: the canvas is the same size
         every tick, so the zoom and pan the user set stay put while it fills.
         """
-        self.pixbuf = _pil_to_pixbuf(img)
+        self.src = img
+        self.pixbuf = _pil_to_pixbuf(self._display(img))
         self.boxes = []
         self.busy_text = None
         self.caption = caption
@@ -946,13 +1009,16 @@ class PreviewArea(Gtk.DrawingArea):
                                 cairo.FONT_WEIGHT_BOLD)
             cr.set_font_size(15)
             ext = cr.text_extents(self.caption)
-            # the pane's horizontal scrollbar is always on: keep the bar clear of
-            # it (it is drawn over the bottom ~16 px of the widget)
+            # pinned to the bottom-left of what the pane SHOWS, not of the whole
+            # drawing area: zoomed in (or a picture taller than the pane) the
+            # widget is larger than the viewport and a bar at its foot is scrolled
+            # out of sight, or cut by the horizontal scrollbar
+            vx, vy, vw, vh = self._viewport()
             cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
-            cr.rectangle(0, h - 42, ext.width + 16, 26)
+            cr.rectangle(vx, vy + vh - 34, ext.width + 16, 26)
             cr.fill()
             cr.set_source_rgb(0.95, 0.95, 0.95)
-            cr.move_to(8, h - 24)
+            cr.move_to(vx + 8, vy + vh - 16)
             cr.show_text(self.caption)
         return False
 
@@ -1122,29 +1188,6 @@ class NKFilmWindow(Gtk.Window):
         self.status_label.set_halign(Gtk.Align.START)
         self.status_label.set_ellipsize(Pango.EllipsizeMode.END)
         self.status_label.set_max_width_chars(48)
-        self.progress_bar = Gtk.ProgressBar()
-        self.progress_bar.set_size_request(180, -1)
-        self.progress_bar.set_tooltip_text(CONTROL_TIPS["progress_bar"])
-        bar.pack_start(self.progress_bar, False, False, 4)
-        # the save bar: post-processing and writing the frame, which runs on
-        # after the scanner is done with it.  Hidden whenever the writer is idle.
-        self.progress_save = Gtk.ProgressBar()
-        self.progress_save.set_size_request(140, -1)
-        self.progress_save.set_no_show_all(True)   # shown only while saving
-        self.progress_save.set_tooltip_text(
-            "How far through cleaning up and saving the frame the app is. "
-            "It shows only while a frame is being processed and written, which "
-            "carries on after the scanner has finished the frame.")
-        bar.pack_start(self.progress_save, False, False, 4)
-        # the activity line: the run in plain words ('scanning frame 4 of 6',
-        # 'saving frame 3 of 6 - cleaning dust').  Hidden when nothing runs.
-        self.activity_label = Gtk.Label()
-        self.activity_label.set_halign(Gtk.Align.START)
-        self.activity_label.set_ellipsize(Pango.EllipsizeMode.END)
-        self.activity_label.set_no_show_all(True)
-        self.activity_label.set_tooltip_text(
-            "What the app is doing right now, in plain words: the frame the "
-            "scanner is capturing, or the frame being cleaned up and saved.")
         self.scanner_label = Gtk.Label()
         self.scanner_label.set_halign(Gtk.Align.END)
         self.scanner_label.set_tooltip_text(
@@ -1152,13 +1195,16 @@ class NKFilmWindow(Gtk.Window):
             "red = not found on the machine")
         bar.pack_end(self.scanner_label, False, False, 6)
         outer.pack_start(bar, False, False, 0)
-        # the status line and the activity line get a row of their own: in the
-        # button row, with both progress bars and the stop buttons up, they
-        # were squeezed to a few pixels and the user saw neither
+        # the status line gets a row of its own: in the button row, with the
+        # stop buttons up, it was squeezed to a few pixels and the user saw
+        # nothing of it
         info = Gtk.Box(spacing=6)
         info.pack_start(self.status_label, False, False, 0)
-        info.pack_start(self.activity_label, False, False, 6)
         outer.pack_start(info, False, False, 0)
+        # the progress panel: two named rows, each with its own bar and its
+        # own figure, so which bar is the scanner and which is the save is
+        # never a guess
+        outer.pack_start(self._build_progress_panel(), False, False, 0)
 
         # ---- right-hand sidebar: every option, grouped by what it changes
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -1438,6 +1484,14 @@ class NKFilmWindow(Gtk.Window):
             "how the negative will come out. Display only: it changes no saved file.")
         self.positive_check.connect("toggled", self._on_positive_toggled)
         hdr.pack_start(self.positive_check, False, False, 8)
+        self.rotate_deg = 0
+        self.rotate_btn = Gtk.Button(label="Rotate 0\u00b0")
+        self.rotate_btn.set_tooltip_text(
+            "Turn the live picture on screen a quarter turn at a time "
+            "(0, 90, 180, 270 degrees). Display only: the saved file is never "
+            "rotated. Greyed while the preview or measure view is shown.")
+        self.rotate_btn.connect("clicked", self._on_rotate)
+        hdr.pack_start(self.rotate_btn, False, False, 4)
         hdr.show_all()
         frame.set_label_widget(hdr)
         sw_prev = Gtk.ScrolledWindow()
@@ -1508,6 +1562,123 @@ class NKFilmWindow(Gtk.Window):
     def _on_target_changed(self, *_):
         self._apply_target_rules()
 
+
+    # -------------------------------------------------------------- progress
+    def _build_progress_panel(self):
+        """The two named progress rows: what is running, how far, and how much.
+
+        Scanner   frame 3 of 6                     [######......]  45 %
+        Saving    frame 2 of 6 - cleaning dust     [##..........]  22 %
+
+        The panel is hidden as a block while nothing runs; a row is hidden
+        when its half of the job is idle (the scanner is finished while the
+        writer is still saving the last frame, or the reverse).
+        """
+        panel = Gtk.Grid(column_spacing=12, row_spacing=4)
+        panel.set_no_show_all(True)     # shown and hidden by _sync_progress_panel
+        panel.set_margin_top(2)
+        self.progress_panel = panel
+
+        def name_label(text):
+            lab = Gtk.Label(label=text)
+            lab.set_xalign(0.0)
+            lab.set_size_request(70, -1)
+            lab.get_style_context().add_class("nk-prog-name")
+            return lab
+
+        def text_label():
+            lab = Gtk.Label(label="")
+            lab.set_xalign(0.0)
+            lab.set_ellipsize(Pango.EllipsizeMode.END)
+            lab.set_width_chars(30)
+            lab.set_max_width_chars(30)
+            return lab
+
+        def bar():
+            b = Gtk.ProgressBar()
+            b.set_size_request(260, -1)
+            b.set_valign(Gtk.Align.CENTER)
+            b.get_style_context().add_class("nk-prog")
+            return b
+
+        def pct_label():
+            lab = Gtk.Label(label="")
+            lab.set_xalign(1.0)
+            lab.set_halign(Gtk.Align.END)
+            lab.set_size_request(52, -1)
+            lab.get_style_context().add_class("nk-prog-pct")
+            return lab
+
+        self.prog_scan_name = name_label("Scanner")
+        self.prog_scan_text = text_label()
+        self.progress_bar = bar()
+        self.progress_bar.set_tooltip_text(CONTROL_TIPS["progress_bar"])
+        self.prog_scan_pct = pct_label()
+
+        self.prog_save_name = name_label("Saving")
+        self.activity_label = text_label()
+        self.activity_label.set_tooltip_text(CONTROL_TIPS["progress_save"])
+        self.progress_save = bar()
+        self.progress_save.set_tooltip_text(CONTROL_TIPS["progress_save"])
+        self.prog_save_pct = pct_label()
+
+        for y, cells in (
+            (0, (self.prog_scan_name, self.prog_scan_text, self.progress_bar,
+                 self.prog_scan_pct)),
+            (1, (self.prog_save_name, self.activity_label, self.progress_save,
+                 self.prog_save_pct)),
+        ):
+            for x, w in enumerate(cells):
+                panel.attach(w, x, y, 1, 1)
+                w.show()        # the panel itself stays hidden until a tick
+        self._set_scan_row_visible(False)
+        self._set_save_row_visible(False)
+        return panel
+
+    def _set_scan_row_visible(self, on):
+        for w in (self.prog_scan_name, self.prog_scan_text, self.progress_bar,
+                  self.prog_scan_pct):
+            w.set_visible(bool(on))
+
+    def _set_save_row_visible(self, on):
+        for w in (self.prog_save_name, self.activity_label, self.progress_save,
+                  self.prog_save_pct):
+            w.set_visible(bool(on))
+
+    def _sync_progress_panel(self):
+        """The panel shows while either row is on, and not otherwise."""
+        any_on = (self.prog_scan_name.get_visible()
+                  or self.prog_save_name.get_visible())
+        if any_on and not self.progress_panel.get_visible():
+            self.progress_panel.show()
+        elif not any_on and self.progress_panel.get_visible():
+            self.progress_panel.hide()
+
+    @staticmethod
+    def _set_row(row, name_lab, text_lab, bar, pct_lab):
+        """Fill one progress row: name, plain words, bar, figure."""
+        name, text, pct = row
+        name_lab.set_text(name)
+        text_lab.set_text(text)
+        pct_lab.set_text(f"{pct} %" if pct is not None else "")
+        if pct is None:
+            bar.pulse()
+        else:
+            bar.set_fraction(max(0.0, min(1.0, float(pct) / 100.0)))
+
+    def _update_scan_row(self, scan):
+        """The scanner row of the progress panel, from the scan record."""
+        from . import progress as prog
+        row = prog.scan_row(scan) if scan else None
+        if row is None:
+            self._set_scan_row_visible(False)
+            self.progress_bar.set_fraction(0.0)
+            self.prog_scan_pct.set_text("")
+        else:
+            self._set_row(row, self.prog_scan_name, self.prog_scan_text,
+                          self.progress_bar, self.prog_scan_pct)
+            self._set_scan_row_visible(True)
+        self._sync_progress_panel()
 
     # --------------------------------------------------------------- presets
     def _build_presets(self, side):
@@ -1876,41 +2047,31 @@ values leave the control as it is."""
             self._probe_media()
 
     def _update_save_bar(self, writer):
-        """The second bar: only while the writer is post-processing / saving."""
+        """The saving row of the progress panel, from the writer record."""
         from . import progress as prog
-        if not writer:
-            if self.progress_save.get_visible():
-                self.progress_save.set_fraction(0.0)
-                self.progress_save.hide()
-            self.progress_save.set_text("")
-            return
-        if not self.progress_save.get_visible():
-            self.progress_save.show()
-        pc = writer.get("percent")
-        try:
-            self.progress_save.set_fraction(max(0.0, min(1.0, float(pc) / 100.0)))
-        except (TypeError, ValueError):
-            self.progress_save.pulse()
-        self.progress_save.set_text(prog.describe_writer(writer))
+        row = prog.writer_row(writer)
+        if row is None:
+            self._set_save_row_visible(False)
+            self.progress_save.set_fraction(0.0)
+            self.prog_save_pct.set_text("")
+        else:
+            self._set_row(row, self.prog_save_name, self.activity_label,
+                          self.progress_save, self.prog_save_pct)
+            self._set_save_row_visible(True)
+        self._sync_progress_panel()
 
-    def _update_activity(self, p):
-        """The header activity line, in plain words, from the progress record."""
+    def _update_progress(self, p):
+        """Fill both progress rows from one progress record."""
         from . import progress as prog
-        text = prog.describe_activity(p)
-        if text:
-            self.activity_label.set_text(text)
-            if not self.activity_label.get_visible():
-                self.activity_label.show()
-        elif self.activity_label.get_visible():
-            self.activity_label.hide()
+        self._update_scan_row(prog.scan_of(p) if p else None)
+        self._update_save_bar(prog.writer_of(p) if p else None)
 
     def _tick_progress(self):
         from . import progress as prog
         p = prog.read()
-        self._update_activity(p)
         scan = prog.scan_of(p)
         writer = prog.writer_of(p)
-        self._update_save_bar(writer)
+        self._update_progress(p)
         if getattr(self, "_done_dialog", None) is not None:
             # a CLI run touches the plan, the manifest or the progress record;
             # any such action closes the completion popup as 'ok'
@@ -1943,19 +2104,14 @@ values leave the control as it is."""
             self._foreign_active = True
         if scan is None:
             # the scanner is done and only the writer is finishing the last
-            # frame: the scan bar belongs to the scanner, so it goes idle while
-            # the save bar shows the writing
+            # frame: the scanner row is hidden and the saving row shows the
+            # writing on its own
             self._clear_previous_label()
-            if not self.busy:
-                self.progress_bar.set_fraction(0.0)
-            self.set_status(prog.describe_writer(writer))
+            self.set_status("saving" if writer else "idle")
             return True
         p = scan
-        pc = p.get("percent")
-        if pc is not None:
-            self.progress_bar.set_fraction(max(0.0, min(1.0, float(pc) / 100.0)))
         if self.busy or p.get("phase") not in ("done", "error"):
-            self.set_status(prog.describe(p))
+            self.set_status(prog.op_word(scan))
         # the landed frame lives in its own record part ("last"): the capture
         # thread rewrites the scan part ten times a second while the NEXT
         # frame is being scanned, so a field inside it would be gone before
@@ -2005,7 +2161,7 @@ values leave the control as it is."""
         caller leaves the pane alone.  The canvas is a copy: the writer is
         still filling it, and the pane's 500 ms tick redraws it as it grows.
         """
-        if (p or {}).get("op") != "scan":
+        if (p or {}).get("op") not in ("scan", "preview", "measure"):
             return False
         got = self.live_reader.read()
         if got is None:
@@ -2019,24 +2175,39 @@ values leave the control as it is."""
         return True
 
     def _show_live(self):
-        """Paint the last live canvas, as it is or inverted for a rough positive."""
+        """Paint the last live canvas; the pane inverts or rotates it as asked."""
         import numpy as np
         from PIL import Image
         arr = getattr(self, "_live_arr", None)
         if arr is None:
             return
         positive = self.positive_check.get_active()
-        img = 255 - arr if positive else arr
         tag = "LIVE POSITIVE" if positive else "LIVE NEGATIVE"
         cap = (getattr(self, "_live_caption", "") or "").strip()
-        self.preview.set_live(Image.fromarray(np.ascontiguousarray(img)),
+        self.preview.positive = positive
+        self.preview.set_live(Image.fromarray(np.ascontiguousarray(arr)),
                               f"{tag}   {cap}" if cap else tag)
 
     def _on_positive_toggled(self, *_):
-        """Flip the live picture without re-reading it or rescanning."""
+        """Flip the picture on screen without re-reading it or rescanning.
+
+        The live canvas and every static view (the plan thumbnail, a landed
+        frame, the final output) follow the box; so does the 'LIVE ...' tag.
+        """
+        active = self.positive_check.get_active()
+        self.preview.positive = active
         cap = getattr(self.preview, "caption", None) or ""
         if cap.startswith("LIVE"):
             self._show_live()
+        else:
+            self.preview.redisplay()
+
+    def _on_rotate(self, *_):
+        """Turn the picture a quarter turn: display only, never the saved file."""
+        self.rotate_deg = (getattr(self, "rotate_deg", 0) + 90) % 360
+        self.rotate_btn.set_label(f"Rotate {self.rotate_deg}\u00b0")
+        self.preview.rotation = self.rotate_deg
+        self.preview.redisplay()
 
     def _clear_previous_label(self):
         """Take the 'SHOWING PREVIOUS FRAME n' prefix off the caption.
@@ -2273,7 +2444,8 @@ values leave the control as it is."""
             self._show_plan_dir(out)
             self.set_status(f"{len(self.plan['frames'])} frames found")
 
-        self._async(api.preview, out, "negative", "135", True, 8.0, None, done=done)
+        self._async(api.preview, out, "negative", "135", True, 8.0, None, done=done,
+                    live=True)
 
     def _blank_frames(self):
         """Clear the offset panel.
@@ -2371,6 +2543,14 @@ values leave the control as it is."""
         want = (not job_running) and self._has_suggestions()
         if self.btn_apply_all.get_sensitive() != want:
             self.btn_apply_all.set_sensitive(want)
+        # Rotate turns the live picture only: greyed while a preview or measure
+        # runs, and while the pane holds the boxed preview thumbnail - the boxes
+        # are drawn in the picture's own columns and a turn would move them off
+        # the frames they mark
+        rot_on = ((scan or {}).get("op") not in ("preview", "measure")
+                  and not getattr(self.preview, "boxes", None))
+        if self.rotate_btn.get_sensitive() != rot_on:
+            self.rotate_btn.set_sensitive(rot_on)
         return writer
 
     def populate_frames(self):
@@ -2622,7 +2802,7 @@ values leave the control as it is."""
                 self._show_plan_dir(out)
             self.set_status("measured")
 
-        self._async(api.measure, plan_path, dpi, None, done=done)
+        self._async(api.measure, plan_path, dpi, None, done=done, live=True)
 
     def _scan_root(self):
         """Where rolls live: the Scan folder setting (default ~/Pictures)."""
