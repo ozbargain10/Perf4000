@@ -2872,6 +2872,44 @@ values leave the control as it is."""
             film_stock=(self.stock_entry.get_text().strip() or None),
         )
 
+    TARGET_NAMES = {"negpy": "NegPy", "nlp": "NLP", "dng": "DNG"}
+
+    def _summary_markup(self, roll, strip, target, dpi, samples, adv, frames, out_dpi, compress):
+        """One Pango-markup line per setting, for the confirm dialogs.
+
+        The values are the user's own text, so each one goes through
+        markup_escape_text before it is wrapped in bold. Settings that are off
+        or at their default are left out, so the list only names what will
+        actually be done.
+        """
+        e = GLib.markup_escape_text
+
+        def row(label, value):
+            return f"{label}: <b>{e(str(value))}</b>"
+
+        lines = [
+            row("Roll", roll or "-"),
+            row("Strip", strip if strip else "auto"),
+            row("Target", self.TARGET_NAMES.get(target, target)),
+            row("DPI", dpi),
+            row("Samples", samples),
+            row("IR", "on" if adv["ir"] else "off"),
+            row("Exposure", f"x{adv['exposure']:g}"),
+        ]
+        if adv["clip_guard"]:
+            lines.append(row("Clip guard", "on"))
+        if adv["passes"] > 1:
+            lines.append(row("Passes", adv["passes"]))
+        if adv["hdr"] > 0:
+            lines.append(row("HDR", f"\u00b1{adv['hdr']:g} EV"))
+        if adv.get("gem"):
+            lines.append(row("GEM", f"{adv['gem']:g}"))
+        if adv.get("roc"):
+            lines.append(row("ROC", f"{adv['roc']} (approx)"))
+        lines.append(row("Frames", frames or "all"))
+        lines.append(row("Output", f"{out_dpi} dpi, {compress} compression"))
+        return "\n".join(lines)
+
     def on_scan(self, *_):
         if not self.plan_path:
             self.log("run Preview first")
@@ -2888,24 +2926,14 @@ values leave the control as it is."""
             self.log(err)
             return
         adv = self._advanced()
-        ir_txt = "IR on" if adv["ir"] else "IR off"
-        extra = (f"exposure x{adv['exposure']:g}"
-                 + (", clip guard" if adv["clip_guard"] else "")
-                 + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
-                 + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
-                 + (", superfine" if adv["superfine"] else "")
-                 + (f", GEM {adv['gem']:g}" if adv.get("gem") else "")
-                 + (f", ROC {adv['roc']} (approx)" if adv.get("roc") else ""))
+        frames_text = self.frames_entry.get_text().strip() or "all"
         # a strip moves film; confirm before the scanner is driven
         dlg = Gtk.MessageDialog(transient_for=self, modal=True,
                                 message_type=Gtk.MessageType.QUESTION,
                                 buttons=Gtk.ButtonsType.NONE,
                                 text="Scan the strip now?")
-        dlg.format_secondary_text(
-            f"roll {roll or '-'}  strip {strip or 'auto'}  target {target}\n"
-            f"{dpi} dpi, {samples} samples, {ir_txt}, {extra}\n"
-            f"frames {self.frames_entry.get_text().strip() or 'all'}\n"
-            f"output {out_dpi} dpi, {compress} compression")
+        dlg.format_secondary_markup(self._summary_markup(
+            roll, strip, target, dpi, samples, adv, frames_text, out_dpi, compress))
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dlg.add_button("Scan", Gtk.ResponseType.OK)
         resp = dlg.run()
@@ -2954,18 +2982,13 @@ values leave the control as it is."""
                                 buttons=Gtk.ButtonsType.NONE,
                                 text="Run the whole strip unattended?")
         adv = self._advanced()
-        ir_txt = "IR on" if adv["ir"] else "IR off"
-        dlg.format_secondary_text(
-            f"preview -> measure at {mdpi} dpi -> scan -> eject\n"
-            f"roll {roll or '-'}  strip {strip or 'auto'}  target {target}\n"
-            f"{dpi} dpi, {samples} samples, {ir_txt}, exposure x{adv['exposure']:g}"
-            + (", clip guard" if adv["clip_guard"] else "")
-            + (f", {adv['passes']} passes" if adv["passes"] > 1 else "")
-            + (f", HDR \u00b1{adv['hdr']:g} EV" if adv["hdr"] > 0 else "")
-            + (f", GEM {adv['gem']:g}" if adv.get("gem") else "")
-            + (f", ROC {adv['roc']} (approx)" if adv.get("roc") else "")
-            + f"\nframes {self.frames_entry.get_text().strip() or 'all'}\n"
-            f"output {out_dpi} dpi, {compress} compression\nplan {plan_path}")
+        frames_text = self.frames_entry.get_text().strip() or "all"
+        e = GLib.markup_escape_text
+        dlg.format_secondary_markup(
+            f"Steps: <b>preview, measure at {mdpi} dpi, scan and eject</b>\n"
+            + self._summary_markup(roll, strip, target, dpi, samples, adv,
+                                   frames_text, out_dpi, compress)
+            + f"\nPlan: <b>{e(str(plan_path))}</b>")
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dlg.add_button("Run", Gtk.ResponseType.OK)
         resp = dlg.run()

@@ -2490,6 +2490,9 @@ def test_scan_root_persists_and_is_passed_to_scan():
             def format_secondary_text(self, *a, **k):
                 pass
 
+            def format_secondary_markup(self, *a, **k):
+                pass
+
             def add_button(self, *a, **k):
                 pass
 
@@ -2788,6 +2791,9 @@ def test_last_session_save_restore_prompt_with_stub_dialog():
                 _Dialog.seen.append(k.get("text"))
 
             def format_secondary_text(self, t, *a, **k):
+                _Dialog.secondary = t
+
+            def format_secondary_markup(self, t, *a, **k):
                 _Dialog.secondary = t
 
             def add_button(self, *a, **k):
@@ -3247,6 +3253,44 @@ def test_positive_box_inverts_the_static_preview_too():
     finally:
         win.destroy()
 
+
+
+def test_confirm_summary_is_one_setting_per_line_and_escapes_markup():
+    """The scan and auto prompts list each setting on its own line, bold value,
+    defaults left out, and user text escaped."""
+    from perf4000 import gui
+    win = gui.NKFilmWindow()
+    try:
+        adv = dict(ir=True, exposure=1.0, clip_guard=False, passes=1, hdr=0.0,
+                   superfine=False, gem=0.0, roc=0)
+        text = win._summary_markup("2609 - XA2 <A&B>", 2, "negpy", "4000", 2, adv,
+                                   "all", 4000, "jxl")
+        lines = text.split("\n")
+        assert lines[0] == "Roll: <b>2609 - XA2 &lt;A&amp;B&gt;</b>"
+        assert lines[1] == "Strip: <b>2</b>"
+        assert lines[2] == "Target: <b>NegPy</b>"
+        assert lines[3] == "DPI: <b>4000</b>"
+        assert lines[4] == "Samples: <b>2</b>"
+        assert lines[5] == "IR: <b>on</b>"
+        # clip guard, passes, HDR, GEM and ROC are at their defaults: not listed
+        joined = "\n".join(lines)
+        for absent in ("Clip guard", "Passes", "HDR", "GEM", "ROC"):
+            assert absent not in joined
+        assert lines[-2] == "Frames: <b>all</b>"
+        assert lines[-1] == "Output: <b>4000 dpi, jxl compression</b>"
+        # target pretty names and the auto-strip wording
+        assert "Target: <b>NLP</b>" in win._summary_markup(
+            None, 0, "nlp", "3000", 1, adv, "", 3000, "lzma")
+        assert "Strip: <b>auto</b>" in win._summary_markup(
+            None, 0, "dng", "4000", 1, adv, None, 4000, "jxl")
+        adv2 = dict(adv, clip_guard=True, passes=2, hdr=1.0, gem=1.0, roc=5)
+        joined2 = win._summary_markup("r", 1, "negpy", "4000", 2, adv2, "1-2", 4000, "jxl")
+        for present in ("Clip guard: <b>on</b>", "Passes: <b>2</b>",
+                        "HDR: <b>\u00b11 EV</b>", "GEM: <b>1</b>",
+                        "ROC: <b>5 (approx)</b>", "Frames: <b>1-2</b>"):
+            assert present in joined2, present
+    finally:
+        win.destroy()
 
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]

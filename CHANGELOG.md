@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.7
+
+- **Clearer confirm prompts.** "Scan the strip now?" and "Run the whole strip unattended?" list one
+  setting per line with its value in bold (`Roll: 2609 - XA2 - Aerocolor 100 (3)`, `Strip: 2`,
+  `Target: NegPy`, ...) instead of running the settings together in sentences. Only settings that
+  are on or off their default are listed. Built by `NKFilmWindow._summary_markup`, used by both
+  dialogs.
+
 ## 0.4.6
 
 - **Progress panel redesigned.** The two unnamed bars under the buttons are now two labelled rows,
