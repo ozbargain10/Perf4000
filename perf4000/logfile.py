@@ -5,8 +5,10 @@ once (a MediaError, a traceback) is gone when the window closes.  Every line
 the window logs, and every failed command's output, is appended here too, so
 it can be read afterwards without a screenshot.
 
-Location: $XDG_STATE_HOME/nkfilm/nkfilm.log, else
-~/.local/state/nkfilm/nkfilm.log (honour NKFILM_LOG for tests).
+Location: $XDG_STATE_HOME/perf4000/perf4000.log, else
+~/.local/state/perf4000/perf4000.log (PERF4000_LOG / NKFILM_LOG override for
+tests).  On the first run after the rename an old ~/.local/state/nkfilm folder
+is copied across.
 
 Plain line-based append, no logging framework: the file is opened per write so
 a truncated or rotated file never leaves a stale handle behind, and every
@@ -23,11 +25,21 @@ KEEP_DAYS = 7                 # prune anything older than this
 
 
 def default_path() -> Path:
-    env = os.environ.get("NKFILM_LOG")
-    if env:
-        return Path(env)
-    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(state) / "nkfilm" / "nkfilm.log"
+    from . import env as _env
+    override = _env.get("LOG")
+    if override:
+        return Path(override)
+    folder = _env.state_dir()
+    new = folder / "perf4000.log"
+    if not new.exists():
+        old = folder / "nkfilm.log"
+        if old.exists():
+            try:
+                import shutil
+                shutil.copy2(old, new)
+            except OSError:
+                pass
+    return new
 
 
 LOG_PATH = default_path()

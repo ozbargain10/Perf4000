@@ -13,13 +13,13 @@ import numpy as np
 
 # Never write the live progress record the GUI polls: a test run would
 # otherwise take over the window of a scan that is really running.
-os.environ.setdefault("NKFILM_PROGRESS",
+os.environ.setdefault("PERF4000_PROGRESS",
                       str(Path(tempfile.mkdtemp(prefix="nkfilm-test-")) / "progress.json"))
 # ... nor the user's real log file: a test run must not fill it with test lines
-os.environ.setdefault("NKFILM_LOG",
+os.environ.setdefault("PERF4000_LOG",
                       str(Path(tempfile.mkdtemp(prefix="nkfilm-log-test-")) / "nkfilm.log"))
 # ... nor the user's roll history database or app config
-os.environ.setdefault("NKFILM_ROLLS_DB",
+os.environ.setdefault("PERF4000_ROLLS_DB",
                       str(Path(tempfile.mkdtemp(prefix="nkfilm-rolls-test-")) / "rolls.db"))
 os.environ.setdefault("XDG_CONFIG_HOME",
                       tempfile.mkdtemp(prefix="nkfilm-cfg-test-"))
@@ -61,7 +61,7 @@ _start_xvfb_if_no_display()
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from nkfilm import ice, measure, rolls, session  # noqa: E402
+from perf4000 import ice, measure, rolls, session  # noqa: E402
 
 
 def test_measure_profile_bright_bands():
@@ -188,7 +188,7 @@ def test_no_retry_for_other_errors():
 
 
 def test_clamp_rect_trims_at_strip_ends():
-    from nkfilm import safety
+    from perf4000 import safety
     assert safety.clamp_rect((0, 0, 5959, 3946), (100, 24000)) == (100, 0, 5959, 3946)
     assert safety.clamp_rect((18000, 0, 23959, 3946), (100, 24000)) == (18000, 0, 23959, 3946)
     try:
@@ -199,7 +199,7 @@ def test_clamp_rect_trims_at_strip_ends():
 
 
 def test_measure_array_puts_16bit_on_8bit_scale():
-    from nkfilm import measure
+    from perf4000 import measure
     import numpy as np
     # a 16-bit frame whose white level is at 99.5th percentile: the bright-band
     # rule must see a lead and a trail, not "37.8 mm lead" from every column
@@ -214,7 +214,7 @@ def test_measure_array_puts_16bit_on_8bit_scale():
 
 
 def test_blank_frame_is_not_measured_and_says_why():
-    from nkfilm import measure
+    from perf4000 import measure
     import numpy as np
     # clear film fills the window: flat and bright.  measured must be False and
     # margin_reason 'blank' (not None, not 'band_not_found').
@@ -226,7 +226,7 @@ def test_blank_frame_is_not_measured_and_says_why():
 
 
 def test_parse_frames_and_offsets_are_clean_errors():
-    from nkfilm import cli
+    from perf4000 import cli
     assert cli._parse_index_list("1, 3,5") == [1, 3, 5]
     assert cli._parse_offsets("1=0.2,3=-0.5") == {1: 0.2, 3: -0.5}
     for bad in ("abc", "1=x"):
@@ -244,7 +244,7 @@ def test_parse_frames_and_offsets_are_clean_errors():
 
 def test_meter_crop_and_focus_args():
     import argparse
-    from nkfilm import cli
+    from perf4000 import cli
     ns = argparse.Namespace(meter_crop=0.0)
     assert cli._meter_area(ns) is None
     assert cli._meter_area(argparse.Namespace(meter_crop=0.2)) == (0.1, 0.1, 0.9, 0.9)
@@ -260,7 +260,7 @@ def test_meter_crop_and_focus_args():
 
 
 def test_parse_frames_accepts_lists_and_ranges():
-    from nkfilm import cli
+    from perf4000 import cli
     assert cli._parse_index_list("1") == [1]
     assert cli._parse_index_list("1,4") == [1, 4]
     assert cli._parse_index_list("1-2,4") == [1, 2, 4]
@@ -276,7 +276,7 @@ def test_parse_frames_accepts_lists_and_ranges():
 
 
 def test_missing_file_is_a_clean_error():
-    from nkfilm import cli
+    from perf4000 import cli
     assert cli.main(["check", "/nonexistent.tif"]) == 2
     assert cli.main(["align", "--plan", "/nonexistent.json"]) == 2
 
@@ -285,7 +285,7 @@ def test_concurrent_run_cli_output_is_not_shared():
     # run_cli used to swap the process-global sys.stdout; two threads at once
     # lost each other's output.  Each thread must get its own text back.
     import threading
-    from nkfilm import api
+    from perf4000 import api
     got = {}
 
     def w(i):
@@ -303,7 +303,7 @@ def test_concurrent_run_cli_output_is_not_shared():
 
 def test_adopt_strip_records_nothing_when_files_are_missing():
     import tempfile
-    from nkfilm import rolls
+    from perf4000 import rolls
     root = Path(tempfile.mkdtemp())
     m = rolls.new_manifest("roll01")
     renames = rolls.adopt_strip(m, root, "nk4000", 1, 6)
@@ -319,7 +319,7 @@ def test_finished_measure_record_reads_as_idle():
     # a measure run that ended on its last frame (phase frame_done, all frames
     # done) must read as idle, or the GUI stays locked on "busy" forever
     import os, tempfile
-    from nkfilm import progress as prog
+    from perf4000 import progress as prog
     d = tempfile.mkdtemp()
     p = os.path.join(d, "prog.json")
     prog.write(p, op="measure", frame=6, frames_total=6, phase="frame_done",
@@ -337,7 +337,7 @@ def test_lock_waits_for_a_short_holder():
     # a status probe holds the scanner lock for about a second; a job that
     # arrives in that moment must wait for it, not fail with ScannerBusy.
     import fcntl, os, threading, time, tempfile
-    from nkfilm import session
+    from perf4000 import session
     real_lock = session.LOCK_FILE
     session.LOCK_FILE = os.path.join(tempfile.mkdtemp(), "scanner.lock")
     try:
@@ -370,7 +370,7 @@ def _lock_waits(session, fcntl, os, threading, time):
 
 
 def test_offset_set_states_and_preview_does_not_measure():
-    from nkfilm import gui
+    from perf4000 import gui
     # explicit sources
     assert gui._offset_set({"offset_mm": 0.0, "offset_source": None}) is False
     assert gui._offset_set({"offset_mm": 0.41, "offset_source": "measure"}) is True
@@ -379,7 +379,7 @@ def test_offset_set_states_and_preview_does_not_measure():
     assert gui._offset_set({"offset_mm": 0.21, "suggest_mm": 0.21}) is True
     assert gui._offset_set({"offset_mm": 0.0, "suggest_mm": None}) is False
     # preview and measure are separate steps by default
-    from nkfilm import cli
+    from perf4000 import cli
     a = cli.build_parser().parse_args(["preview", "--out", "/tmp/x"])
     assert a.measure is False, a.measure
     a = cli.build_parser().parse_args(["auto", "--plan", "/tmp/x/plan.json"])
@@ -387,7 +387,7 @@ def test_offset_set_states_and_preview_does_not_measure():
 
 
 def test_exposure_clip_guard_steps():
-    from nkfilm import exposure
+    from perf4000 import exposure
     assert exposure.factor_for({"max": 0.0}) == 1.0
     assert exposure.factor_for({"max": 0.005}) == 1.0
     assert exposure.factor_for({"max": 0.02}) == 0.8
@@ -407,7 +407,7 @@ def test_exposure_clip_guard_steps():
 
 
 def test_hdr_fuse_recovers_clipped_highlights():
-    from nkfilm import hdr
+    from perf4000 import hdr
     import numpy as np
     # radiance field: a bright patch that clips at the metered exposure
     rng = np.random.default_rng(3)
@@ -437,7 +437,7 @@ def test_hdr_fuse_recovers_clipped_highlights():
 
 
 def test_ice_calibration_recovers_crosstalk():
-    from nkfilm import ice
+    from perf4000 import ice
     import numpy as np
     rng = np.random.default_rng(5)
     red = rng.integers(8000, 40000, size=(200, 200)).astype(np.float32)
@@ -454,7 +454,7 @@ def test_ice_calibration_recovers_crosstalk():
 
 
 def test_service_reminder_counts_every_50():
-    from nkfilm import rolls
+    from perf4000 import rolls
     m = rolls.new_manifest("roll01")
     assert rolls.note_service(m, 20) is None
     assert rolls.note_service(m, 29) is None
@@ -464,7 +464,7 @@ def test_service_reminder_counts_every_50():
 
 
 def test_stop_file_requests_a_stop():
-    from nkfilm import safety
+    from perf4000 import safety
     import tempfile
     real = safety.STOP_FILE
     safety.STOP_FILE = Path(tempfile.mkdtemp()) / "stop"
@@ -483,7 +483,7 @@ def test_stop_file_requests_a_stop():
 
 
 def test_dng_target_writes_a_4_sample_linearraw_file():
-    from nkfilm import outputs
+    from perf4000 import outputs
     import tempfile
     import tifffile
     d = Path(tempfile.mkdtemp())
@@ -513,7 +513,7 @@ def test_dng_target_writes_a_4_sample_linearraw_file():
 def test_fake_scanner_end_to_end():
     """preview -> measure -> scan on the simulated strip, no hardware."""
     import tempfile
-    from nkfilm import cli, fake, session
+    from perf4000 import cli, fake, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -553,7 +553,7 @@ def test_fake_scan_gem_applies_to_each_frame():
     """scan --gem N runs the native GEM on the frame before the TIFF is written."""
     import tempfile
     import tifffile
-    from nkfilm import cli, fake, session
+    from perf4000 import cli, fake, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -588,7 +588,7 @@ def test_fake_scan_ice_frac_never_drops_the_ir_sidecar():
     """Any --ice-frac still writes the negpy layout: RGB tif + _IR.tif beside it."""
     import tempfile
     import tifffile
-    from nkfilm import cli, fake, session
+    from perf4000 import cli, fake, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -624,7 +624,7 @@ def test_fake_scan_ice_frac_never_drops_the_ir_sidecar():
 
 def test_fake_strip_fingerprint_refuses_a_changed_plan():
     import tempfile
-    from nkfilm import cli, fake, session
+    from perf4000 import cli, fake, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -645,7 +645,7 @@ def test_fake_strip_fingerprint_refuses_a_changed_plan():
 
 def test_fake_scan_multi_pass_and_hdr():
     import tempfile
-    from nkfilm import cli, fake, session
+    from perf4000 import cli, fake, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -669,7 +669,7 @@ def test_fake_scan_multi_pass_and_hdr():
 
 def test_writer_runs_jobs_in_order_and_overlaps_the_caller():
     import threading, time
-    from nkfilm.writer import OutputWriter
+    from perf4000.writer import OutputWriter
     w = OutputWriter()
     order = []
     started = threading.Event()
@@ -693,7 +693,7 @@ def test_writer_runs_jobs_in_order_and_overlaps_the_caller():
 
 def test_writer_backpressure_and_error_propagation():
     import threading
-    from nkfilm.writer import OutputWriter
+    from perf4000.writer import OutputWriter
     w = OutputWriter(depth=1)
     gate = threading.Event()
     started = threading.Event()
@@ -722,7 +722,7 @@ def test_writer_backpressure_and_error_propagation():
 
 def test_fake_scan_jxl_writes_and_reads_back():
     import tempfile, tifffile
-    from nkfilm import cli, fake, session
+    from perf4000 import cli, fake, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -756,7 +756,7 @@ def test_atomic_write_refuses_to_overwrite_and_leaves_no_temp():
     and no temp file is left beside the frame."""
     import tempfile
     import tifffile
-    from nkfilm import outputs
+    from perf4000 import outputs
 
     d = Path(tempfile.mkdtemp())
     rgb = (np.random.rand(24, 32, 3) * 60000).astype(np.uint16)
@@ -783,7 +783,7 @@ def test_atomic_write_refuses_to_overwrite_and_leaves_no_temp():
 def test_sidecar_records_sha256_of_the_written_files():
     import hashlib
     import tempfile
-    from nkfilm import outputs
+    from perf4000 import outputs
 
     d = Path(tempfile.mkdtemp())
     rgb = (np.random.rand(16, 24, 3) * 60000).astype(np.uint16)
@@ -809,7 +809,7 @@ def _textured_frame(rows=400, cols=300, seed=1):
 
 
 def test_smear_check_clean_frame_is_clean():
-    from nkfilm import qc
+    from perf4000 import qc
 
     frame = _textured_frame()
     out = qc.assess_smear(frame, 400)
@@ -817,7 +817,7 @@ def test_smear_check_clean_frame_is_clean():
 
 
 def test_smear_check_repeated_tail_is_smear():
-    from nkfilm import qc
+    from perf4000 import qc
 
     frame = _textured_frame()
     frame[-200:] = frame[-201]          # transport stopped: last 200 rows repeat
@@ -828,7 +828,7 @@ def test_smear_check_repeated_tail_is_smear():
 
 
 def test_smear_check_flat_frame_is_indeterminate():
-    from nkfilm import qc
+    from perf4000 import qc
 
     frame = np.full((400, 300, 3), 12000, dtype=np.uint16)
     out = qc.assess_smear(frame, 400)
@@ -836,7 +836,7 @@ def test_smear_check_flat_frame_is_indeterminate():
 
 
 def test_focus_detail_measured_on_texture_and_indeterminate_on_flat():
-    from nkfilm import qc
+    from perf4000 import qc
 
     sharp = qc.focus_detail(_textured_frame())
     assert sharp["verdict"] == "measured" and sharp["score"] > 0.05, sharp
@@ -850,7 +850,7 @@ def test_focus_detail_measured_on_texture_and_indeterminate_on_flat():
 
 
 def test_gem_level_zero_is_identity_and_levels_reduce_grain():
-    from nkfilm import gem
+    from perf4000 import gem
 
     rng = np.random.default_rng(3)
     # a smooth tonal ramp (no detail of its own) plus additive grain: what is
@@ -870,7 +870,7 @@ def test_gem_level_zero_is_identity_and_levels_reduce_grain():
 
 def _with_temp_lock(fn):
     import os, tempfile
-    from nkfilm import session
+    from perf4000 import session
     real = session.LOCK_FILE
     session.LOCK_FILE = os.path.join(tempfile.mkdtemp(), "scanner.lock")
     try:
@@ -884,7 +884,7 @@ def test_status_probe_is_refused_while_the_lock_is_held():
     # refused outright, not open the scanner mid-pass.  28 Dec: a probe
     # opening /dev/sg0 in a running pass ended the stream at block 3960 of 5959.
     import contextlib, io
-    from nkfilm import cli
+    from perf4000 import cli
 
     def body(session, os):
         import fcntl
@@ -910,7 +910,7 @@ def test_status_probe_holds_the_lock_for_its_whole_body():
     # list_devices()/_open() took it again.  The lock must be held while the
     # device is being queried, i.e. is_busy() sees a holder from inside.
     import contextlib, io
-    from nkfilm import cli
+    from perf4000 import cli
 
     def body(session, os):
         seen = {}
@@ -938,7 +938,7 @@ def test_status_probe_holds_the_lock_for_its_whole_body():
 
 
 def test_hold_lock_releases_on_error():
-    from nkfilm import session
+    from perf4000 import session
 
     def body(session, os):
         try:
@@ -955,7 +955,7 @@ def test_gui_probe_skips_while_the_scanner_is_busy():
     # _probe_media must not even start its api.status() call while a scan
     # (any process) holds the scanner lock
     import contextlib, io
-    from nkfilm import gui
+    from perf4000 import gui
 
     def body(session, os):
         import fcntl
@@ -986,7 +986,7 @@ def test_hdr_fuse_linear_passes_are_identity_per_channel():
     the red weight (w[..., 0]) and divide all three channels by it, which is a
     tone-dependent colour cast on any frame whose channels differ.
     """
-    from nkfilm import hdr
+    from perf4000 import hdr
 
     rng = np.random.default_rng(0)
     img = rng.integers(4000, 30000, size=(32, 32, 3)).astype(np.uint16)
@@ -1001,7 +1001,7 @@ def test_hdr_fuse_linear_passes_are_identity_per_channel():
 def test_roc_approx_is_identity_at_zero_and_monotone_above():
     """APPROXIMATE ROC (nkfilm/roc.py): level 0 changes nothing, level > 0
     builds monotone tables and pulls the channel medians towards the median."""
-    from nkfilm import roc
+    from perf4000 import roc
 
     rng = np.random.default_rng(1)
     img = rng.integers(6000, 40000, size=(64, 64, 3)).astype(np.uint16)
@@ -1025,7 +1025,7 @@ def test_frames_overlap_postprocessing_with_next_capture():
     import tempfile
     import threading
     import time as _time
-    from nkfilm import cli, fake, session
+    from perf4000 import cli, fake, session
 
     real = session.nkscan
     session.nkscan = fake
@@ -1082,7 +1082,7 @@ def test_frames_overlap_postprocessing_with_next_capture():
 
 
 def test_presets_round_trip_and_file_handling():
-    from nkfilm import presets
+    from perf4000 import presets
     d = Path(tempfile.mkdtemp(prefix="nkfilm-presets-"))
     p = d / "nkfilm" / "presets.json"
     # a missing file reads as five empty slots, no crash
@@ -1130,7 +1130,7 @@ def test_presets_round_trip_and_file_handling():
     old = os.environ.get("XDG_CONFIG_HOME")
     os.environ["XDG_CONFIG_HOME"] = str(d / "xdg")
     try:
-        assert presets.config_path() == d / "xdg" / "nkfilm" / "presets.json"
+        assert presets.config_path() == d / "xdg" / "perf4000" / "presets.json"
     finally:
         if old is None:
             os.environ.pop("XDG_CONFIG_HOME", None)
@@ -1149,7 +1149,7 @@ def test_gui_preset_save_load_applies_every_widget():
     os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="nkfilm-xdg-")
     win = None
     try:
-        from nkfilm import gui, presets
+        from perf4000 import gui, presets
         from gi.repository import Gtk
         win = gui.NKFilmWindow()
 
@@ -1268,7 +1268,7 @@ def _xmp_fields(path):
 
 def test_embedded_metadata_tags_and_xmp_tiff_and_dng():
     import tifffile
-    from nkfilm import __version__, outputs
+    from perf4000 import __version__, outputs
     d = Path(tempfile.mkdtemp(prefix="nkfilm-meta-"))
     arr = (np.random.default_rng(1).normal(30000, 3000, (32, 48, 3))).clip(0, 65535).astype(np.uint16)
     meta = _meta_probe()
@@ -1282,7 +1282,7 @@ def test_embedded_metadata_tags_and_xmp_tiff_and_dng():
             pg = t.pages[0]
             assert pg.tags[271].value == "Nikon", (path, pg.tags[271].value)
             assert pg.tags[272].value == "Super Coolscan 4000 ED"
-            assert pg.tags[305].value == f"nkfilm {__version__}", pg.tags[305].value
+            assert pg.tags[305].value == f"Perf4000 {__version__}", pg.tags[305].value
             assert pg.tags[306].value == "2026:12:29 22:01:00", pg.tags[306].value
 
     raw, f = _xmp_fields(tif)
@@ -1315,7 +1315,7 @@ def test_embedded_metadata_tags_and_xmp_tiff_and_dng():
 
 def test_corrupt_or_missing_meta_never_breaks_a_write():
     import tifffile
-    from nkfilm import outputs
+    from perf4000 import outputs
     d = Path(tempfile.mkdtemp(prefix="nkfilm-meta-bad-"))
     arr = np.full((16, 24, 3), 30000, dtype=np.uint16)
     for name, meta in (("none", None), ("str", "garbage"), ("list", [1, 2]),
@@ -1326,7 +1326,7 @@ def test_corrupt_or_missing_meta_never_breaks_a_write():
         with tifffile.TiffFile(p) as t:
             pg = t.pages[0]
             assert pg.tags[271].value == "Nikon"
-            assert pg.tags[305].value.startswith("nkfilm ")
+            assert pg.tags[305].value.startswith("Perf4000 ")
         q = d / f"{name}.dng"
         outputs.save_dng16(q, arr, arr[..., 0], compress="deflate", meta=meta)
         assert q.stat().st_size > 100
@@ -1337,7 +1337,7 @@ def test_writer_progress_record_merges_and_clears():
     # record: neither may erase the other, the writer part clears on idle and a
     # record left behind by a dead process reads as idle.
     import tempfile
-    from nkfilm import progress as prog
+    from perf4000 import progress as prog
     p = os.path.join(tempfile.mkdtemp(), "prog.json")
     prog.write(p, op="scan", frame=2, frames_total=5, phase="scanning",
                frames_done=1, percent=20)
@@ -1379,7 +1379,7 @@ def test_writer_progress_record_merges_and_clears():
 def test_cli_writer_steps_land_in_the_progress_record():
     # _writer_step is what the CLI calls before each post-processing step
     import tempfile
-    from nkfilm import cli, progress as prog
+    from perf4000 import cli, progress as prog
     p = os.path.join(tempfile.mkdtemp(), "prog.json")
     old = prog.DEFAULT_PATH
     prog.DEFAULT_PATH = Path(p)
@@ -1415,7 +1415,7 @@ def test_gui_sensitivity_follows_scanner_and_writer_state():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
-    from nkfilm import gui, progress as prog
+    from perf4000 import gui, progress as prog
     win = gui.NKFilmWindow()
     # the window opens on negpy, which locks some cleanup controls: run the
     # plain busy/idle matrix on a target with no forced controls
@@ -1480,7 +1480,7 @@ def test_gui_window_refuses_to_close_while_saving():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
-    from nkfilm import gui, progress as prog
+    from perf4000 import gui, progress as prog
     win = gui.NKFilmWindow()
     win.busy = False
     assert win._on_delete_event() is False        # idle: the close goes ahead
@@ -1511,7 +1511,7 @@ def test_gui_window_refuses_to_close_while_saving():
 def test_stop_now_callback_returns_false_after_cancel():
     """Stop now: the progress callback returns False once a cancel is asked
     for, True otherwise - that is nkscan's designed mid-pass cancel."""
-    from nkfilm import cli as cli_mod, safety
+    from perf4000 import cli as cli_mod, safety
     old_file = safety.CANCEL_FILE
     old_stop = safety.STOP_FILE
     d = Path(tempfile.mkdtemp())
@@ -1548,7 +1548,7 @@ def test_stop_now_discards_the_frame_and_the_writer_still_saves():
     """A cancelled pass raises ScanCancelled: the frame in the scanner is
     discarded, no error, and the frame already queued is still cleaned, encoded
     and written - the writer is never touched by Stop now."""
-    from nkfilm import cli, fake, safety, session
+    from perf4000 import cli, fake, safety, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -1589,7 +1589,7 @@ def test_stop_now_discards_the_frame_and_the_writer_still_saves():
 def test_stop_now_during_discovery_is_a_normal_cancel():
     """Cancel during preview's discovery: ScanCancelled is a normal user
     cancel - exit 0, no traceback."""
-    from nkfilm import cli, fake, safety, session
+    from perf4000 import cli, fake, safety, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -1619,7 +1619,7 @@ def test_gui_keeps_previous_frame_on_screen_during_scan():
         print("   (skipped: no display and no Xvfb)")
         return
     import tifffile
-    from nkfilm import gui, progress as prog
+    from perf4000 import gui, progress as prog
     tmp = Path(tempfile.mkdtemp(prefix="nkprev_"))
     old = prog.DEFAULT_PATH
     prog.DEFAULT_PATH = tmp / "progress.json"
@@ -1723,7 +1723,7 @@ def test_last_record_part_survives_scan_progress_and_never_flickers():
     scan puts the landed path there, and the GUI reads it."""
     import tempfile
     import threading
-    from nkfilm import cli, fake, progress as prog, session
+    from perf4000 import cli, fake, progress as prog, session
     tmp = Path(tempfile.mkdtemp(prefix="nklast_"))
     p = tmp / "prog.json"
     try:
@@ -1864,7 +1864,7 @@ def test_gui_shows_the_landed_frame_again_when_rescanning_to_the_same_path():
         print("   (skipped: no display and no Xvfb)")
         return
     import tifffile
-    from nkfilm import gui, progress as prog
+    from perf4000 import gui, progress as prog
     tmp = Path(tempfile.mkdtemp(prefix="nksame_"))
     old = prog.DEFAULT_PATH
     prog.DEFAULT_PATH = tmp / "progress.json"
@@ -1931,7 +1931,7 @@ def test_media_error_in_preview_ends_the_progress_record():
     """A MediaError during preview (a nonstandard film) must not leave
     phase='discover' behind: the GUI runs the CLI in this very process, so the
     record carries a live pid and would read as a running scan for ever."""
-    from nkfilm import api, fake, progress as prog, session
+    from perf4000 import api, fake, progress as prog, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -1964,7 +1964,7 @@ def test_gui_idle_after_media_error_with_eject_and_recover_live():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
-    from nkfilm import api, cli, fake, gui, progress as prog, session
+    from perf4000 import api, cli, fake, gui, progress as prog, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -2006,7 +2006,7 @@ def test_gui_idle_after_media_error_with_eject_and_recover_live():
         tip = win.btn_recover.get_tooltip_text() or ""
         assert "Eject the film and take it back in" in tip, tip
         # the sentence reaches the log file too
-        from nkfilm import logfile
+        from perf4000 import logfile
         assert "nonstandard film" in logfile.read()
     finally:
         fake.Session.discover_frames = real_disc
@@ -2020,7 +2020,7 @@ def test_gui_idle_after_media_error_with_eject_and_recover_live():
 def test_recover_ejects_then_loads_and_stages():
     """Recover: eject, load() to take the film back in, stage(); prints
     media_loaded; the fake records the calls in that order."""
-    from nkfilm import api, cli, fake, session
+    from perf4000 import api, cli, fake, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -2062,7 +2062,7 @@ def test_logfile_appends_timestamps_rotates_and_prunes():
     """The log file: timestamp + pid prefix, capped at 512 KB with one .1
     backup, and anything older than 7 days removed."""
     import time as _time
-    from nkfilm import logfile
+    from perf4000 import logfile
     d = Path(tempfile.mkdtemp(prefix="nklog_"))
     p = d / "nkfilm.log"
     try:
@@ -2097,7 +2097,7 @@ def test_cli_media_error_prints_hint_and_returns_2():
     """From the terminal the same MediaError is one sentence and a hint, rc 2."""
     import io
     from contextlib import redirect_stderr
-    from nkfilm import cli, fake, session
+    from perf4000 import cli, fake, session
     real = session.nkscan
     session.nkscan = fake
     fake.reset()
@@ -2128,7 +2128,7 @@ def test_gui_target_rules_lock_the_cleanup_controls():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
-    from nkfilm import gui
+    from perf4000 import gui
     win = gui.NKFilmWindow()
     try:
         win.busy = False
@@ -2204,7 +2204,7 @@ def test_gui_preset_carries_ir_and_negpy_forces_cleaning_off():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
-    from nkfilm import gui, presets
+    from perf4000 import gui, presets
     win = gui.NKFilmWindow()
     try:
         win.busy = False
@@ -2265,7 +2265,7 @@ def test_gui_preset_carries_ir_and_negpy_forces_cleaning_off():
 def test_api_scan_ir_flag_only_when_asked():
     """api.scan(ir=False) -> --no-ir; ir=True -> --ir; ir=None (default) -> neither,
     so the CLI's own rule decides."""
-    from nkfilm import api
+    from perf4000 import api
     seen = []
     real = api.run_cli
 
@@ -2289,7 +2289,7 @@ def test_api_scan_ir_flag_only_when_asked():
 def test_roll_append_instead_of_overwrite_when_strip_is_on_disk():
     """A strip already on disk appends as a new strip instead of refusing."""
     from types import SimpleNamespace
-    from nkfilm import cli, rolls
+    from perf4000 import cli, rolls
     root = Path(tempfile.mkdtemp(prefix="nkfilm-roll-"))
     roll = "r1"
     man = rolls.new_manifest(roll, film="negative", fmt="135")
@@ -2317,7 +2317,7 @@ def test_rollhist_records_and_lists_names_newest_first():
     """The roll history database: record() upserts, recent() is newest first,
     the path honours NKFILM_ROLLS_DB, and a corrupt or missing DB is empty."""
     import time as _time
-    from nkfilm import rollhist
+    from perf4000 import rollhist
     d = Path(tempfile.mkdtemp(prefix="nkrolls_"))
     db = d / "rolls.db"
     try:
@@ -2344,25 +2344,25 @@ def test_rollhist_records_and_lists_names_newest_first():
         assert db.parent == d
         # NKFILM_ROLLS_DB picks the path outright
         env_db = d / "env" / "rolls.db"
-        old = os.environ.get("NKFILM_ROLLS_DB")
-        os.environ["NKFILM_ROLLS_DB"] = str(env_db)
+        old = os.environ.get("PERF4000_ROLLS_DB")
+        os.environ["PERF4000_ROLLS_DB"] = str(env_db)
         try:
             assert rollhist.db_path() == env_db
             assert rollhist.record("envroll") is True
             assert rollhist.recent() == ["envroll"]
         finally:
             if old is None:
-                os.environ.pop("NKFILM_ROLLS_DB", None)
+                os.environ.pop("PERF4000_ROLLS_DB", None)
             else:
-                os.environ["NKFILM_ROLLS_DB"] = old
+                os.environ["PERF4000_ROLLS_DB"] = old
         # XDG_CONFIG_HOME otherwise
-        old = os.environ.get("NKFILM_ROLLS_DB")
-        os.environ.pop("NKFILM_ROLLS_DB", None)
+        old = os.environ.get("PERF4000_ROLLS_DB")
+        os.environ.pop("PERF4000_ROLLS_DB", None)
         try:
             assert rollhist.db_path().name == "rolls.db"
         finally:
             if old is not None:
-                os.environ["NKFILM_ROLLS_DB"] = old
+                os.environ["PERF4000_ROLLS_DB"] = old
         # a corrupt database reads as empty and record() swallows the failure
         bad = d / "bad.db"
         bad.write_bytes(b"this is not a sqlite database at all" * 20)
@@ -2375,12 +2375,12 @@ def test_rollhist_records_and_lists_names_newest_first():
 def test_cli_scan_records_the_roll_name_in_the_history():
     """cmd_scan remembers the roll name in rollhist when a roll is used."""
     import tempfile
-    from nkfilm import cli, fake, progress as prog, rollhist, session
+    from perf4000 import cli, fake, progress as prog, rollhist, session
     tmp = Path(tempfile.mkdtemp(prefix="nkhist_"))
     db = tmp / "rolls.db"
-    old_db = os.environ.get("NKFILM_ROLLS_DB")
+    old_db = os.environ.get("PERF4000_ROLLS_DB")
     old_prog = prog.DEFAULT_PATH
-    os.environ["NKFILM_ROLLS_DB"] = str(db)
+    os.environ["PERF4000_ROLLS_DB"] = str(db)
     prog.DEFAULT_PATH = tmp / "prog.json"
     real = session.nkscan
     session.nkscan = fake
@@ -2398,9 +2398,9 @@ def test_cli_scan_records_the_roll_name_in_the_history():
         session.nkscan = real
         prog.DEFAULT_PATH = old_prog
         if old_db is None:
-            os.environ.pop("NKFILM_ROLLS_DB", None)
+            os.environ.pop("PERF4000_ROLLS_DB", None)
         else:
-            os.environ["NKFILM_ROLLS_DB"] = old_db
+            os.environ["PERF4000_ROLLS_DB"] = old_db
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -2410,11 +2410,11 @@ def test_gui_roll_completion_reads_the_roll_history():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
-    from nkfilm import gui, rollhist
+    from perf4000 import gui, rollhist
     tmp = Path(tempfile.mkdtemp(prefix="nkcomp_"))
     db = tmp / "rolls.db"
-    old_db = os.environ.get("NKFILM_ROLLS_DB")
-    os.environ["NKFILM_ROLLS_DB"] = str(db)
+    old_db = os.environ.get("PERF4000_ROLLS_DB")
+    os.environ["PERF4000_ROLLS_DB"] = str(db)
     win = None
     try:
         rollhist.record("zulu-roll")
@@ -2436,9 +2436,9 @@ def test_gui_roll_completion_reads_the_roll_history():
         if win is not None:
             win.destroy()
         if old_db is None:
-            os.environ.pop("NKFILM_ROLLS_DB", None)
+            os.environ.pop("PERF4000_ROLLS_DB", None)
         else:
-            os.environ["NKFILM_ROLLS_DB"] = old_db
+            os.environ["PERF4000_ROLLS_DB"] = old_db
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -2448,14 +2448,14 @@ def test_scan_root_persists_and_is_passed_to_scan():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
-    from nkfilm import appconfig, gui
+    from perf4000 import appconfig, gui
     tmp = Path(tempfile.mkdtemp(prefix="nkroot_"))
     old_xdg = os.environ.get("XDG_CONFIG_HOME")
     os.environ["XDG_CONFIG_HOME"] = str(tmp)
     win = None
     try:
         # the default is ~/Pictures, and the config file sits beside presets.json
-        assert appconfig.config_path() == tmp / "nkfilm" / "config.json"
+        assert appconfig.config_path() == tmp / "perf4000" / "config.json"
         assert appconfig.load()["scan_root"] == str(Path.home() / "Pictures")
         target = tmp / "Photographs" / "2025"
         target.mkdir(parents=True)
@@ -2466,7 +2466,7 @@ def test_scan_root_persists_and_is_passed_to_scan():
         # choosing a folder persists it and updates the tooltip with the full path
         win.scan_root_btn.set_current_folder(str(target))
         win._on_scan_root_changed(win.scan_root_btn)
-        saved = json.loads((tmp / "nkfilm" / "config.json").read_text())
+        saved = json.loads((tmp / "perf4000" / "config.json").read_text())
         assert saved["scan_root"] == str(target), saved
         assert win._scan_root() == target
         assert str(target) in (win.scan_root_btn.get_tooltip_text() or "")
@@ -2501,7 +2501,7 @@ def test_scan_root_persists_and_is_passed_to_scan():
             win.on_scan()
             assert seen, "on_scan did not call the worker"
             fn, args, kw = seen[0]
-            import nkfilm.api as _api
+            import perf4000.api as _api
             assert fn is _api.scan, fn
             assert args[4] == str(target), args[4]
             # ... and to full auto too
@@ -2536,7 +2536,7 @@ def test_app_icon_name_is_perf4000_and_tooltips_are_opaque_square():
     drops subpixel antialiasing and the text looks fuzzy)."""
     import inspect
     import re
-    from nkfilm import gui
+    from perf4000 import gui
     src = inspect.getsource(gui.main)
     assert 'set_default_icon_name("perf4000")' in src, src
     assert 'set_default_icon_name("nkfilm")' not in src
@@ -2558,7 +2558,7 @@ def test_app_icon_name_is_perf4000_and_tooltips_are_opaque_square():
 
 
 def test_recent_rolls_lists_manifests_newest_first():
-    from nkfilm import rolls
+    from perf4000 import rolls
     root = Path(tempfile.mkdtemp(prefix="nkfilm-rolls-"))
     for name in ("alpha", "beta"):
         (root / name).mkdir(parents=True)
@@ -2571,7 +2571,7 @@ def test_gui_zoom_takes_quarter_steps_up_to_five():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
-    from nkfilm import gui
+    from perf4000 import gui
     win = gui.NKFilmWindow()
     try:
         win._zoom_by(+1)
@@ -2590,7 +2590,7 @@ def test_gui_zoom_takes_quarter_steps_up_to_five():
 def test_activity_line_words_from_progress_record():
     """The header activity line: plain words for each writer step, the scan
     line otherwise, the writer winning when both exist, hidden with no record."""
-    from nkfilm import progress as prog
+    from perf4000 import progress as prog
     assert prog.describe_activity(None) == ""
     assert prog.describe_activity({}) == ""
     # writer steps
@@ -2621,7 +2621,7 @@ def test_activity_line_words_from_progress_record():
 def test_activity_label_hidden_without_a_record_and_notify_argv():
     """The header label is hidden when nothing runs; the notify-send line uses
     the real frame count and is skipped when nothing was saved."""
-    from nkfilm import gui
+    from perf4000 import gui
     assert gui.notify_argv(0) is None
     assert gui.notify_argv(6) == ["notify-send", "Perf4000", "Strip complete - 6 frames saved"]
     assert gui.notify_argv(1) == ["notify-send", "Perf4000", "Strip complete - 1 frame saved"]
@@ -2666,7 +2666,7 @@ def test_activity_label_hidden_without_a_record_and_notify_argv():
 def test_tooltip_sentences_and_empty_state_hint():
     """The two new tooltip sentences are present, the wrong nlp claim is gone,
     and the empty-state hint has its helper."""
-    from nkfilm import gui
+    from perf4000 import gui
     strip = gui.PLAIN_TIPS["Strip (0 auto)"]
     assert "already on disk puts the new frames after the existing ones" in strip, strip
     target = gui.PLAIN_TIPS["Target"]
@@ -2677,7 +2677,7 @@ def test_tooltip_sentences_and_empty_state_hint():
 
 def test_frame_summary_and_sidecar_attach():
     """frame_summary reads ice/gem/roc; the file and dir helpers find sidecars."""
-    from nkfilm import gui
+    from perf4000 import gui
     s = gui.frame_summary({"ice": {"masked_fraction": 0.007}, "gem": {"level": 1},
                            "roc": None})
     assert s == "cleaned 0.7 % - GEM 1 - ROC off", s
@@ -2708,7 +2708,7 @@ def test_apply_all_suggestions_and_its_sensitivity():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
-    from nkfilm import gui
+    from perf4000 import gui
     tmp = Path(tempfile.mkdtemp(prefix="nkapply_"))
     win = None
     try:
@@ -2750,7 +2750,7 @@ def test_apply_all_suggestions_and_its_sensitivity():
 def test_last_session_save_restore_prompt_with_stub_dialog():
     """The last-session store round-trips; the prompt text names it; a stubbed
     Restore applies it, Start fresh leaves the widgets alone."""
-    from nkfilm import appconfig
+    from perf4000 import appconfig
     tmp = Path(tempfile.mkdtemp(prefix="nklast_"))
     old_xdg = os.environ.get("XDG_CONFIG_HOME")
     os.environ["XDG_CONFIG_HOME"] = str(tmp)
@@ -2769,7 +2769,7 @@ def test_last_session_save_restore_prompt_with_stub_dialog():
         if not os.environ.get("DISPLAY"):
             print("   (dialog half skipped: no display and no Xvfb)")
             return
-        from nkfilm import gui
+        from perf4000 import gui
         assert gui.NKFilmWindow.last_session_text(s) == "roll roll07, target nlp, 1333 dpi"
         win = gui.NKFilmWindow()
 
@@ -2814,7 +2814,7 @@ def test_last_session_save_restore_prompt_with_stub_dialog():
             assert appconfig.load()["scan_root"] == str(tmp / "pics")
             # ... and with nothing saved there is no dialog at all
             gui.Gtk.MessageDialog = lambda *a, **k: (_ for _ in ()).throw(AssertionError("dialog shown"))
-            (tmp / "nkfilm" / "config.json").write_text(json.dumps({"scan_root": str(tmp)}))
+            (tmp / "perf4000" / "config.json").write_text(json.dumps({"scan_root": str(tmp)}))
             assert win._restore_last_session_prompt() is False
         finally:
             gui.Gtk.MessageDialog = real_dialog
@@ -2825,6 +2825,71 @@ def test_last_session_save_restore_prompt_with_stub_dialog():
             os.environ.pop("XDG_CONFIG_HOME", None)
         else:
             os.environ["XDG_CONFIG_HOME"] = old_xdg
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_nkfilm_shim_aliases_perf4000_and_env_fallbacks():
+    """import nkfilm still works and yields the very same perf4000 modules; the
+    old NKFILM_* env vars still work; config dir migrates from nkfilm."""
+    import importlib
+    import nkfilm
+    import nkfilm.cli as shim_cli
+    import perf4000
+    import perf4000.cli as real_cli
+    assert nkfilm is perf4000
+    assert shim_cli is real_cli
+    from perf4000 import env as _env
+    old = os.environ.pop("PERF4000_ZZTEST", None)
+    os.environ["NKFILM_ZZTEST"] = "legacy"
+    try:
+        assert _env.get("ZZTEST") == "legacy"
+        os.environ["PERF4000_ZZTEST"] = "new"
+        assert _env.get("ZZTEST") == "new"
+    finally:
+        os.environ.pop("NKFILM_ZZTEST", None)
+        os.environ.pop("PERF4000_ZZTEST", None)
+        if old is not None:
+            os.environ["PERF4000_ZZTEST"] = old
+    # config dir migration: an old ~/.config/nkfilm is moved to perf4000
+    tmp = Path(tempfile.mkdtemp(prefix="nkmigr_"))
+    old_xdg = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = str(tmp)
+    try:
+        (tmp / "nkfilm").mkdir()
+        (tmp / "nkfilm" / "presets.json").write_text("{}")
+        assert _env.config_dir() == tmp / "perf4000"
+        assert (tmp / "perf4000" / "presets.json").exists()
+        assert not (tmp / "nkfilm").exists()
+    finally:
+        if old_xdg is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = old_xdg
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_progress_legacy_path_is_read_when_new_file_absent():
+    """The pre-rename /tmp/nkfilm-progress.json is still read when the new
+    record does not exist (and never written)."""
+    from perf4000 import progress as prog
+    tmp = Path(tempfile.mkdtemp(prefix="nklegacy_"))
+    try:
+        real_default, real_legacy = prog.DEFAULT_PATH, prog.LEGACY_PATH
+        prog.DEFAULT_PATH = tmp / "perf4000-progress.json"
+        prog.LEGACY_PATH = tmp / "nkfilm-progress.json"
+        try:
+            prog.write(op="scan", phase="scan", frame=2, frames_total=6)
+            assert prog.DEFAULT_PATH.exists()
+            prog.DEFAULT_PATH.unlink()
+            prog.LEGACY_PATH.write_text(json.dumps(
+                {"op": "scan", "phase": "scan", "frame": 2, "frames_total": 6,
+                 "pid": os.getpid()}))
+            p = prog.read()
+            assert p and p["frame"] == 2, p
+            assert not prog.DEFAULT_PATH.exists()   # a read creates nothing
+        finally:
+            prog.DEFAULT_PATH, prog.LEGACY_PATH = real_default, real_legacy
+    finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 

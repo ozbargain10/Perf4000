@@ -724,7 +724,7 @@ def reduce_rgb(rgb: np.ndarray, level: float = 2.0,
             lut_entry = (lut, vmax)
         return c, d, lut_entry, curve, measure_noise_psd(d, ref)
 
-    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="nkfilm-gem") as pool:
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="perf4000-gem") as pool:
         measured = sorted(pool.map(_measure_channel, range(3)), key=lambda t: t[0])
     for c, d, lut_entry, curve, psd in measured:
         luts.append(lut_entry)

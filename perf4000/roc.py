@@ -1,4 +1,4 @@
-"""APPROXIMATE Digital ROC for nkfilm - portable, no Nikon statistics reference.
+"""APPROXIMATE Digital ROC for perf4000 - portable, no Nikon statistics reference.
 
 Nikon Scan's real ROC stage is not portable: its level LUT is built from a
 "normalize statistics" image that Nikon Scan's own host produces inside

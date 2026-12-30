@@ -3,7 +3,7 @@
 One window, the strip on screen: Preview discovers the frames and draws the
 six rectangles over the thumbnail; each frame has an offset you can nudge in
 millimetres; Scan runs the strip into a roll; Eject hands the strip back.
-All work goes through nkfilm.api - the same functions the CLI uses - so the
+All work goes through perf4000.api - the same functions the CLI uses - so the
 scanner stays under one owner.
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ except (ValueError, ImportError) as exc:  # pragma: no cover
 
 from . import api, measure, outputs, presets
 
-APP_ID = "au.homelab.nkfilm"
+APP_ID = "au.homelab.perf4000"
 
 # Stop now: the red destructive-action colour toned down ~50% toward white, so
 # the one button that drops the frame in the scanner reads as "stop", not as an
@@ -2170,7 +2170,7 @@ values leave the control as it is."""
         if self.plan_path:
             out = Path(self.plan_path).parent
         else:
-            out = Path(tempfile.gettempdir()) / "nkfilm_preview"
+            out = Path(tempfile.gettempdir()) / "perf4000_preview"
         out.mkdir(parents=True, exist_ok=True)
         return out
 
@@ -2589,7 +2589,7 @@ values leave the control as it is."""
     def _refresh_roll_names(self):
         """Fill the Roll completion from the roll history database (newest first).
 
-        The names come from ~/.config/nkfilm/rolls.db, not from the folders on
+        The names come from ~/.config/perf4000/rolls.db, not from the folders on
         disk, so a roll saved anywhere is still one pick away.
         """
         try:
@@ -2893,7 +2893,7 @@ values leave the control as it is."""
         completion popup can close itself (as 'ok') when one happens."""
         parts = []
         root = self._scan_root()
-        paths = [Path("/tmp/nkfilm-progress.json"),
+        paths = [Path("/tmp/perf4000-progress.json"),
                  root / "scan_report.json"]
         if self.plan_path:
             paths += [Path(self.plan_path), Path(self.plan_path).parent]
@@ -2934,7 +2934,7 @@ def main(argv=None):
     rest = [argv[0]]
     for a in argv[1:]:
         if a in ("-h", "--help"):
-            print("usage: nkfilm-gui [plan.json]")
+            print("usage: perf4000-gui [plan.json]")
             return 0
         if plan_path is None and not a.startswith("-"):
             plan_path = a

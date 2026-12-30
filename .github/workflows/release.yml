@@ -2,7 +2,7 @@ name: release
 
 # Every tag v<version> builds the Debian package on Debian 13 (Trixie) and
 # attaches it to a GitHub Release for that tag.  The package is built for the
-# Nikon LS-4000 ED over FireWire (the only scanner nkfilm drives).
+# Nikon LS-4000 ED over FireWire (the only scanner Perf4000 drives).
 on:
   push:
     tags:
@@ -34,13 +34,13 @@ jobs:
       - name: create the release and attach the .deb
         uses: softprops/action-gh-release@v2
         with:
-          files: build/nkfilm_*_amd64.deb
+          files: build/perf4000_*_amd64.deb
           body: |
-            Debian package: `nkfilm_<version>_amd64.deb`
+            Debian package: `perf4000_<version>_amd64.deb`
 
             - built on **Debian 13 (Trixie)**, amd64
-            - for the **Nikon LS-4000 ED over FireWire** (the only scanner nkfilm drives)
-            - install: `sudo apt install ./nkfilm_*_amd64.deb`
+            - for the **Nikon LS-4000 ED over FireWire** (the only scanner Perf4000 drives)
+            - install: `sudo apt install ./perf4000_*_amd64.deb`
             - the package bundles the nkscan extension and imagecodecs, so the CLI and
               GUI run on the system Python without the venv
             - needs `python3 >= 3.13`, `python3-gi`, `gir1.2-gtk-3.0`, `python3-numpy`,

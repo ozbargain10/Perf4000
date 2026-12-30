@@ -62,9 +62,9 @@ MODEL_FALLBACK = "Super Coolscan 4000 ED"
 
 
 def _software_version() -> str:
-    """'nkfilm 0.3.x' from the package itself, never the writer library."""
-    import nkfilm
-    return f"nkfilm {getattr(nkfilm, '__version__', '')}".strip()
+    """'Perf4000 0.4.x' from the package itself, never the writer library."""
+    import perf4000
+    return f"Perf4000 {getattr(perf4000, '__version__', '')}".strip()
 
 
 def _scanner_model(meta) -> str:
@@ -206,7 +206,7 @@ def _compression_kwargs(kwargs, compress):
             import imagecodecs  # noqa: F401
         except ImportError as exc:
             raise RuntimeError(
-                "jxl compression needs imagecodecs in this python; run nkfilm from "
+                "jxl compression needs imagecodecs in this python; run perf4000 from "
                 "its venv") from exc
         kwargs["compression"] = codec
         kwargs["compressionargs"] = {"effort": JXL_EFFORT}
@@ -372,7 +372,7 @@ DNG_LINEAR_RAW = 34892          # PhotometricInterpretation
 DNG_TAGS = [
     (50706, "B", 4, (1, 4, 0, 0), False),      # DNGVersion 1.4
     (50707, "B", 4, (1, 1, 0, 0), False),      # DNGBackwardVersion
-    (50708, "s", None, "nkfilm film scan", False),   # UniqueCameraModel
+    (50708, "s", None, "Perf4000 film scan", False),   # UniqueCameraModel
 ]
 
 

@@ -1,6 +1,6 @@
-"""Small application settings for the nkfilm GTK app (Perf4000).
+"""Small application settings for the Perf4000 GTK app.
 
-One JSON object in ``~/.config/nkfilm/config.json``, in the same folder as
+One JSON object in ``~/.config/perf4000/config.json``, in the same folder as
 presets.json (honouring ``XDG_CONFIG_HOME``).  Today it holds one key:
 
     scan_root - where the GUI reads and writes rolls (default ~/Pictures)
@@ -25,9 +25,9 @@ DEFAULTS = {
 
 
 def config_path() -> Path:
-    """Where the app settings live: $XDG_CONFIG_HOME/nkfilm/config.json."""
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "nkfilm" / "config.json"
+    """Where the app settings live: $XDG_CONFIG_HOME/perf4000/config.json."""
+    from . import env as _env
+    return _env.config_dir() / "config.json"
 
 
 def load(path=None) -> dict:

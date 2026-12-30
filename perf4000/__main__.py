@@ -1,4 +1,4 @@
-"""python -m nkfilm ..."""
+"""python -m perf4000 ..."""
 import sys
 
 from .cli import main

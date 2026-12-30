@@ -1,24 +1,24 @@
-status: live – the Nikon LS-4000 scanner app (nkfilm-gui) and vuescan_frame_align.py.
+status: live – the Nikon LS-4000 scanner app (perf4000-gui, formerly nkfilm-gui) and vuescan_frame_align.py.
 
 # Perf4000
 
 <img src="docs/logo.svg" width="96" alt="Perf4000">
 
-*(formerly nkfilm; the repo is now `ozbargain10/Perf4000` — the Python package is still `nkfilm` and will be renamed in a later step)*
+*(formerly nkfilm — as of 0.4.3 the package, commands, config folder and deb are all `perf4000`; the old `nkfilm` command and `import nkfilm` still work as aliases)*
 
 Drive a Nikon Coolscan LS-4000 ED over FireWire, find the frames on a strip, scan them to
 16-bit TIFF (or DNG), and hand the frames to a negative converter (NegPy, Negative Lab Pro).
 
 ![Perf4000 GUI](docs/screenshot.png)
 
-*The desktop app on a simulated strip (`NKFILM_FAKE=1`): preview with the six frames found,
+*The desktop app on a simulated strip (`PERF4000_FAKE=1`): preview with the six frames found,
 frame offsets, log, and the settings column.*
 
 Two front ends over one engine:
 
-- `python -m nkfilm <command>` – the CLI (all commands below).
-- `python -m nkfilm gui` or `./filmgui` – the GTK 3 desktop app (same engine through
-  `nkfilm.api`).
+- `python -m perf4000 <command>` – the CLI (all commands below).
+- `python -m perf4000 gui` or `./filmgui` – the GTK 3 desktop app (same engine through
+  `perf4000.api`).
 - `./filmcli.py <command>` – alias for the CLI.
 - `./bin/nkscan` – the nkscan 0.24.1 static CLI, for ad-hoc protocol checks; the venv's
   Python `nkscan` library is the same version.
@@ -34,29 +34,29 @@ Everything runs from this folder against its venv (Python 3.13, `nkscan`, `tifff
 
 ```sh
 cd ~/AIWorkspace/PROJECTS/Coolscan/nkscan-film
-./venv/bin/python -m nkfilm status
-./filmgui                       # or: ./venv/bin/python -m nkfilm gui
+./venv/bin/python -m perf4000 status
+./filmgui                       # or: ./venv/bin/python -m perf4000 gui
 ```
 
-Releases carry the built package as `nkfilm_<ver>_amd64.deb` (built on **Debian 13
+Releases carry the built package as `perf4000_<ver>_amd64.deb` (built on **Debian 13
 Trixie**, amd64; written for the **LS-4000 over FireWire**): `sudo apt install
-./nkfilm_<ver>_amd64.deb`. The package bundles the nkscan extension for the system
+./perf4000_<ver>_amd64.deb`. The package bundles the nkscan extension for the system
 python, so the CLI and GUI run without the venv.
 
-Debian package (CLI + GUI; bundles the nkscan extension and imagecodecs into `/usr/lib/nkfilm`, so the system python can write zstd and jxl TIFFs):
+Debian package (CLI + GUI; bundles the nkscan extension and imagecodecs into `/usr/lib/perf4000`, so the system python can write zstd and jxl TIFFs):
 
 ```sh
-scripts/make_deb.sh             # build -> build/nkfilm_<ver>_amd64.deb
+scripts/make_deb.sh             # build -> build/perf4000_<ver>_amd64.deb
 scripts/make_deb.sh --install   # build and install with apt
 ```
 
 Only one process can own the scanner at a time. A cross-process lock
-(`/tmp/nkfilm-scanner.lock`, `NKFILM_LOCK_FILE` to move it) makes a second command wait
+(`/tmp/perf4000-scanner.lock`, `PERF4000_LOCK_FILE` to move it) makes a second command wait
 up to 5 s and then fail cleanly instead of fighting over the unit.
 
 ## The normal workflow
 
-The GTK app (`perf4000-gui` from 0.4.3 on; the `nkfilm-gui` name still works) follows the
+The GTK app (`perf4000-gui`; the `nkfilm-gui` name still works) follows the
 same steps with buttons: Status, Preview strip, Measure (or Full auto), then Scan strip.
 A plain-English **activity line** in the header says what is happening (`scanning frame 4 of 6`,
 `saving frame 3 of 6 - cleaning dust`); a finished strip sends a desktop notification when the
@@ -69,29 +69,30 @@ scan folder are kept in `config.json` under `last_session`).
 
 ```sh
 # 1. What is on the scanner? (device, dpi range, frames, loaded)
-./venv/bin/python -m nkfilm status
+./venv/bin/python -m perf4000 status
 
 # 2. Preview: find the frames on the loaded strip, write plan.json + a thumbnail
-./venv/bin/python -m nkfilm preview --out ~/Pictures/roll01/plan --thumbnail
+./venv/bin/python -m perf4000 preview --out ~/Pictures/roll01/plan --thumbnail
 
 # 3. Measure: a 250 dpi pass over each frame for real margins and suggest_mm
-./venv/bin/python -m nkfilm measure --plan ~/Pictures/roll01/plan/plan.json
+./venv/bin/python -m perf4000 measure --plan ~/Pictures/roll01/plan/plan.json
 
 # 4. Scan: frames from the plan, 4000 dpi, 16-bit, per-frame offsets, resumable
-./venv/bin/python -m nkfilm scan --plan ~/Pictures/roll01/plan/plan.json \
+./venv/bin/python -m perf4000 scan --plan ~/Pictures/roll01/plan/plan.json \
     --roll roll01 --strip 1 --target negpy --compress jxl
 
 # 5. Check margins on a finished TIFF
-./venv/bin/python -m nkfilm check ~/Pictures/roll01/roll01_s1_f01.tif
+./venv/bin/python -m perf4000 check ~/Pictures/roll01/roll01_s1_f01.tif
 
 # Or all of preview/measure/scan/eject in one go:
-./venv/bin/python -m nkfilm scan --help           # see scan --auto below
-./venv/bin/python -m nkfilm auto --plan ~/Pictures/roll01/plan.json --roll roll01 --strip 1
+./venv/bin/python -m perf4000 scan --help           # see scan --auto below
+./venv/bin/python -m perf4000 auto --plan ~/Pictures/roll01/plan.json --roll roll01 --strip 1
 ```
 
-`nkfilm progress [--json]` prints what a running preview / measure / scan is doing
+`perf4000 progress [--json]` prints what a running preview / measure / scan is doing
 (phase, frame, percent, bytes) – the same data the GUI progress bar reads. The record
-lives at `/tmp/nkfilm-progress.json` (`NKFILM_PROGRESS` overrides it); only an nkfilm
+lives at `/tmp/perf4000-progress.json` (`PERF4000_PROGRESS`, or the old `NKFILM_PROGRESS`; the old
+`/tmp/nkfilm-progress.json` is still read when the new file is absent); only a Perf4000
 process may drive the window, and the test suite points the variable at a private
 temp file so a test run can never take over a real scan's progress.
 
@@ -99,11 +100,11 @@ The GUI (`./filmgui`) does the same steps with a strip view: Preview draws the f
 the thumbnail, each frame has an offset spin box in millimetres (or drag a zoomed box),
 mouse wheel zooms the strip picture in 0.25x steps from 1.0x to 5.0x (about the pointer),
 a drag on the background scrolls the zoomed picture, and the Roll field completes from the
-roll history - `~/.config/nkfilm/rolls.db` (sqlite, `NKFILM_ROLLS_DB` overrides it), every
+roll history - `~/.config/perf4000/rolls.db` (sqlite, `PERF4000_ROLLS_DB` overrides it), every
 roll name a scan or auto run used, newest first - so a roll saved anywhere is one pick
 away; free text is still allowed. The **Scan folder** picker in the same column sets where
 the window reads and writes rolls (default `~/Pictures`); the choice is saved as `scan_root`
-in `~/.config/nkfilm/config.json` beside presets.json and used for scan, auto, the roll
+in `~/.config/perf4000/config.json` beside presets.json and used for scan, auto, the roll
 folder, the manifest and the history lookup. The command line keeps its own `--root`
 default. A strip whose
 files are already on disk is appended after as a new strip instead of stopping with an
@@ -119,8 +120,8 @@ itself; nothing is aborted or killed, the unit is left fine). The frame in the s
 discarded and the run stops; the writer is never touched, so frames already scanned and
 queued still get cleaned, GEMd, ROCd, encoded, measured and saved. Both are greyed out
 when the scanner is idle; `Stop after frame` is live during a capture, `Stop now` during
-any scanner operation. A terminal scan honours the same cancel file `/tmp/nkfilm-cancel`
-(`NKFILM_CANCEL` overrides it); touch it with `now` to stop that scan mid-frame. A second, narrower progress bar sits beside the scan bar
+any scanner operation. A terminal scan honours the same cancel file `/tmp/perf4000-cancel`
+(`PERF4000_CANCEL` overrides it); touch it with `now` to stop that scan mid-frame. A second, narrower progress bar sits beside the scan bar
 and shows only while a frame is being post-processed and saved (dust removal, GEM, ROC,
 the JXL encode, the margin measure, the sha256); it names the step, e.g. `saving frame 3
 of 6 - encode`. The steps report no percentages, so the save bar is a step-weighted
@@ -154,13 +155,13 @@ samples, measure dpi, out dpi, compress, frames, exposure, clip guard, HDR, IR p
 and its strength, nkscan ICE, GEM, ROC, WB, film stock and overwrite. Frame offsets and
 the output folder are deliberately not part of a preset. Click a slot to fill every
 option from it; the chosen slot is shown pressed. They persist in
-`~/.config/nkfilm/presets.json` (`XDG_CONFIG_HOME` is honoured); a missing or corrupt
-file reads as five empty slots. The code is `nkfilm/presets.py`.
+`~/.config/perf4000/presets.json` (`XDG_CONFIG_HOME` is honoured); a missing or corrupt
+file reads as five empty slots. The code is `perf4000/presets.py`.
 
 ### Log file
 
 Every line the window's log pane shows is also appended to
-`~/.local/state/nkfilm/nkfilm.log` (`XDG_STATE_HOME` is honoured), each line
+`~/.local/state/perf4000/perf4000.log` (`XDG_STATE_HOME` is honoured), each line
 prefixed with a local timestamp and the pid; a failed command's output (and a
 MediaError's sentence) goes there too, so an error can be read after the window
 has closed. It rotates at 512 KB keeping one `.1` backup, and log files older
@@ -175,7 +176,7 @@ reported as one plain sentence plus one hint line - eject the film, re-seat it
 then Preview again - exit code 2, with no traceback. The progress record is
 finished as `phase=error` on every failed command, so the window returns to
 idle instead of staying greyed out. **Recover** (button beside Eject, or
-`nkfilm recover`) ejects the film, takes it back in and stages it; it is live
+`perf4000 recover`) ejects the film, takes it back in and stages it; it is live
 whenever the scanner is idle, including right after an error.
 
 ### Cleanup and the IR plane
@@ -276,7 +277,7 @@ All lossless. The choice is per scan and can differ per target.
 - **`jxl` is refused with `--target nlp`** (Negative Lab Pro opens files in Lightroom,
   whose TIFF reader cannot decode tag 52546). The refusal is checked before the scanner
   starts, in the CLI and in the GUI.
-- `rowsperstrip=256` and effort 7 are fixed in `nkfilm/outputs.py` (`JXL_EFFORT`,
+- `rowsperstrip=256` and effort 7 are fixed in `perf4000/outputs.py` (`JXL_EFFORT`,
   `JXL_ROWS_PER_STRIP`).
 
 ### Targets (`--target`)
@@ -292,7 +293,7 @@ with `--roll`, an entry in `<root>/<roll>/<roll>.json`. TIFF targets also embed 
 packet (tag 700) and a description (tag 270).
 
 The files themselves carry the standard make/model/software/date tags - 271 `Nikon`,
-272 the scanner (`Super Coolscan 4000 ED`), 305 `nkfilm <version>`, 306 the local time -
+272 the scanner (`Super Coolscan 4000 ED`), 305 `Perf4000 <version>`, 306 the local time -
 and an XMP packet (tag 700, under 2.5 KB, skipped fields never written) with the scan's
 provenance: film, stock, roll/strip/frame, scanner, dpi, out dpi, target, samples,
 exposure factor, passes, HDR stops, offset, rect x0,y0,x1,y1, rows, cols, clip guard and
@@ -319,7 +320,7 @@ A frame on disk is the only copy until the backup, so the writer is careful abou
   baseline for later checks (cold archives, bit-rot passes) without re-reading the frame.
 - **Stopped-transport smear.** A transport that stalls part way down a frame keeps feeding
   the last scanned line, so the tail of the image is a run of near-identical rows – the
-  margins and `complete` flag do not see that. `nkfilm/qc.py:assess_smear` walks up from the
+  margins and `complete` flag do not see that. `perf4000/qc.py:assess_smear` walks up from the
   last row while consecutive rows match (RMS < 150, correlation > 0.9999, central 90% of
   the row sampled to ~512 columns), and calls it a **smear** when the run is at least
   `0.016 * dpi` rows (64 at 4000 dpi), sits after an abrupt row-change boundary
@@ -346,7 +347,7 @@ scanner; grain is left to the downstream app.
 
 ### The background writer (overlapped save)
 
-`nkfilm/writer.py` – `OutputWriter`, one worker thread with a depth-1 queue. While the
+`perf4000/writer.py` – `OutputWriter`, one worker thread with a depth-1 queue. While the
 scanner captures frame N+1, the previous frame is dust-cleaned, GEM/ROC'd, saved,
 measured, sidecar'd and recorded on the worker thread (`cli._process_and_finish` then
 `_finish_frame`). Order is strict (disk order = scanner order) and the depth-1 queue is
@@ -366,7 +367,7 @@ the output is bit-identical).
 ## Files
 
 ```
-nkfilm/
+perf4000/  (with a tiny nkfilm/ shim that aliases it)
   cli.py        argparse + every command, the scan loop, --compress/--target validation
   api.py        the functions the GUI calls (same code paths as the CLI)
   gui.py        GTK 3 app
@@ -382,10 +383,10 @@ nkfilm/
   qc.py         stopped-transport smear and focus detail checks, SHA-256 digests
   writer.py     OutputWriter: the background save thread
   rolls.py      roll manifests
-  safety.py     stop file (/tmp/nkfilm-stop), service reminders
-  progress.py   live progress for the GUI and `nkfilm progress`
-  logfile.py    the rotating log file (~/.local/state/nkfilm/nkfilm.log)
-  fake.py       a simulated scanner for tests (NKFILM_FAKE=1)
+  safety.py     stop file (/tmp/perf4000-stop), service reminders
+  progress.py   live progress for the GUI and `perf4000 progress`
+  logfile.py    the rotating log file (~/.local/state/perf4000/perf4000.log)
+  fake.py       a simulated scanner for tests (PERF4000_FAKE=1)
 tests/test_core.py   the suite (see Tests)
 vuescan_frame_align.py   VueScan offset helper (no scanner access)
 ```
@@ -394,7 +395,7 @@ vuescan_frame_align.py   VueScan offset helper (no scanner access)
 
 Nikon's Digital ROC was reverse engineered to the last stage (see `../roc-re/`), but
 its tone curve is built from a per-scan statistics image that only Nikon Scan's own
-host can produce, so it cannot be reproduced exactly here. `nkfilm/roc.py` is a
+host can produce, so it cannot be reproduced exactly here. `perf4000/roc.py` is a
 labelled **approximation**: per-channel 4096-bin histogram percentiles (0.2 % /
 50 % / 99.8 %) blended by level 0-10, in the style of the nkcolor project. It
 restores the colour balance of a faded frame; it is not Nikon's curve.
@@ -403,7 +404,7 @@ restores the colour balance of a faded frame; it is not Nikon's curve.
 
 MIT, see `LICENSE`. Not affiliated with Nikon, Applied Science Fiction or Kodak.
 
-- [nkscan](https://github.com/activexray/nkscan) 0.24.1 (MIT OR Apache-2.0) – the Nikon Coolscan driver, installed as a dependency into the venv. 0.24.1 is the PyPI wheel; 0.24.0 added the `Discovery` return shape of `discover_frames()` (`d.frames`), and 0.24.1 is CLI-only fixes (no overwrite after a numbering gap, `--frames 0` errors). The `deband` work landed in 0.23.0: CCD-row banding removal (`Session.scan_frame(..., deband=True)`, `nkscan scan --no-deband`, the nkfilm `--deband/--no-deband` flag, default on), faster batched dust cleaning and 3-6x faster CCD row-step measurement.
+- [nkscan](https://github.com/activexray/nkscan) 0.24.1 (MIT OR Apache-2.0) – the Nikon Coolscan driver, installed as a dependency into the venv. 0.24.1 is the PyPI wheel; 0.24.0 added the `Discovery` return shape of `discover_frames()` (`d.frames`), and 0.24.1 is CLI-only fixes (no overwrite after a numbering gap, `--frames 0` errors). The `deband` work landed in 0.23.0: CCD-row banding removal (`Session.scan_frame(..., deband=True)`, `nkscan scan --no-deband`, the Perf4000 `--deband/--no-deband` flag, default on), faster batched dust cleaning and 3-6x faster CCD row-step measurement.
 - [NegPy](https://github.com/marcinz606/NegPy) (GPL-3.0) – the negative converter the
 `negpy` target is written for. `src/NegPy/` is a local checkout used for reading its
 loader code and testing; it is not part of this repo and is not modified.
@@ -413,10 +414,10 @@ loader code and testing; it is not part of this repo and is not modified.
 
 ```sh
 ./venv/bin/python tests/test_core.py          # 42 tests, no scanner needed
-NKFILM_FAKE=1 ./venv/bin/python -m nkfilm scan ...   # run any command against the simulator
+PERF4000_FAKE=1 ./venv/bin/python -m perf4000 scan ...   # run any command against the simulator
 ```
 
-The simulator (`NKFILM_FAKE=1`) stands in for the LS-4000 and writes real TIFFs, so the
+The simulator (`PERF4000_FAKE=1`) stands in for the LS-4000 and writes real TIFFs, so the
 end-to-end paths (targets, compression, writer, manifest) can be tested with the scanner
 off. `test_core.py` covers margins, offsets, ICE, exposure/HDR, the DNG target, the
 writer's ordering and error propagation, and a full fake scan with `--compress jxl`.

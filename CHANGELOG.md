@@ -14,8 +14,12 @@
 - **Restore last session** prompt at launch (settings, roll and scan folder saved to `config.json`
   under `last_session`; Restore or Start fresh).
 - **Tooltips** expanded for Strip and Target (and the wrong "nlp has no infrared file" claim fixed).
-- The package is now **Perf4000** (`perf4000`, `perf4000-gui`; the `nkfilm` names remain as aliases,
-  see the next section).
+- **Rename finished**: the Python package is `perf4000`, commands `perf4000` / `perf4000-gui`,
+  deb `perf4000_<ver>_amd64.deb` (Conflicts/Replaces nkfilm), `/usr/lib/perf4000`,
+  `perf4000.desktop`, config `~/.config/perf4000` (migrated on first run), log
+  `~/.local/state/perf4000/perf4000.log`, progress `/tmp/perf4000-progress.json` (the old file is
+  still read). `PERF4000_*` env vars, `NKFILM_*` still honoured. A tiny `nkfilm/` shim package
+  aliases `perf4000`, and `nkfilm` / `nkfilm-gui` remain as thin wrapper commands.
 
 ## 0.4.1
 

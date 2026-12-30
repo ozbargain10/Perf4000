@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Backfill the standard TIFF tags + widened XMP into an already-scanned roll.
 
-Rewrites each frame's TIFF / _IR.tif pair with nkfilm's current metadata writer
+Rewrites each frame's TIFF / _IR.tif pair with Perf4000's current metadata writer
 (tags 271 Make, 272 Model, 305 Software, 306 DateTime and the full XMP), keeps
 the pixel data identical, and refreshes the sha256 in the sidecars and the roll
 manifest so the recorded hashes keep matching the files on disk.
@@ -22,8 +22,8 @@ from pathlib import Path
 import numpy as np
 import tifffile
 
-import nkfilm
-from nkfilm import outputs
+import perf4000
+from perf4000 import outputs
 
 
 def load_manifest(out_dir: Path):
@@ -44,7 +44,7 @@ def main() -> int:
     args = ap.parse_args()
     out_dir = Path(args.out_dir)
     man_path, man = load_manifest(out_dir)
-    print(f"nkfilm {nkfilm.__version__}  manifest {man_path.name}  frames {len(man['frames'])}")
+    print(f"Perf4000 {perf4000.__version__}  manifest {man_path.name}  frames {len(man['frames'])}")
 
     changed = 0
     for entry in man["frames"]:
@@ -91,7 +91,7 @@ def main() -> int:
         for name in list(side.get("sha256", {})):
             if name in hashes:
                 side["sha256"][name] = hashes[name]
-        side["metadata_software"] = f"nkfilm {nkfilm.__version__}"
+        side["metadata_software"] = f"Perf4000 {perf4000.__version__}"
         outputs.write_text_atomic(side_path, json.dumps(side, indent=1) + "\n")
         # manifest
         for name in list(entry.get("sha256", {})):

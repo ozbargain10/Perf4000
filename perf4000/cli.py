@@ -1,4 +1,4 @@
-"""nkfilm CLI - drive the Nikon LS-4000 ED from the command line.
+"""perf4000 CLI - drive the Nikon LS-4000 ED from the command line.
 
   status   List scanner, capabilities and whether a holder is loaded.
   preview  Discover the frames on the loaded strip; write plan.json + thumbnail.
@@ -105,7 +105,7 @@ def _writer_job(fn, *a, **kw):
 
 
 def _progress_cb(op, frame, total, done_frames=0):
-    """nkscan progress callback -> nkfilm.progress (bytes/total ~10 times a second).
+    """nkscan progress callback -> perf4000.progress (bytes/total ~10 times a second).
 
     percent is OVERALL across the operation: whole frames already finished plus
     the fraction of this frame's bytes, so it never goes backwards.
@@ -195,7 +195,7 @@ def cmd_status(args):
         with session.hold_lock(wait=0.0):
             return _cmd_status(args)
     except session.ScannerBusy:
-        print("busy: another nkfilm process holds the scanner (a scan or preview is running)")
+        print("busy: another perf4000 process holds the scanner (a scan or preview is running)")
         return 1
 
 
@@ -686,7 +686,7 @@ def _process_and_finish(args, out_dir, stem, idx, arr, ir_arr, result, icc, targ
     roc_level = int(getattr(args, "roc", 0) or 0)
     if roc_level > 0:
         _writer_step("roc", idx, todo_n)
-        # APPROXIMATE Digital ROC (nkfilm/roc.py): histogram percentiles,
+        # APPROXIMATE Digital ROC (perf4000/roc.py): histogram percentiles,
         # NOT Nikon's curve.  Applied after GEM, in the style of Nikon's
         # stage order (grain reduction, then ROC).
         from . import roc as roc_mod
@@ -944,7 +944,7 @@ def cmd_scan(args):
                      and not (e.get("blank") and not args.scan_blank))
         stopped = False
         cancelled = False
-        # one frame encodes while the next is captured; see nkfilm.writer
+        # one frame encodes while the next is captured; see perf4000.writer
         writer = writer_mod.OutputWriter()
         for i, entry in enumerate(frames):
             if safety.stop_requested():
@@ -1375,13 +1375,13 @@ def cmd_progress(args):
 
 def cmd_gui(args):
     from . import gui
-    return gui.main(["nkfilm-gui"] + ([args.plan] if getattr(args, "plan", None) else []))
+    return gui.main(["perf4000-gui"] + ([args.plan] if getattr(args, "plan", None) else []))
 
 
 # ------------------------------------------------------------------ parser
 
 def build_parser():
-    ap = argparse.ArgumentParser(prog="nkfilm", description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="perf4000", description=__doc__.split("\n")[0])
     ap.add_argument("--device", default=None, help="scanner location, default first found")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -1401,7 +1401,7 @@ def build_parser():
     p.add_argument("--blank-std", type=float, default=8.0)
     p.add_argument("--measure", action=argparse.BooleanOptionalAction, default=False,
                    help="also measure real margins with a low-dpi pass (default off: "
-                        "preview and measure are separate steps; use nkfilm measure, "
+                        "preview and measure are separate steps; use perf4000 measure, "
                         "or --measure for the one-shot preview+measure)")
     p.add_argument("--measure-dpi", type=int, default=MEASURE_DPI,
                    help=f"resolution of the measuring pass (default {MEASURE_DPI})")
@@ -1475,7 +1475,7 @@ def build_parser():
     p.add_argument("--roc", type=int, default=0, metavar="LEVEL",
                    help="APPROXIMATE Digital-ROC colour restoration, slider 0..10 (0 = off, "
                         "the default), applied to each frame after GEM. Histogram-percentile "
-                        "approximation (nkfilm/roc.py), not Nikon's curve")
+                        "approximation (perf4000/roc.py), not Nikon's curve")
     p.add_argument("--target", choices=outputs.TARGETS, default="negpy",
                    help="output layout: negpy (RGB TIFF + _IR.tif), nlp (RGB TIFF only), "
                         "dng (one 4-sample LinearRaw DNG with the IR plane inside)")
@@ -1683,16 +1683,16 @@ def main(argv=None):
     except FileNotFoundError as exc:
         progress.fail(error=str(exc))
         name = exc.filename or (exc.args[0] if exc.args else "")
-        print(f"nkfilm: no such file: {name}", file=sys.stderr)
+        print(f"perf4000: no such file: {name}", file=sys.stderr)
         return 2
     except json.JSONDecodeError as exc:
         progress.fail(error=str(exc))
-        print(f"nkfilm: not valid JSON: {exc}", file=sys.stderr)
+        print(f"perf4000: not valid JSON: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
         progress.fail(error=str(exc))
         # e.g. PIL.UnidentifiedImageError on a file that is not a TIFF
-        print(f"nkfilm: {exc}", file=sys.stderr)
+        print(f"perf4000: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         progress.fail(error="interrupted")

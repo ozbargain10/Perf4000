@@ -88,7 +88,7 @@ def run_cli(argv, device=None):
     if rc != 0:
         # keep the failure readable after the window is closed: the log pane
         # is memory only, the file survives
-        logfile.write(f"$ nkfilm {' '.join(argv)}  -> rc {rc}\n{text}")
+        logfile.write(f"$ perf4000 {' '.join(argv)}  -> rc {rc}\n{text}")
     return rc, text
 
 

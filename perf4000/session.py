@@ -28,7 +28,8 @@ try:
 except Exception:  # noqa: BLE001
     _fake = None
 
-if os.environ.get("NKFILM_FAKE"):  # a simulated scanner, no hardware needed
+from . import env as _env
+if _env.get("FAKE"):  # a simulated scanner, no hardware needed
     nkscan = _fake
 
 
@@ -127,19 +128,19 @@ def call_with_recovery(fn, *args, recover: bool = True, reloader=None, **kwargs)
 
 def list_devices(recover: bool = True):
     if nkscan is None:
-        raise ScannerUnavailable("nkscan is not importable - use the nkfilm venv")
+        raise ScannerUnavailable("nkscan is not importable - use the perf4000 venv")
     devices = call_with_recovery(nkscan.list_devices, recover=recover)
     return devices
 
 
-LOCK_FILE = os.environ.get("NKFILM_LOCK_FILE", "/tmp/nkfilm-scanner.lock")
+LOCK_FILE = _env.get("LOCK_FILE", "/tmp/perf4000-scanner.lock")
 
 
 def _take_lock(wait: float = 0.0):
     """An exclusive lock across processes: the unit allows one initiator.
 
     Held for as long as the returned fd is open (the kernel drops it when the
-    process exits). A second nkfilm process - a GUI click, a status probe -
+    process exits). A second Perf4000 process - a GUI click, a status probe -
     gets ScannerBusy instead of opening the unit under a running scan.
 
     wait > 0 retries for that many seconds first: a status probe holds the
@@ -156,7 +157,7 @@ def _take_lock(wait: float = 0.0):
             if time.monotonic() >= deadline:
                 os.close(fd)
                 raise ScannerBusy(
-                    "another nkfilm process is using the scanner; wait for it to finish"
+                    "another Perf4000 process is using the scanner; wait for it to finish"
                 ) from None
             time.sleep(0.1)
     os.ftruncate(fd, 0)
@@ -230,7 +231,7 @@ def open_session(location=None, guard: bool = True, recover: bool = True,
     """Open the first scanner (or the one at location).
 
     Refuses to open while VueScan holds the device: one initiator only.
-    Also takes an exclusive cross-process lock, so a second nkfilm process
+    Also takes an exclusive cross-process lock, so a second Perf4000 process
     cannot open the unit while this one has it.  ``lock_held=True`` means the
     caller already holds it (see hold_lock) and owns the release: flock is per
     open file description, so a second _take_lock would refuse itself.

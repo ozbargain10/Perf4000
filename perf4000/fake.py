@@ -1,6 +1,6 @@
 """A simulated LS-4000: the nkscan API with no scanner attached.
 
-Set NKFILM_FAKE=1 (or swap `session.nkscan` for this module, as the tests do)
+Set PERF4000_FAKE=1 (or NKFILM_FAKE=1) (or swap `session.nkscan` for this module, as the tests do)
 and preview, measure, scan, auto, eject all run against a synthetic six-frame
 strip in memory.  It exists so the CLI, the GUI and the whole test suite can be
 exercised without powering the unit on - the same idea as OpenCoolScan's
@@ -48,7 +48,8 @@ def reset(media: bool = True):
 
 
 def _frames_count() -> int:
-    return int(os.environ.get("NKFILM_FAKE_FRAMES", FRAMES_DEFAULT))
+    from . import env as _env
+    return int(_env.get("FAKE_FRAMES", FRAMES_DEFAULT))
 
 
 def _feed_units() -> int:
@@ -80,7 +81,8 @@ class Device:
 
 
 def list_devices():
-    if os.environ.get("NKFILM_FAKE_NODEVICE"):
+    from . import env as _env
+    if _env.get("FAKE_NODEVICE"):
         return []
     return [Device()]
 

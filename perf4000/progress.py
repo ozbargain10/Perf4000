@@ -17,7 +17,11 @@ import threading
 import time
 from pathlib import Path
 
-DEFAULT_PATH = Path(os.environ.get("NKFILM_PROGRESS", "/tmp/nkfilm-progress.json"))
+from . import env as _env
+
+DEFAULT_PATH = Path(_env.get("PROGRESS", "/tmp/perf4000-progress.json"))
+# the pre-rename record: still READ when the new file does not exist
+LEGACY_PATH = Path("/tmp/nkfilm-progress.json")
 
 # the capture loop and the writer thread both update the one file
 _LOCK = threading.RLock()
@@ -126,14 +130,17 @@ def write_writer(path=None, **fields):
     _update(path, mutate)
 
 
-def _is_nkfilm(pid: int) -> bool:
-    """True when this pid looks like an nkfilm client (CLI, GUI or api runner)."""
+def _is_client(pid: int) -> bool:
+    """True when this pid looks like a Perf4000 client (CLI, GUI or api runner)."""
     try:
         raw = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError:
         return False
     cmd = raw.replace(b"\0", b" ").decode("utf-8", "replace")
-    return "nkfilm" in cmd and "test" not in cmd.lower()
+    return ("perf4000" in cmd or "nkfilm" in cmd) and "test" not in cmd.lower()
+
+
+_is_nkfilm = _is_client          # old name, kept for any caller
 
 
 def _live(rec, path) -> bool:
@@ -149,7 +156,7 @@ def _live(rec, path) -> bool:
         return False
     # A record written by some other program (a test run, a bench script) is
     # not ours to show: only an nkfilm process may drive the window.
-    if pid != os.getpid() and not _is_nkfilm(pid):
+    if pid != os.getpid() and not _is_client(pid):
         return False
     return True
 
@@ -167,6 +174,8 @@ def read(path=None):
     bar (and offer Eject) while the scanner itself is idle.
     """
     p = Path(path) if path else DEFAULT_PATH
+    if path is None and not p.exists() and LEGACY_PATH.exists():
+        p = LEGACY_PATH        # read the pre-rename record location
     with _LOCK:
         try:
             obj = json.loads(p.read_text())

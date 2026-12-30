@@ -1,11 +1,11 @@
-"""Saved presets for the nkfilm GTK application.
+"""Saved presets for the Perf4000 GTK application.
 
 Five fixed slots (1..5), each with a name the user can type and a settings
 dict holding the scan options that were set when it was saved.  The frame
 offsets and the output directory are deliberately not part of a preset: they
 describe one strip of film, not the way the user likes to scan.
 
-The file is ``~/.config/nkfilm/presets.json`` (honouring ``XDG_CONFIG_HOME``).
+The file is ``~/.config/perf4000/presets.json`` (honouring ``XDG_CONFIG_HOME``).
 A missing or corrupt file reads as five empty slots and never raises; saving
 writes a temp file beside the real one and swaps it in with os.replace, so a
 crash half-way cannot leave a broken presets file behind.
@@ -20,7 +20,7 @@ from pathlib import Path
 SLOTS = 5
 
 # The scan-plan fields a preset holds, by their exact names in
-# nkfilm.api.scan / the GUI's _advanced() dict.  wb_lock is None (default),
+# perf4000.api.scan / the GUI's _advanced() dict.  wb_lock is None (default),
 # True (lock) or False (unlock) - the same value api.scan takes.
 FIELDS = (
     "target", "dpi", "samples", "measure_dpi", "out_dpi", "compress",
@@ -30,9 +30,9 @@ FIELDS = (
 
 
 def config_path() -> Path:
-    """Where the presets live: $XDG_CONFIG_HOME/nkfilm/presets.json."""
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "nkfilm" / "presets.json"
+    """Where the presets live: $XDG_CONFIG_HOME/perf4000/presets.json."""
+    from . import env as _env
+    return _env.config_dir() / "presets.json"
 
 
 def default_name(slot: int) -> str:

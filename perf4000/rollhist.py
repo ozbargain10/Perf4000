@@ -3,8 +3,8 @@
 The Roll field used to offer only the rolls found on disk under ~/Pictures, so
 a roll saved somewhere else was forgotten as soon as it scrolled out of the
 folder.  This module keeps the names themselves in sqlite at
-``~/.config/nkfilm/rolls.db`` (honouring ``XDG_CONFIG_HOME``;
-``NKFILM_ROLLS_DB`` overrides the path outright for tests): one table
+``~/.config/perf4000/rolls.db`` (honouring ``XDG_CONFIG_HOME``;
+``PERF4000_ROLLS_DB`` (or the old ``NKFILM_ROLLS_DB``) overrides the path): one table
 
     roll(name TEXT PRIMARY KEY, last_used REAL)
 
@@ -22,12 +22,13 @@ from pathlib import Path
 
 
 def db_path() -> Path:
-    """Where the roll history lives: $NKFILM_ROLLS_DB or the config dir."""
-    override = os.environ.get("NKFILM_ROLLS_DB")
+    """Where the roll history lives: $PERF4000_ROLLS_DB (or NKFILM_ROLLS_DB)
+    or the config dir."""
+    from . import env as _env
+    override = _env.get("ROLLS_DB")
     if override:
         return Path(override)
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "nkfilm" / "rolls.db"
+    return _env.config_dir() / "rolls.db"
 
 
 def _connect(path):

@@ -28,7 +28,7 @@ class OutputWriter:
         # daemon: if the capture loop dies mid-strip the process must not hang
         # waiting for a job that will never be finished; the normal path joins
         # in close() and an error inside a job is re-raised there.
-        self._thread = threading.Thread(target=self._run, name="nkfilm-writer",
+        self._thread = threading.Thread(target=self._run, name="perf4000-writer",
                                         daemon=True)
         self._thread.start()
 
