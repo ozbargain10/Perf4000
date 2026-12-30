@@ -18,6 +18,11 @@ os.environ.setdefault("NKFILM_PROGRESS",
 # ... nor the user's real log file: a test run must not fill it with test lines
 os.environ.setdefault("NKFILM_LOG",
                       str(Path(tempfile.mkdtemp(prefix="nkfilm-log-test-")) / "nkfilm.log"))
+# ... nor the user's roll history database or app config
+os.environ.setdefault("NKFILM_ROLLS_DB",
+                      str(Path(tempfile.mkdtemp(prefix="nkfilm-rolls-test-")) / "rolls.db"))
+os.environ.setdefault("XDG_CONFIG_HOME",
+                      tempfile.mkdtemp(prefix="nkfilm-cfg-test-"))
 
 
 def _start_xvfb_if_no_display():
@@ -2305,6 +2310,251 @@ def test_roll_append_instead_of_overwrite_when_strip_is_on_disk():
     args.overwrite = True
     _o, stems2, man2, _r, used2 = cli._resolve_naming(args, frames)
     assert used2 == 1 and stems2[0].startswith(f"{roll}_s1_f"), (used2, stems2)
+
+
+
+def test_rollhist_records_and_lists_names_newest_first():
+    """The roll history database: record() upserts, recent() is newest first,
+    the path honours NKFILM_ROLLS_DB, and a corrupt or missing DB is empty."""
+    import time as _time
+    from nkfilm import rollhist
+    d = Path(tempfile.mkdtemp(prefix="nkrolls_"))
+    db = d / "rolls.db"
+    try:
+        # a missing database is simply empty; nothing is created by reading
+        assert rollhist.recent(path=db) == []
+        assert not db.exists()
+        # blank names are ignored
+        assert rollhist.record("   ", path=db) is False
+        assert rollhist.recent(path=db) == []
+        assert rollhist.record("trip-2024", path=db) is True
+        _time.sleep(0.01)
+        assert rollhist.record("trip-2025", path=db) is True
+        _time.sleep(0.01)
+        assert rollhist.record("trip-2024", path=db) is True   # upsert: now newest
+        got = rollhist.recent(path=db)
+        assert got == ["trip-2024", "trip-2025"], got
+        assert rollhist.recent(limit=1, path=db) == ["trip-2024"]
+        # the row is an upsert, not a duplicate
+        import sqlite3
+        con = sqlite3.connect(str(db))
+        n = con.execute("SELECT COUNT(*) FROM roll").fetchone()[0]
+        con.close()
+        assert n == 2, n
+        assert db.parent == d
+        # NKFILM_ROLLS_DB picks the path outright
+        env_db = d / "env" / "rolls.db"
+        old = os.environ.get("NKFILM_ROLLS_DB")
+        os.environ["NKFILM_ROLLS_DB"] = str(env_db)
+        try:
+            assert rollhist.db_path() == env_db
+            assert rollhist.record("envroll") is True
+            assert rollhist.recent() == ["envroll"]
+        finally:
+            if old is None:
+                os.environ.pop("NKFILM_ROLLS_DB", None)
+            else:
+                os.environ["NKFILM_ROLLS_DB"] = old
+        # XDG_CONFIG_HOME otherwise
+        old = os.environ.get("NKFILM_ROLLS_DB")
+        os.environ.pop("NKFILM_ROLLS_DB", None)
+        try:
+            assert rollhist.db_path().name == "rolls.db"
+        finally:
+            if old is not None:
+                os.environ["NKFILM_ROLLS_DB"] = old
+        # a corrupt database reads as empty and record() swallows the failure
+        bad = d / "bad.db"
+        bad.write_bytes(b"this is not a sqlite database at all" * 20)
+        assert rollhist.recent(path=bad) == []
+        assert rollhist.record("x", path=bad) is False
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_cli_scan_records_the_roll_name_in_the_history():
+    """cmd_scan remembers the roll name in rollhist when a roll is used."""
+    import tempfile
+    from nkfilm import cli, fake, progress as prog, rollhist, session
+    tmp = Path(tempfile.mkdtemp(prefix="nkhist_"))
+    db = tmp / "rolls.db"
+    old_db = os.environ.get("NKFILM_ROLLS_DB")
+    old_prog = prog.DEFAULT_PATH
+    os.environ["NKFILM_ROLLS_DB"] = str(db)
+    prog.DEFAULT_PATH = tmp / "prog.json"
+    real = session.nkscan
+    session.nkscan = fake
+    try:
+        fake.reset()
+        d = tmp / "scan"
+        d.mkdir()
+        assert cli.main(["preview", "--out", str(d), "--thumbnail"]) == 0
+        assert cli.main(["scan", "--plan", str(d / "plan.json"), "--dpi", "400",
+                         "--samples", "1", "--target", "negpy", "--out-dpi", "400",
+                         "--compress", "none", "--frames", "1", "--roll", "trip-9",
+                         "--strip", "1", "--root", str(tmp / "rolls")]) == 0
+        assert rollhist.recent() == ["trip-9"], rollhist.recent()
+    finally:
+        session.nkscan = real
+        prog.DEFAULT_PATH = old_prog
+        if old_db is None:
+            os.environ.pop("NKFILM_ROLLS_DB", None)
+        else:
+            os.environ["NKFILM_ROLLS_DB"] = old_db
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_gui_roll_completion_reads_the_roll_history():
+    """The Roll field's completion comes from rollhist.recent(), not from the
+    rolls on disk, so a roll saved outside ~/Pictures is still offered."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from nkfilm import gui, rollhist
+    tmp = Path(tempfile.mkdtemp(prefix="nkcomp_"))
+    db = tmp / "rolls.db"
+    old_db = os.environ.get("NKFILM_ROLLS_DB")
+    os.environ["NKFILM_ROLLS_DB"] = str(db)
+    win = None
+    try:
+        rollhist.record("zulu-roll")
+        rollhist.record("alpha-roll")
+        win = gui.NKFilmWindow()
+        win._refresh_roll_names()
+        names = [row[0] for row in win._roll_store]
+        assert names == ["alpha-roll", "zulu-roll"], names
+        comp = win.roll_entry.get_completion()
+        assert comp is not None and comp.get_model() is win._roll_store
+        # free text still allowed
+        win.roll_entry.set_text("brand-new-roll")
+        assert win.roll_entry.get_text() == "brand-new-roll"
+        # a new name recorded later shows up on the next refresh (focus-in)
+        rollhist.record("mid-roll")
+        win._refresh_roll_names()
+        assert [row[0] for row in win._roll_store] == ["mid-roll", "alpha-roll", "zulu-roll"]
+    finally:
+        if win is not None:
+            win.destroy()
+        if old_db is None:
+            os.environ.pop("NKFILM_ROLLS_DB", None)
+        else:
+            os.environ["NKFILM_ROLLS_DB"] = old_db
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_scan_root_persists_and_is_passed_to_scan():
+    """The Scan folder picker: choosing a folder writes config.json beside the
+    presets, every GUI path uses it, and the picker is greyed while a job runs."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from nkfilm import appconfig, gui
+    tmp = Path(tempfile.mkdtemp(prefix="nkroot_"))
+    old_xdg = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = str(tmp)
+    win = None
+    try:
+        # the default is ~/Pictures, and the config file sits beside presets.json
+        assert appconfig.config_path() == tmp / "nkfilm" / "config.json"
+        assert appconfig.load()["scan_root"] == str(Path.home() / "Pictures")
+        target = tmp / "Photographs" / "2025"
+        target.mkdir(parents=True)
+        win = gui.NKFilmWindow()
+        assert win._scan_root() == Path.home() / "Pictures"
+        assert win.scan_root_btn.get_sensitive()
+        assert win.btn_scan.get_sensitive()
+        # choosing a folder persists it and updates the tooltip with the full path
+        win.scan_root_btn.set_current_folder(str(target))
+        win._on_scan_root_changed(win.scan_root_btn)
+        saved = json.loads((tmp / "nkfilm" / "config.json").read_text())
+        assert saved["scan_root"] == str(target), saved
+        assert win._scan_root() == target
+        assert str(target) in (win.scan_root_btn.get_tooltip_text() or "")
+        # the GUI passes it to scan: grab the argv api.scan is called with
+        seen = []
+        win.plan_path = tmp / "plan.json"
+        win.plan = {"frames": [{"index": 1, "margins": {}}]}
+
+        def fake_async(fn, *args, **kwargs):
+            seen.append((fn, args, kwargs))
+        win._async = fake_async
+
+        class _ConfirmOK:
+            """The confirm dialog answered with OK, without a modal loop."""
+            def __init__(self, *a, **k):
+                pass
+
+            def format_secondary_text(self, *a, **k):
+                pass
+
+            def add_button(self, *a, **k):
+                pass
+
+            def run(self):
+                return gui.Gtk.ResponseType.OK
+
+            def destroy(self):
+                pass
+        real_dialog = gui.Gtk.MessageDialog
+        gui.Gtk.MessageDialog = _ConfirmOK
+        try:
+            win.on_scan()
+            assert seen, "on_scan did not call the worker"
+            fn, args, kw = seen[0]
+            import nkfilm.api as _api
+            assert fn is _api.scan, fn
+            assert args[4] == str(target), args[4]
+            # ... and to full auto too
+            seen.clear()
+            out = tmp / "auto"
+            win._plan_dir = lambda: out
+            win.on_auto()
+            assert seen and seen[0][0] is _api.auto, seen
+            assert seen[0][1][3] == str(target), seen[0][1]
+        finally:
+            gui.Gtk.MessageDialog = real_dialog
+        # insensitive while a job runs, sensitive again when idle
+        win.busy = True
+        win._update_sensitivity({})
+        assert not win.scan_root_btn.get_sensitive()
+        win.busy = False
+        win._update_sensitivity({})
+        assert win.scan_root_btn.get_sensitive()
+    finally:
+        if win is not None:
+            win.destroy()
+        if old_xdg is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = old_xdg
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_app_icon_name_is_perf4000_and_tooltips_are_opaque_square():
+    """The window icon is perf4000 (assets/perf4000-*.png), and the tooltip CSS
+    is fully opaque with no radius or border (a rounded RGBA tooltip window
+    drops subpixel antialiasing and the text looks fuzzy)."""
+    import inspect
+    import re
+    from nkfilm import gui
+    src = inspect.getsource(gui.main)
+    assert 'set_default_icon_name("perf4000")' in src, src
+    assert 'set_default_icon_name("nkfilm")' not in src
+    css = gui.APP_CSS.decode()
+    m = re.search(r"tooltip,\s*tooltip\.background\s*\{([^}]*)\}", css)
+    assert m, "no tooltip rule in APP_CSS"
+    body = m.group(1)
+    assert "border-radius: 0" in body, body
+    assert "border: none" in body, body
+    assert "background-color: #ffffff" in body, body
+    assert "box-shadow: none" in body, body
+    # no old rounded tooltip left behind
+    assert "border-radius: 6px" not in body, body
+    assert re.search(r"tooltip label\s*\{[^}]*color:\s*#1d2127", css), "label colour"
+    # the deb no longer installs the old nkfilm png icons
+    deb = (Path(__file__).resolve().parent.parent / "scripts" / "make_deb.sh").read_text()
+    assert "perf4000-${s}.png" in deb
+    assert "nkfilm-${s}.png" not in deb
 
 
 def test_recent_rolls_lists_manifests_newest_first():

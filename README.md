@@ -88,7 +88,13 @@ The GUI (`./filmgui`) does the same steps with a strip view: Preview draws the f
 the thumbnail, each frame has an offset spin box in millimetres (or drag a zoomed box),
 mouse wheel zooms the strip picture in 0.25x steps from 1.0x to 5.0x (about the pointer),
 a drag on the background scrolls the zoomed picture, and the Roll field completes from the
-rolls already on disk so another strip of the same roll is one pick away. A strip whose
+roll history - `~/.config/nkfilm/rolls.db` (sqlite, `NKFILM_ROLLS_DB` overrides it), every
+roll name a scan or auto run used, newest first - so a roll saved anywhere is one pick
+away; free text is still allowed. The **Scan folder** picker in the same column sets where
+the window reads and writes rolls (default `~/Pictures`); the choice is saved as `scan_root`
+in `~/.config/nkfilm/config.json` beside presets.json and used for scan, auto, the roll
+folder, the manifest and the history lookup. The command line keeps its own `--root`
+default. A strip whose
 files are already on disk is appended after as a new strip instead of stopping with an
 overwrite error (`--overwrite` replaces it deliberately),
 Scan runs the strip into a roll, Stop after frame halts cleanly after the current one,

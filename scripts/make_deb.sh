@@ -77,7 +77,6 @@ EOF
 for s in 16 24 32 48 64 128 256 512; do
     mkdir -p "$STAGE/usr/share/icons/hicolor/${s}x${s}/apps"
     cp "$ROOT/assets/perf4000-${s}.png" "$STAGE/usr/share/icons/hicolor/${s}x${s}/apps/perf4000.png"
-    cp "$ROOT/assets/nkfilm-${s}.png" "$STAGE/usr/share/icons/hicolor/${s}x${s}/apps/nkfilm.png"
 done
 mkdir -p "$STAGE/usr/share/icons/hicolor/scalable/apps"
 cp "$ROOT/assets/nkfilm.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/nkfilm.svg"

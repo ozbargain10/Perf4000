@@ -194,11 +194,14 @@ scrollbar slider:hover {
 scrollbar slider:active {
     background-color: #5f6874;
 }
+/* tooltips: fully opaque and square - a rounded/bordered RGBA tooltip window
+   drops subpixel antialiasing and the text looks fuzzy */
 tooltip, tooltip.background {
     background-color: #ffffff;
     color: #1d2127;
-    border: 1px solid #c9cfd8;
-    border-radius: 6px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
 }
 tooltip label {
     color: #1d2127;
@@ -1000,6 +1003,21 @@ class NKFilmWindow(Gtk.Window):
         self.roll_entry.connect("focus-in-event", lambda *_: self._refresh_roll_names())
         self._refresh_roll_names()
         opts.attach(self.roll_entry, 1, row, 1, 1)
+        row += 1
+        opts.attach(Gtk.Label(label="Scan folder"), 0, row, 1, 1)
+        self.scan_root_btn = Gtk.FileChooserButton.new(
+            "Scan folder", Gtk.FileChooserAction.SELECT_FOLDER)
+        self.scan_root_btn.set_width_chars(10)
+        self.scan_root_btn.set_size_request(150, -1)
+        root_now = self._scan_root()
+        try:
+            if root_now.is_dir():
+                self.scan_root_btn.set_current_folder(str(root_now))
+        except Exception:  # noqa: BLE001  (an unreadable folder must not break the GUI)
+            pass
+        self.scan_root_btn.set_tooltip_text(f"Rolls are saved in {root_now}")
+        self.scan_root_btn.connect("file-set", self._on_scan_root_changed)
+        opts.attach(self.scan_root_btn, 1, row, 1, 1)
         row += 1
         opts.attach(Gtk.Label(label="Strip (0 auto)"), 0, row, 1, 1)
         self.strip_spin = Gtk.SpinButton.new_with_range(0, 99, 1)
@@ -2021,7 +2039,7 @@ values leave the control as it is."""
     # The settings that belong to the scan plan: they are fixed for the length
     # of a roll, so the whole panel is greyed out while a job runs.
     SETTING_ATTRS = (
-        "roll_entry", "strip_spin", "target_combo", "dpi_combo", "samples_spin",
+        "roll_entry", "scan_root_btn", "strip_spin", "target_combo", "dpi_combo", "samples_spin",
         "measure_dpi", "out_dpi_combo", "compress_combo", "frames_entry",
         "exposure_spin", "clip_guard_check", "hdr_combo", "ir_check", "dust_check",
         "dust_combo", "hwice_check", "gem_combo", "roc_combo", "wb_combo",
@@ -2276,13 +2294,39 @@ values leave the control as it is."""
 
         self._async(api.measure, plan_path, dpi, None, done=done)
 
-    def _refresh_roll_names(self):
-        """Fill the Roll completion with the rolls already on disk (newest first)."""
+    def _scan_root(self):
+        """Where rolls live: the Scan folder setting (default ~/Pictures)."""
         try:
-            from . import rolls as _rolls
-            from .cli import DEFAULT_ROOT
-            names = _rolls.recent_rolls(DEFAULT_ROOT)
-        except Exception:  # noqa: BLE001  (a missing folder must not break the GUI)
+            from . import appconfig
+            return appconfig.scan_root()
+        except Exception:  # noqa: BLE001
+            return DEFAULT_ROOT
+
+    def _on_scan_root_changed(self, btn):
+        """The user picked a new Scan folder: persist it and use it from now on."""
+        folder = btn.get_current_folder() or btn.get_filename()
+        if not folder:
+            return
+        try:
+            from . import appconfig
+            appconfig.set_scan_root(folder)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"scan folder: {exc}")
+            return
+        btn.set_tooltip_text(f"Rolls are saved in {folder}")
+        self.log(f"scan folder {folder}")
+        self._refresh_roll_names()
+
+    def _refresh_roll_names(self):
+        """Fill the Roll completion from the roll history database (newest first).
+
+        The names come from ~/.config/nkfilm/rolls.db, not from the folders on
+        disk, so a roll saved anywhere is still one pick away.
+        """
+        try:
+            from . import rollhist
+            names = rollhist.recent()
+        except Exception:  # noqa: BLE001  (a broken DB must not break the GUI)
             names = []
         store = getattr(self, "_roll_store", None)
         if store is None:
@@ -2370,7 +2414,7 @@ values leave the control as it is."""
                 self._scan_finished(text, roll, strip, offer_eject=True)
 
         frames = self.frames_entry.get_text().strip() or None
-        self._async(api.scan, self.plan_path, None, roll, strip, str(DEFAULT_ROOT),
+        self._async(api.scan, self.plan_path, None, roll, strip, str(self._scan_root()),
                     target, dpi, samples, frames, False, True, None, done=done,
                     out_dpi=out_dpi, compress=compress, **adv)
 
@@ -2429,7 +2473,7 @@ values leave the control as it is."""
                 self._scan_finished(text, roll, strip, offer_eject=False)
 
         frames = self.frames_entry.get_text().strip() or None
-        self._async(api.auto, plan_path, roll, strip, str(DEFAULT_ROOT),
+        self._async(api.auto, plan_path, roll, strip, str(self._scan_root()),
                     "negative", "135", target, dpi, samples, out_dpi, compress,
                     mdpi, None, None, True, done=done, frames=frames,
                     **self._advanced())
@@ -2445,7 +2489,8 @@ values leave the control as it is."""
         strip_no = strip
         if strip_no is None and roll:
             try:
-                man = json.loads((DEFAULT_ROOT / roll / f"{roll}.json").read_text())
+                root = self._scan_root()
+                man = json.loads((root / roll / f"{roll}.json").read_text())
                 keys = [int(k) for k in (man.get("strips") or {})]
                 strip_no = max(keys) if keys else None
             except Exception:  # noqa: BLE001
@@ -2503,13 +2548,14 @@ values leave the control as it is."""
         """Cheap fingerprint of what a CLI run changes on disk, so the
         completion popup can close itself (as 'ok') when one happens."""
         parts = []
+        root = self._scan_root()
         paths = [Path("/tmp/nkfilm-progress.json"),
-                 DEFAULT_ROOT / "scan_report.json"]
+                 root / "scan_report.json"]
         if self.plan_path:
             paths += [Path(self.plan_path), Path(self.plan_path).parent]
         roll = (self.roll_entry.get_text() or "").strip()
         if roll:
-            paths += [DEFAULT_ROOT / roll, DEFAULT_ROOT / roll / f"{roll}.json"]
+            paths += [root / roll, root / roll / f"{roll}.json"]
         for p in paths:
             try:
                 st = p.stat()
@@ -2549,7 +2595,7 @@ def main(argv=None):
     app = NKFilmApp(plan_path)
     _APP_CSS = _style_app()   # noqa: F841  (provider must outlive main)
     try:
-        Gtk.Window.set_default_icon_name("nkfilm")
+        Gtk.Window.set_default_icon_name("perf4000")
     except Exception:  # noqa: BLE001
         pass
     return app.run(rest)

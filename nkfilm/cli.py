@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ice, gem, logfile, measure, outputs, progress, qc, rolls, safety, session, writer as writer_mod
+from . import ice, gem, logfile, measure, outputs, progress, qc, rolls, rollhist, safety, session, writer as writer_mod
 
 MEDIA_ERROR_HINT = ("eject the film, re-seat it (check the orientation; trim the leader "
                     "if a sticker or tape is at the end), then Preview again")
@@ -864,6 +864,10 @@ def cmd_scan(args):
         print(f"{target} target needs the IR plane", file=sys.stderr)
 
     out_dir, stems, manifest, root, strip = _resolve_naming(args, frames)
+    if manifest is not None and args.roll:
+        # the Roll field's history: the name is remembered even when the roll
+        # folder is somewhere other than ~/Pictures
+        rollhist.record(args.roll)
     if not getattr(args, "overwrite", False):
         # refuse before the scanner moves: a capture is the only copy until the
         # backup, so an existing file is never silently replaced (overwrite)
@@ -1195,6 +1199,8 @@ def cmd_auto(args):
         allow_smear=getattr(args, "allow_smear", False), device=args.device))
     if rc != 0:
         return rc
+    if args.roll:
+        rollhist.record(args.roll)
 
     if getattr(args, "no_eject", False):
         print("== eject skipped (--no-eject)")
