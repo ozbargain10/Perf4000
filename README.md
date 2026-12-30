@@ -56,6 +56,17 @@ up to 5 s and then fail cleanly instead of fighting over the unit.
 
 ## The normal workflow
 
+The GTK app (`perf4000-gui` from 0.4.3 on; the `nkfilm-gui` name still works) follows the
+same steps with buttons: Status, Preview strip, Measure (or Full auto), then Scan strip.
+A plain-English **activity line** in the header says what is happening (`scanning frame 4 of 6`,
+`saving frame 3 of 6 - cleaning dust`); a finished strip sends a desktop notification when the
+window is not in front; with nothing previewed yet the strip pane shows
+"Press Preview strip to find the frames". Clicking a row in the frame list lights and centres
+its box on the strip; **Apply all suggestions** sets every measured offset at once; each row
+also shows a small grey summary read from the frame's sidecar (`cleaned 0.7 % - GEM 1 - ROC off`).
+At launch the app asks **Restore the settings from your last session?** (settings, roll and
+scan folder are kept in `config.json` under `last_session`).
+
 ```sh
 # 1. What is on the scanner? (device, dpi range, frames, loaded)
 ./venv/bin/python -m nkfilm status

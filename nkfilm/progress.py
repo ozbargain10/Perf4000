@@ -234,6 +234,50 @@ def describe_writer(w):
     return f"{bit} - {step}" if step else bit
 
 
+# plain words for the writer's steps, shown in the header activity line
+WRITER_STEP_WORDS = {
+    "ice": "cleaning dust",
+    "gem": "grain reduction (GEM)",
+    "roc": "colour restoration (ROC)",
+    "encode": "encoding",
+    "measure": "measuring",
+    "hash": "checksum",
+}
+
+
+def describe_activity(p):
+    """The header activity line: the story of the run in plain words.
+
+    The writer part wins when it exists (the frame being saved while the next
+    one scans); otherwise the scan line.  Empty when nothing runs.
+    """
+    if not p:
+        return ""
+    w = writer_of(p)
+    if w:
+        frame, of = w.get("frame"), w.get("frames_total")
+        head = (f"saving frame {frame}" + (f" of {of}" if of else "")
+                if frame is not None else "saving")
+        word = WRITER_STEP_WORDS.get(w.get("step"))
+        return f"{head} - {word}" if word else head
+    scan = scan_of(p)
+    if scan:
+        frame, of = scan.get("frame"), scan.get("frames_total")
+        pos = (f" {frame}" + (f" of {of}" if of else "")
+               if frame is not None else "")
+        op = scan.get("op")
+        if op == "scan":
+            if scan.get("phase") == "frame_done" and frame is not None:
+                return f"saved frame{pos}"
+            return f"scanning frame{pos}" if frame is not None else "scanning"
+        if op == "preview":
+            return "previewing the strip"
+        if op == "measure":
+            return "measuring the frames"
+        return (scan.get("op") or "working")
+    return ""
+
+
 def clear(path=None):
     p = Path(path) if path else DEFAULT_PATH
     try:

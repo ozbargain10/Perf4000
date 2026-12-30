@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 DEFAULTS = {
@@ -42,6 +43,9 @@ def load(path=None) -> dict:
     root = raw.get("scan_root")
     if isinstance(root, str) and root.strip():
         data["scan_root"] = root.strip()
+    ls = raw.get("last_session")
+    if isinstance(ls, dict) and ls:
+        data["last_session"] = ls
     return data
 
 
@@ -52,6 +56,8 @@ def save(data: dict, path=None) -> Path:
     clean = dict(DEFAULTS)
     if isinstance(data, dict) and isinstance(data.get("scan_root"), str):
         clean["scan_root"] = data["scan_root"]
+    if isinstance(data, dict) and isinstance(data.get("last_session"), dict):
+        clean["last_session"] = data["last_session"]
     text = json.dumps(clean, indent=2, ensure_ascii=False) + "\n"
     fd, tmp = tempfile.mkstemp(prefix=".config-", suffix=".json", dir=str(p.parent))
     try:
@@ -78,3 +84,31 @@ def set_scan_root(folder, path=None) -> Path:
     data["scan_root"] = str(folder)
     save(data, path)
     return Path(str(folder)).expanduser()
+
+
+def last_session(path=None):
+    """The settings of the last session (preset-shaped dict + roll +
+    scan_root + saved_at), or None when there is nothing to restore."""
+    s = load(path).get("last_session")
+    return dict(s) if isinstance(s, dict) and s else None
+
+
+def save_last_session(session: dict, path=None):
+    """Remember this session's settings for the restore prompt next launch.
+
+    Kept beside scan_root in the same config.json: the settings keep the exact
+    shape a preset stores, with the roll and the scan root alongside.  Errors
+    are swallowed - a failed save must never stop a scan from starting.
+    """
+    try:
+        data = load(path)
+        out = {k: v for k, v in dict(session).items()
+               if k not in ("saved_at", "roll", "scan_root")}
+        out["roll"] = session.get("roll")
+        out["scan_root"] = session.get("scan_root")
+        out["saved_at"] = time.time()
+        data["last_session"] = out
+        save(data, path)
+        return True
+    except Exception:  # noqa: BLE001
+        return False

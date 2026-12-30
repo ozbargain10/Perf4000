@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.3
+
+- **Activity line** in the header, in plain words from the progress record: `scanning frame 4 of 6`,
+  `saving frame 3 of 6 - cleaning dust`, `- grain reduction (GEM)`, `- colour restoration (ROC)`,
+  `- encoding`, `- measuring`, `- checksum`; hidden while nothing runs.
+- **Strip-complete notification** (`notify-send`, "Perf4000 / Strip complete - N frames saved")
+  when a scan or auto job finishes with frames and the window is not in front.
+- **Empty-state hint** in the strip pane: "Press Preview strip to find the frames".
+- **Frame list**: a row click lights its box on the strip and centres it; new
+  **Apply all suggestions** button sets every frame's offset to its suggestion and writes plan.json.
+- **Per-frame summary** from the frame sidecar in small grey text, e.g. `cleaned 0.7 % - GEM 1 - ROC off`.
+- **Restore last session** prompt at launch (settings, roll and scan folder saved to `config.json`
+  under `last_session`; Restore or Start fresh).
+- **Tooltips** expanded for Strip and Target (and the wrong "nlp has no infrared file" claim fixed).
+- The package is now **Perf4000** (`perf4000`, `perf4000-gui`; the `nkfilm` names remain as aliases,
+  see the next section).
+
 ## 0.4.1
 
 - Renamed the app to Perf4000 (display name, window title, new logo); repo ozbargain10/Perf4000.

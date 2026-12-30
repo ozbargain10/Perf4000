@@ -2587,6 +2587,247 @@ def test_gui_zoom_takes_quarter_steps_up_to_five():
         win.destroy()
 
 
+def test_activity_line_words_from_progress_record():
+    """The header activity line: plain words for each writer step, the scan
+    line otherwise, the writer winning when both exist, hidden with no record."""
+    from nkfilm import progress as prog
+    assert prog.describe_activity(None) == ""
+    assert prog.describe_activity({}) == ""
+    # writer steps
+    want = {"ice": "saving frame 3 of 6 - cleaning dust",
+            "gem": "saving frame 3 of 6 - grain reduction (GEM)",
+            "roc": "saving frame 3 of 6 - colour restoration (ROC)",
+            "encode": "saving frame 3 of 6 - encoding",
+            "measure": "saving frame 3 of 6 - measuring",
+            "hash": "saving frame 3 of 6 - checksum"}
+    for step, text in want.items():
+        rec = {"writer": {"frame": 3, "frames_total": 6, "step": step}}
+        assert prog.describe_activity(rec) == text, (step, prog.describe_activity(rec))
+    # writer wins over the scan line while frame 4 scans
+    rec = {"op": "scan", "phase": "scan", "frame": 4, "frames_total": 6,
+           "writer": {"frame": 3, "frames_total": 6, "step": "ice"}}
+    assert prog.describe_activity(rec) == "saving frame 3 of 6 - cleaning dust"
+    # scan lines
+    assert prog.describe_activity(
+        {"op": "scan", "phase": "scan", "frame": 4, "frames_total": 6}
+    ) == "scanning frame 4 of 6"
+    assert prog.describe_activity(
+        {"op": "scan", "phase": "frame_done", "frame": 3, "frames_total": 6}
+    ) == "saved frame 3 of 6"
+    assert prog.describe_activity({"op": "preview", "phase": "discover"}) == "previewing the strip"
+    assert prog.describe_activity({"op": "measure", "phase": "measure"}) == "measuring the frames"
+
+
+def test_activity_label_hidden_without_a_record_and_notify_argv():
+    """The header label is hidden when nothing runs; the notify-send line uses
+    the real frame count and is skipped when nothing was saved."""
+    from nkfilm import gui
+    assert gui.notify_argv(0) is None
+    assert gui.notify_argv(6) == ["notify-send", "Perf4000", "Strip complete - 6 frames saved"]
+    assert gui.notify_argv(1) == ["notify-send", "Perf4000", "Strip complete - 1 frame saved"]
+    if not os.environ.get("DISPLAY"):
+        print("   (widget half skipped: no display and no Xvfb)")
+        return
+    win = gui.NKFilmWindow()
+    try:
+        win._update_activity(None)
+        assert not win.activity_label.get_visible()
+        win._update_activity({"writer": {"frame": 3, "frames_total": 6, "step": "gem"}})
+        assert win.activity_label.get_visible()
+        assert win.activity_label.get_text() == "saving frame 3 of 6 - grain reduction (GEM)"
+        win._update_activity({})
+        assert not win.activity_label.get_visible()
+        # notify: stubbed subprocess; in front -> no call, behind -> the argv
+        calls = []
+        real_run = gui.subprocess.run
+        real_which = gui.shutil.which
+        real_active = win.is_active
+        gui.subprocess.run = lambda argv, **kw: calls.append(argv)
+        gui.shutil.which = lambda name: "/usr/bin/notify-send"
+        try:
+            win.is_active = lambda: True
+            win._notify_strip_done(6)
+            assert calls == [], calls
+            win.is_active = lambda: False
+            win._notify_strip_done(6)
+            assert calls == [["notify-send", "Perf4000",
+                              "Strip complete - 6 frames saved"]], calls
+            calls.clear()
+            win._notify_strip_done(0)
+            assert calls == []
+        finally:
+            gui.subprocess.run = real_run
+            gui.shutil.which = real_which
+            win.is_active = real_active
+    finally:
+        win.destroy()
+
+
+def test_tooltip_sentences_and_empty_state_hint():
+    """The two new tooltip sentences are present, the wrong nlp claim is gone,
+    and the empty-state hint has its helper."""
+    from nkfilm import gui
+    strip = gui.PLAIN_TIPS["Strip (0 auto)"]
+    assert "already on disk puts the new frames after the existing ones" in strip, strip
+    target = gui.PLAIN_TIPS["Target"]
+    assert "negpy is the usual choice" in target and "does its own cleaning from that IR file" in target
+    assert "no infrared file" not in target, target
+    assert gui.PreviewArea.empty_hint() == "Press Preview strip to find the frames"
+
+
+def test_frame_summary_and_sidecar_attach():
+    """frame_summary reads ice/gem/roc; the file and dir helpers find sidecars."""
+    from nkfilm import gui
+    s = gui.frame_summary({"ice": {"masked_fraction": 0.007}, "gem": {"level": 1},
+                           "roc": None})
+    assert s == "cleaned 0.7 % - GEM 1 - ROC off", s
+    # absent parts are left out
+    s2 = gui.frame_summary({"ice": None, "gem": None, "roc": {"level": 5}})
+    assert s2 == "ROC 5", s2
+    assert gui.frame_summary({}) == "ROC off"
+    tmp = Path(tempfile.mkdtemp(prefix="nksum_"))
+    try:
+        for i, mf in ((1, 0.011), (2, 0.004)):
+            Path(tmp / f"r1_s1_f{i}.tif").write_text("x")
+            (tmp / f"r1_s1_f{i}.json").write_text(json.dumps({
+                "stem": f"r1_s1_f{i}", "frame_index_in_strip": i,
+                "ice": {"masked_fraction": mf}, "gem": None, "roc": None}))
+        (tmp / "plan.json").write_text("{}")
+        got = gui.NKFilmWindow._summaries_from_files(
+            [str(tmp / "r1_s1_f1.tif"), str(tmp / "r1_s1_f2.tif")])
+        assert got == {1: "cleaned 1.1 % - ROC off", 2: "cleaned 0.4 % - ROC off"}, got
+        got2 = gui.NKFilmWindow._summaries_from_dir(tmp)
+        assert got2 == got, got2
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_apply_all_suggestions_and_its_sensitivity():
+    """Apply all sets offset_mm = suggest_mm with offset_source 'suggest', writes
+    plan.json, redraws; the button is greyed while busy or with no suggestions."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from nkfilm import gui
+    tmp = Path(tempfile.mkdtemp(prefix="nkapply_"))
+    win = None
+    try:
+        win = gui.NKFilmWindow()
+        win.busy = False
+        win.plan_path = tmp / "plan.json"
+        win.plan = {"frames": [
+            {"index": 1, "margins": {"measured": True, "lead_mm": 1.0, "trail_mm": 0.6},
+             "suggest_mm": 0.4, "offset_mm": 0.0, "offset_source": None},
+            {"index": 2, "margins": {"measured": False}, "suggest_mm": None,
+             "offset_mm": 0.0, "offset_source": None},
+        ], "strip": [0, 100], "thumb_size": [100, 100]}
+        win.plan_path.write_text(json.dumps(win.plan))
+        win.populate_frames()
+        win._update_sensitivity({})
+        assert win.btn_apply_all.get_sensitive(), "idle with a suggestion: must be live"
+        win.on_apply_all_suggestions()
+        f1, f2 = win.plan["frames"]
+        assert f1["offset_mm"] == 0.4 and f1["offset_source"] == "suggest", f1
+        assert f2["offset_mm"] == 0.0 and f2["offset_source"] is None, f2
+        on_disk = json.loads((tmp / "plan.json").read_text())
+        assert on_disk["frames"][0]["offset_mm"] == 0.4
+        assert on_disk["frames"][0]["offset_source"] == "suggest"
+        # busy: greyed
+        win.busy = True
+        win._update_sensitivity({})
+        assert not win.btn_apply_all.get_sensitive()
+        win.busy = False
+        # no suggestions: greyed
+        win.plan["frames"][0]["suggest_mm"] = None
+        win._update_sensitivity({})
+        assert not win.btn_apply_all.get_sensitive()
+    finally:
+        if win is not None:
+            win.destroy()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_last_session_save_restore_prompt_with_stub_dialog():
+    """The last-session store round-trips; the prompt text names it; a stubbed
+    Restore applies it, Start fresh leaves the widgets alone."""
+    from nkfilm import appconfig
+    tmp = Path(tempfile.mkdtemp(prefix="nklast_"))
+    old_xdg = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = str(tmp)
+    win = None
+    try:
+        assert appconfig.last_session() is None
+        (tmp / "pics").mkdir()
+        ok = appconfig.save_last_session({
+            "target": "nlp", "dpi": 1333, "samples": 4, "roll": "roll07",
+            "scan_root": str(tmp / "pics"), "dust": True, "ir": False})
+        assert ok
+        s = appconfig.last_session()
+        assert s["roll"] == "roll07" and s["target"] == "nlp" and s["dpi"] == 1333
+        assert "saved_at" in s
+        assert appconfig.load()["scan_root"] == str(Path.home() / "Pictures")
+        if not os.environ.get("DISPLAY"):
+            print("   (dialog half skipped: no display and no Xvfb)")
+            return
+        from nkfilm import gui
+        assert gui.NKFilmWindow.last_session_text(s) == "roll roll07, target nlp, 1333 dpi"
+        win = gui.NKFilmWindow()
+
+        class _Dialog:
+            seen = []
+            answer = gui.Gtk.ResponseType.OK
+
+            def __init__(self, *a, **k):
+                _Dialog.seen.append(k.get("text"))
+
+            def format_secondary_text(self, t, *a, **k):
+                _Dialog.secondary = t
+
+            def add_button(self, *a, **k):
+                pass
+
+            def set_default_response(self, *a, **k):
+                pass
+
+            def run(self):
+                return _Dialog.answer
+
+            def destroy(self):
+                pass
+
+        real_dialog = gui.Gtk.MessageDialog
+        gui.Gtk.MessageDialog = _Dialog
+        try:
+            _Dialog.answer = gui.Gtk.ResponseType.CANCEL
+            assert win._restore_last_session_prompt() is False   # Start fresh
+            assert win.target_combo.get_active_text() == "negpy"
+            # the file stays for next time
+            assert appconfig.last_session()["roll"] == "roll07"
+            _Dialog.seen.clear()
+            _Dialog.answer = gui.Gtk.ResponseType.OK
+            assert win._restore_last_session_prompt() is True    # Restore
+            assert _Dialog.seen == ["Restore the settings from your last session?"]
+            assert "roll07" in _Dialog.secondary and "nlp" in _Dialog.secondary
+            assert win.roll_entry.get_text() == "roll07"
+            assert win.target_combo.get_active_text() == "nlp"
+            assert win.dpi_combo.get_active_text() == "1333"
+            assert appconfig.load()["scan_root"] == str(tmp / "pics")
+            # ... and with nothing saved there is no dialog at all
+            gui.Gtk.MessageDialog = lambda *a, **k: (_ for _ in ()).throw(AssertionError("dialog shown"))
+            (tmp / "nkfilm" / "config.json").write_text(json.dumps({"scan_root": str(tmp)}))
+            assert win._restore_last_session_prompt() is False
+        finally:
+            gui.Gtk.MessageDialog = real_dialog
+    finally:
+        if win is not None:
+            win.destroy()
+        if old_xdg is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = old_xdg
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

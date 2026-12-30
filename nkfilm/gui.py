@@ -9,6 +9,8 @@ scanner stays under one owner.
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -262,12 +264,17 @@ PLAIN_TIPS = {
             "name, and the writer puts the notes and the roll log in a folder "
             "of the same name.",
     "Strip (0 auto)": "Which strip of frames on the film you are scanning. "
-                      "Leave it at 0 and the app finds the strips itself.",
+                      "Leave it at 0 and the app finds the strips itself. "
+                      "A strip number that is already on disk puts the new "
+                      "frames after the existing ones instead of overwriting them.",
     "Target": "Which program will open the saved files.\n"
-              "negpy - our own editor: saves a matching infrared file too\n"
-              "nlp - Negative Lab Pro inside Lightroom (no infrared file)\n"
-              "dng - a Camera Raw style file for Lightroom / Photoshop\n"
-              "vuescan - plain names, for comparing against VueScan.",
+              "negpy - our own editor: saves the matching infrared file too\n"
+              "nlp - Negative Lab Pro inside Lightroom: also saves the matching infrared file\n"
+              "dng - a Camera Raw style file for Lightroom / Photoshop: infrared goes inside the file\n"
+              "vuescan - plain names, for comparing against VueScan.\n"
+              "negpy is the usual choice: it saves the matching infrared file, "
+              "and dust removal plus nkscan ICE are switched off and greyed out "
+              "here because NegPy does its own cleaning from that IR file.",
     "DPI": "How finely the scanner samples the film. 4000 dpi is full "
            "resolution for this scanner; lower is quicker and smaller.",
     "Samples": "How many times the scanner reads each line as the film moves "
@@ -428,6 +435,47 @@ def _live_caption(p):
     return "   ".join(bits)
 
 
+def frame_summary(sidecar):
+    """One short line for a frame row, read from the frame's own sidecar.
+
+    e.g. 'cleaned 0.7 % - GEM 1 - ROC off'.  Absent parts are left out.
+    """
+    if not isinstance(sidecar, dict):
+        return ""
+    bits = []
+    ice = sidecar.get("ice") or {}
+    mf = ice.get("masked_fraction")
+    if mf is not None:
+        try:
+            bits.append(f"cleaned {float(mf) * 100.0:.1f} %")
+        except (TypeError, ValueError):
+            pass
+    gem = sidecar.get("gem") or {}
+    lvl = gem.get("level")
+    if lvl is not None:
+        try:
+            if float(lvl) > 0:
+                bits.append(f"GEM {float(lvl):g}")
+        except (TypeError, ValueError):
+            pass
+    roc = sidecar.get("roc") or {}
+    rl = roc.get("level") if isinstance(roc, dict) else None
+    try:
+        rl = int(rl) if rl is not None else 0
+    except (TypeError, ValueError):
+        rl = 0
+    bits.append(f"ROC {rl}" if rl > 0 else "ROC off")
+    return " - ".join(bits)
+
+
+def notify_argv(n_frames):
+    """The notify-send command line for a finished strip (None if none saved)."""
+    if not n_frames:
+        return None
+    return ["notify-send", "Perf4000",
+            f"Strip complete - {int(n_frames)} frame{'s' if int(n_frames) != 1 else ''} saved"]
+
+
 def _previous_caption(p, frame=None, total=None):
     """The live line, prefixed so the picture is plainly the PREVIOUS frame.
 
@@ -490,6 +538,7 @@ class PreviewArea(Gtk.DrawingArea):
         self._cursor = None
         self.caption = None      # overlay text over the image (live progress)
         self.busy_text = None    # shown instead of any image while an op runs
+        self.highlight = None    # box index briefly lit when its row is clicked
         self.set_size_request(760, 190)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK
                         | Gdk.EventMask.BUTTON_RELEASE_MASK
@@ -501,6 +550,41 @@ class PreviewArea(Gtk.DrawingArea):
         self.connect("motion-notify-event", self._on_motion)
         self.connect("button-release-event", self._on_release)
         self.connect("scroll-event", self._on_scroll)
+
+    @staticmethod
+    def empty_hint():
+        """The grey hint shown while there is no picture at all."""
+        return "Press Preview strip to find the frames"
+
+    def focus_box(self, i):
+        """Light box `i` briefly and scroll the pane so it is centred."""
+        if self.pixbuf is None or not (0 <= i < len(self.boxes)):
+            return
+        self.highlight = i
+        sw = getattr(self, "sw", None)
+        if sw is not None:
+            sc = self._scale()
+            x0, y0 = self._origin()
+            b = self.boxes[i]
+            c0, c1 = b["cols"]
+            r0, r1 = b["rows"]
+            cx = x0 + (c0 + c1) / 2.0 * sc
+            cy = y0 + (r0 + r1) / 2.0 * sc
+            for adj, want, view in ((sw.get_hadjustment(), cx,
+                                     sw.get_allocated_width()),
+                                    (sw.get_vadjustment(), cy,
+                                     sw.get_allocated_height())):
+                if adj is None:
+                    continue
+                lo, hi = adj.get_lower(), adj.get_upper() - adj.get_page_size()
+                adj.set_value(max(lo, min(hi, want - view / 2.0)))
+        self.queue_draw()
+        GLib.timeout_add(700, self._clear_highlight)
+
+    def _clear_highlight(self):
+        self.highlight = None
+        self.queue_draw()
+        return False
 
     # ------------------------------------------------------------- geometry
     def _fit_scale(self):
@@ -802,6 +886,17 @@ class PreviewArea(Gtk.DrawingArea):
                 cr.move_to((w - ext.width) / 2.0 - ext.x_bearing,
                            (h + ext.height) / 2.0)
                 cr.show_text(self.busy_text)
+            elif not self.caption:
+                # empty-state hint: nothing has been previewed yet
+                hint = self.empty_hint()
+                cr.set_source_rgb(0.55, 0.55, 0.55)
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL,
+                                    cairo.FONT_WEIGHT_NORMAL)
+                cr.set_font_size(16)
+                ext = cr.text_extents(hint)
+                cr.move_to((w - ext.width) / 2.0 - ext.x_bearing,
+                           (h + ext.height) / 2.0)
+                cr.show_text(hint)
             return False
         pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
         scale = self._scale()
@@ -828,11 +923,16 @@ class PreviewArea(Gtk.DrawingArea):
             r0, r1 = b["rows"]
             bx, by = x0 + c0 * scale, y0 + r0 * scale
             bw, bh = (c1 - c0) * scale, (r1 - r0) * scale
-            cr.set_line_width(2)
-            if b.get("blank"):
-                cr.set_source_rgb(0.9, 0.75, 0.1)
+            if self.highlight == i - 1:
+                # briefly lit: the frame whose row was just clicked
+                cr.set_line_width(4)
+                cr.set_source_rgb(0.35, 0.65, 1.0)
             else:
-                cr.set_source_rgb(0.1, 0.85, 0.4)
+                cr.set_line_width(2)
+                if b.get("blank"):
+                    cr.set_source_rgb(0.9, 0.75, 0.1)
+                else:
+                    cr.set_source_rgb(0.1, 0.85, 0.4)
             cr.rectangle(bx, by, bw, bh)
             cr.stroke()
             cr.set_source_rgb(0.95, 0.95, 0.95)
@@ -863,6 +963,7 @@ class NKFilmWindow(Gtk.Window):
         self.offset_spins = {}
         self.busy = False
         self._frames_blank = False     # offset panel cleared while preview/measure run
+        self._frame_summaries = {}     # frame index -> grey summary from its sidecar
         self._scanner_media = None      # True/False once probed, else None
         self._scanner_probe_at = 0.0
         self._scanner_probe_running = False
@@ -882,6 +983,69 @@ class NKFilmWindow(Gtk.Window):
         logfile.prune()
         return True
 
+    # --------------------------------------------------- last session
+    def _save_last_session(self):
+        """Remember the settings, roll and scan folder for next launch."""
+        try:
+            from . import appconfig
+            data = self._settings_from_widgets()
+            data["roll"] = self.roll_entry.get_text().strip()
+            data["scan_root"] = str(self._scan_root())
+            appconfig.save_last_session(data)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"last session not saved: {exc}")
+
+    @staticmethod
+    def last_session_text(session):
+        """One line naming a saved session: roll, target and dpi."""
+        roll = session.get("roll") or "-"
+        target = session.get("target") or "-"
+        dpi = session.get("dpi") or "-"
+        return f"roll {roll}, target {target}, {dpi} dpi"
+
+    def apply_last_session(self, session):
+        """Put a saved session's settings, roll and scan folder back in place."""
+        self._apply_settings(session)
+        if session.get("roll"):
+            self.roll_entry.set_text(str(session["roll"]))
+        root = session.get("scan_root")
+        if root:
+            try:
+                from . import appconfig
+                self._restoring_session = True
+                try:
+                    btn = getattr(self, "scan_root_btn", None)
+                    if btn is not None and Path(str(root)).is_dir():
+                        btn.set_current_folder(str(root))
+                finally:
+                    self._restoring_session = False
+                appconfig.set_scan_root(root)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"scan folder not restored: {exc}")
+        self._apply_target_rules(self.target_combo.get_active_text() or "negpy")
+        self.log(f"restored the last session: {self.last_session_text(session)}")
+
+    def _restore_last_session_prompt(self):
+        """Ask whether to restore the last session (nothing saved: no dialog)."""
+        from . import appconfig
+        session = appconfig.last_session()
+        if not session:
+            return False
+        dlg = Gtk.MessageDialog(transient_for=self, modal=True,
+                                message_type=Gtk.MessageType.QUESTION,
+                                buttons=Gtk.ButtonsType.NONE,
+                                text="Restore the settings from your last session?")
+        dlg.format_secondary_text(self.last_session_text(session))
+        dlg.add_button("Start fresh", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Restore", Gtk.ResponseType.OK)
+        dlg.set_default_response(Gtk.ResponseType.OK)
+        resp = dlg.run()
+        dlg.destroy()
+        if resp == Gtk.ResponseType.OK:
+            self.apply_last_session(session)
+            return True
+        return False          # Start fresh: the file stays for next time
+
     def _on_delete_event(self, *_):
         """Refuse to close the window while a frame is still being written.
 
@@ -896,6 +1060,7 @@ class NKFilmWindow(Gtk.Window):
             self.log("still saving a frame - the window closes when the write has finished")
             self.set_status("saving: wait for the save bar to finish")
             return True   # stop the close
+        self._save_last_session()
         return False
 
     # ------------------------------------------------------------- layout
@@ -964,6 +1129,16 @@ class NKFilmWindow(Gtk.Window):
             "It shows only while a frame is being processed and written, which "
             "carries on after the scanner has finished the frame.")
         bar.pack_start(self.progress_save, False, False, 4)
+        # the activity line: the run in plain words ('scanning frame 4 of 6',
+        # 'saving frame 3 of 6 - cleaning dust').  Hidden when nothing runs.
+        self.activity_label = Gtk.Label()
+        self.activity_label.set_halign(Gtk.Align.START)
+        self.activity_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.activity_label.set_no_show_all(True)
+        self.activity_label.set_tooltip_text(
+            "What the app is doing right now, in plain words: the frame the "
+            "scanner is capturing, or the frame being cleaned up and saved.")
+        bar.pack_start(self.activity_label, False, False, 6)
         self.scanner_label = Gtk.Label()
         self.scanner_label.set_halign(Gtk.Align.END)
         self.scanner_label.set_tooltip_text(
@@ -1265,7 +1440,15 @@ class NKFilmWindow(Gtk.Window):
         sw = Gtk.ScrolledWindow()
         sw.set_size_request(-1, 120)
         sw.add(self.frame_list)
+        self.frame_list.connect("row-activated", self._on_frame_row_activated)
         right.pack_start(sw, True, True, 0)
+        self.btn_apply_all = Gtk.Button(label="Apply all suggestions")
+        self.btn_apply_all.set_tooltip_text(
+            "Set every frame's offset to the suggested value (the measured "
+            "lead and trail difference) and redraw the boxes.")
+        self.btn_apply_all.set_sensitive(False)
+        self.btn_apply_all.connect("clicked", self.on_apply_all_suggestions)
+        right.pack_start(self.btn_apply_all, False, False, 0)
         pane.pack_start(right, False, False, 0)
 
         # log
@@ -1690,9 +1873,21 @@ values leave the control as it is."""
             self.progress_save.pulse()
         self.progress_save.set_text(prog.describe_writer(writer))
 
+    def _update_activity(self, p):
+        """The header activity line, in plain words, from the progress record."""
+        from . import progress as prog
+        text = prog.describe_activity(p)
+        if text:
+            self.activity_label.set_text(text)
+            if not self.activity_label.get_visible():
+                self.activity_label.show()
+        elif self.activity_label.get_visible():
+            self.activity_label.hide()
+
     def _tick_progress(self):
         from . import progress as prog
         p = prog.read()
+        self._update_activity(p)
         scan = prog.scan_of(p)
         writer = prog.writer_of(p)
         self._update_save_bar(writer)
@@ -1984,6 +2179,7 @@ values leave the control as it is."""
         plan_path = Path(out) / "plan.json"
         self.plan_path = plan_path
         self.plan = json.loads(plan_path.read_text())
+        self._frame_summaries = self._summaries_from_dir(Path(out))
         self.populate_frames()
         thumb = Path(out) / "preview_thumbnail.tif"
         img = None
@@ -2108,6 +2304,10 @@ values leave the control as it is."""
             w = getattr(self, attr, None)
             if w is not None and w.get_sensitive():
                 w.set_sensitive(False)
+        # Apply all suggestions: idle, and only when there is something to apply
+        want = (not job_running) and self._has_suggestions()
+        if self.btn_apply_all.get_sensitive() != want:
+            self.btn_apply_all.set_sensitive(want)
         return writer
 
     def populate_frames(self):
@@ -2137,6 +2337,14 @@ values leave the control as it is."""
             if m.get("note"):
                 lbl.set_tooltip_text(m["note"])
             row.pack_start(lbl, True, True, 0)
+            summary = (getattr(self, "_frame_summaries", None) or {}).get(e["index"])
+            if summary:
+                # what the sidecar says was done to this frame, in small grey
+                sl = Gtk.Label()
+                sl.set_markup(f"<small><span foreground='#777777'>{summary}</span></small>")
+                sl.set_halign(Gtk.Align.START)
+                sl.set_tooltip_text("From the frame's own sidecar file")
+                row.pack_start(sl, False, False, 0)
             # the spin (+ / - and typed entry) is always there, baseline 0.00:
             # an offset that was never set reads as 0 (no shift), the row label
             # says why there is no suggestion
@@ -2156,6 +2364,64 @@ values leave the control as it is."""
             box.add(row)
             self.frame_list.add(box)
             self.frame_list.show_all()
+        # the Apply-all button follows what the plan has
+        self._update_sensitivity()
+
+    def _on_frame_row_activated(self, _listbox, row):
+        """A frame row was clicked: light its box on the strip and centre it."""
+        if not self.plan:
+            return
+        rows = self.frame_list.get_children()
+        try:
+            i = rows.index(row)
+        except ValueError:
+            return
+        frames = self.plan.get("frames") or []
+        if not (0 <= i < len(frames)):
+            return
+        idx = frames[i]["index"]
+        # preview.boxes only holds frames that have a thumbnail slice
+        box_i = -1
+        for e in frames:
+            if "thumb_cols" in e:
+                box_i += 1
+            if e["index"] == idx:
+                break
+        else:
+            return
+        if "thumb_cols" in frames[i]:
+            self.preview.focus_box(box_i)
+
+    def _has_suggestions(self):
+        return bool(self.plan and any(
+            e.get("suggest_mm") is not None for e in self.plan.get("frames") or []))
+
+    def on_apply_all_suggestions(self, *_):
+        """Set every suggested offset at once, write the plan, redraw boxes."""
+        if self.busy or self.preview.locked or not self.plan:
+            return
+        n = 0
+        for e in self.plan.get("frames") or []:
+            s = e.get("suggest_mm")
+            if s is None:
+                continue
+            e["offset_mm"] = round(float(s), 2)
+            e["offset_source"] = "suggest"
+            n += 1
+            spin = self.offset_spins.get(e["index"])
+            if spin is not None:
+                spin.handler_block_by_func(self._offset_changed)
+                spin.set_value(e["offset_mm"])
+                spin.handler_unblock_by_func(self._offset_changed)
+        if not n:
+            return
+        try:
+            if self.plan_path:
+                self.plan_path.write_text(json.dumps(self.plan, indent=2))
+        except OSError:
+            pass
+        self.log(f"offsets: {n} frame(s) set to the suggested value")
+        self._refresh_boxes()
 
     def _offset_changed(self, spin, idx):
         if not self.plan:
@@ -2199,6 +2465,7 @@ values leave the control as it is."""
         """Show an existing plan: frames, boxes and thumbnail from its folder."""
         self.plan_path = Path(path)
         self.plan = json.loads(self.plan_path.read_text())
+        self._frame_summaries = self._summaries_from_dir(self.plan_path.parent)
         self.populate_frames()
         thumb = self.plan_path.parent / "preview_thumbnail.tif"
         img = None
@@ -2304,6 +2571,8 @@ values leave the control as it is."""
 
     def _on_scan_root_changed(self, btn):
         """The user picked a new Scan folder: persist it and use it from now on."""
+        if getattr(self, "_restoring_session", False):
+            return          # a restored session does not re-save its own folder
         folder = btn.get_current_folder() or btn.get_filename()
         if not folder:
             return
@@ -2406,6 +2675,7 @@ values leave the control as it is."""
                  f"exposure={adv['exposure']} clip_guard={adv['clip_guard']} "
                  f"passes={adv['passes']} hdr={adv['hdr']} superfine={adv['superfine']} "
                  f"gem={adv.get('gem', 0):g} roc={adv.get('roc', 0)} ir={adv['ir']}")
+        self._save_last_session()
 
         def done(rc, text):
             self.log(text)
@@ -2463,6 +2733,7 @@ values leave the control as it is."""
         self.log(f"auto start: plan={plan_path} roll={roll} strip={strip} "
                  f"target={target} dpi={dpi} samples={samples} out_dpi={out_dpi} "
                  f"compress={compress} measure_dpi={mdpi} ir={adv['ir']}")
+        self._save_last_session()
 
         def done(rc, text):
             self.log(text)
@@ -2479,6 +2750,70 @@ values leave the control as it is."""
                     **self._advanced())
 
     # ------------------------------------------------------ scan complete
+    @staticmethod
+    def _summaries_from_files(files):
+        """{frame index: grey summary} from the sidecar beside each saved file."""
+        out = {}
+        for i, f in enumerate(files or [], 1):
+            side = Path(f).with_suffix(".json")
+            try:
+                data = json.loads(side.read_text())
+            except Exception:  # noqa: BLE001
+                continue
+            if not isinstance(data, dict):
+                continue
+            idx = data.get("frame_index_in_strip") or i
+            text = frame_summary(data)
+            if text:
+                try:
+                    out[int(idx)] = text
+                except (TypeError, ValueError):
+                    out[i] = text
+        return out
+
+    @staticmethod
+    def _summaries_from_dir(directory):
+        """{frame index: grey summary} from any frame sidecars in a folder."""
+        out = {}
+        try:
+            sides = sorted(Path(directory).glob("*.json"))
+        except OSError:
+            return out
+        for side in sides:
+            if side.name == "plan.json":
+                continue
+            try:
+                data = json.loads(side.read_text())
+            except Exception:  # noqa: BLE001
+                continue
+            if not isinstance(data, dict) or "stem" not in data:
+                continue
+            idx = data.get("frame_index_in_strip")
+            if idx is None:
+                continue
+            text = frame_summary(data)
+            if text:
+                try:
+                    out.setdefault(int(idx), text)
+                except (TypeError, ValueError):
+                    pass
+        return out
+
+    def _notify_strip_done(self, n):
+        """Tell the desktop a strip finished - only when the window is not in front."""
+        argv = notify_argv(n)
+        if not argv:
+            return
+        try:
+            if not shutil.which(argv[0]):
+                return
+            if self.is_active():
+                return          # the user is looking at the window already
+            subprocess.run(argv, check=False, timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _scan_finished(self, text, roll, strip, offer_eject=True):
         """A scan has just finished: say so, show the output, offer eject."""
         import re
@@ -2497,6 +2832,15 @@ values leave the control as it is."""
                 pass
         where = f"{roll or '-'} strip {strip_no if strip_no is not None else 'auto'}"
         self.log(f"SCAN COMPLETE  ·  {where}  ·  {n} frames")
+        # per-frame summaries from the sidecars beside the saved frames
+        try:
+            self._frame_summaries.update(self._summaries_from_files(rgb))
+            if self.plan:
+                self.populate_frames()
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"frame summaries: {exc}")
+        # a desktop notification when the window is not in front
+        self._notify_strip_done(n)
         if rgb:
             try:
                 # the strip pane shows the final output: the last frame written
@@ -2578,6 +2922,10 @@ class NKFilmApp(Gtk.Application):
                 win.load_plan(Path(self.plan_path))
             except Exception as exc:  # noqa: BLE001
                 win.log(f"plan: {exc}")
+        try:
+            win._restore_last_session_prompt()
+        except Exception as exc:  # noqa: BLE001
+            win.log(f"last session: {exc}")
 
 
 def main(argv=None):
