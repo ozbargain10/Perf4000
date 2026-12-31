@@ -27,7 +27,7 @@ try:  # Gtk 4 typelib is not installed on M90q; the app targets 3.0
 except (ValueError, ImportError) as exc:  # pragma: no cover
     raise SystemExit(f"GTK 3 is required: {exc}")
 
-from . import api, liveframe, measure, outputs, presets
+from . import api, cli, liveframe, measure, outputs, presets
 
 APP_ID = "au.homelab.perf4000"
 
@@ -186,6 +186,11 @@ progressbar.nk-prog trough, progressbar.nk-prog progress {
 .nk-prog-pct {
     color: #2b3138;
 }
+.nk-bad {
+    border-color: #c0392b;
+    box-shadow: 0 0 0 1px #c0392b inset;
+}
+
 scrollbar {
     background-color: transparent;
     border: none;
@@ -319,8 +324,9 @@ PLAIN_TIPS = {
     "HDR": "Also scan a darker and a brighter copy of each frame and merge "
            "them, so highlights and shadows both keep detail. Slow.",
     "Frames": "Which frames to scan, by their number on the strip.\n"
-              "Empty scans all; or one (3), a list (1,4) or a range (1-2,4). "
-              "The rest are left alone.",
+              "Empty or all means every frame; otherwise one (3), a list (1,4), "
+              "a range (1-3) or any mix (1, 3-4, 6). Spaces are fine.\n"
+              "A number the strip does not have is refused. The rest are left alone.",
     "WB": "White balance.\n"
           "default - each colour is metered per frame, taking out the orange "
           "cast on negatives\n"
@@ -3018,6 +3024,33 @@ values leave the control as it is."""
         lines.append(row("Output", f"{out_dpi} dpi, {compress} compression"))
         return "\n".join(lines)
 
+    def _frames_field_ok(self, text, against_plan=True):
+        """Check the Frames field before the scanner is driven.
+
+        Returns True when the choice parses (and, with against_plan, names
+        frames the plan holds).  On a bad choice the reason goes to the log,
+        the field is marked, and the caller stops before any dialog."""
+        valid = None
+        if against_plan and self.plan and self.plan.get("frames"):
+            valid = [e["index"] for e in self.plan["frames"]]
+        try:
+            cli.parse_frame_selection(text, valid=valid)
+        except ValueError as exc:
+            msg = str(exc).replace("--frames: ", "")
+            self.log(f"Frames: {msg}")
+            self.set_status("check the Frames field")
+            self._mark_frames_field(bad=True)
+            return False
+        self._mark_frames_field(bad=False)
+        return True
+
+    def _mark_frames_field(self, bad):
+        ctx = self.frames_entry.get_style_context()
+        if bad:
+            ctx.add_class("nk-bad")
+        else:
+            ctx.remove_class("nk-bad")
+
     def on_scan(self, *_):
         if not self.plan_path:
             self.log("run Preview first")
@@ -3035,6 +3068,8 @@ values leave the control as it is."""
             return
         adv = self._advanced()
         frames_text = self.frames_entry.get_text().strip() or "all"
+        if not self._frames_field_ok(frames_text):
+            return
         # a strip moves film; confirm before the scanner is driven
         dlg = Gtk.MessageDialog(transient_for=self, modal=True,
                                 message_type=Gtk.MessageType.QUESTION,
@@ -3091,6 +3126,8 @@ values leave the control as it is."""
                                 text="Run the whole strip unattended?")
         adv = self._advanced()
         frames_text = self.frames_entry.get_text().strip() or "all"
+        if not self._frames_field_ok(frames_text, against_plan=False):
+            return
         e = GLib.markup_escape_text
         dlg.format_secondary_markup(
             f"Steps: <b>preview, measure at {mdpi} dpi, scan and eject</b>\n"

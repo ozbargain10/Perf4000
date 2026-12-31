@@ -19,6 +19,7 @@ import argparse
 import base64
 import functools
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -133,34 +134,85 @@ def _rect_tuple(r):
     return tuple(int(x) for x in r)
 
 
-def _parse_index_list(text, what="--frames"):
-    """"1,3,5" or "1-2,4" -> sorted frame numbers, each once.
+_ALL_WORDS = ("all", "*", "every", "everything")
 
-    A range is inclusive: 1-3 is 1, 2, 3.  A bad token is a clean error,
-    not a traceback."""
+
+def _index_ranges(indices):
+    """[1, 2, 3, 5] -> "1-3, 5" for a message."""
+    nums = sorted(set(indices))
+    spans = []
+    for n in nums:
+        if spans and n == spans[-1][1] + 1:
+            spans[-1][1] = n
+        else:
+            spans.append([n, n])
+    return ", ".join(f"{a}" if a == b else f"{a}-{b}" for a, b in spans)
+
+
+def parse_frame_selection(text, valid=None, what="--frames"):
+    """Parse a frame selection into sorted frame numbers, or None for every frame.
+
+    Accepts "1,3", "1-3, 5", "1 - 3 5", "3,1,2", "03", "1..3" and "all".
+    Ranges are inclusive and may be written either way round (3-1 is 1-3);
+    separators are commas, semicolons or any run of spaces; duplicate numbers
+    collapse.  When `valid` is given (the frame numbers the plan holds) a
+    number outside it is an error naming the valid frames.  A token that is
+    not a number or a range is an error naming the token.  Raises ValueError
+    with the message; callers turn it into a SystemExit (CLI) or a log line
+    (window)."""
+    if text is None:
+        return None
+    s = str(text).strip()
+    if not s:
+        return None
+    low = s.lower()
+    if low in _ALL_WORDS:
+        return None
+    # one spelling of the dash, and no spaces around it so "1 - 3" is a range
+    for dash in ("\u2013", "\u2014", "\u2212", ".."):
+        s = s.replace(dash, "-")
+    s = re.sub(r"\s*-\s*", "-", s)
     out = []
-    for part in str(text).split(","):
-        part = part.strip()
+    for part in re.split(r"[,;\s]+", s):
         if not part:
             continue
-        if "-" in part[1:]:
-            lo, sep, hi = part.partition("-")
-            try:
-                a, b = int(lo), int(hi)
-            except ValueError:
-                raise SystemExit(f"{what}: not a frame number or range: {part!r}")
-            if a < 1 or b < a:
-                raise SystemExit(f"{what}: bad range: {part!r}")
-            out.extend(range(a, b + 1))
+        if "-" in part:
+            bits = part.split("-")
+            if len(bits) == 2 and bits[0] == "" and bits[1].isdigit():
+                raise ValueError(f"{what}: frame numbers start at 1: {part!r}")
+            if len(bits) != 2 or not all(b.isdigit() for b in bits):
+                raise ValueError(f"{what}: {part!r} is not a frame number or a range "
+                                 f"like 1-3 (try 1, 1,4 or 1-3,5)")
+            a, b = int(bits[0]), int(bits[1])
+            if a < 1 or b < 1:
+                raise ValueError(f"{what}: frame numbers start at 1: {part!r}")
+            out.extend(range(min(a, b), max(a, b) + 1))
             continue
-        try:
-            n = int(part)
-        except ValueError:
-            raise SystemExit(f"{what}: not a frame number: {part!r}")
+        if not part.isdigit():
+            raise ValueError(f"{what}: {part!r} is not a frame number or a range "
+                             f"like 1-3 (try 1, 1,4 or 1-3,5)")
+        n = int(part)
         if n < 1:
-            raise SystemExit(f"{what}: frame numbers start at 1: {part!r}")
+            raise ValueError(f"{what}: frame numbers start at 1: {part!r}")
         out.append(n)
-    return sorted(set(out))
+    picked = sorted(set(out))
+    if valid is not None:
+        allowed = sorted(set(int(v) for v in valid))
+        missing = [n for n in picked if n not in allowed]
+        if missing:
+            has = (f"this strip has frames {_index_ranges(allowed)}"
+                   if allowed else "this plan has no frames yet")
+            raise ValueError(f"{what}: frame {_index_ranges(missing)} is not on "
+                             f"this strip ({has})")
+    return picked
+
+
+def _parse_index_list(text, what="--frames", valid=None):
+    """CLI form of parse_frame_selection: a bad choice is a clean exit, not a traceback."""
+    try:
+        return parse_frame_selection(text, valid=valid, what=what)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
 
 
 def _parse_offsets(text):
@@ -391,7 +443,7 @@ def _measure_frames(s, discovery, plan, plan_path, dpi, film, fmt,
     frames = plan["frames"]
     strip = plan.get("strip")
     if wanted:
-        wanted = _parse_index_list(wanted)
+        wanted = _parse_index_list(wanted, valid=[e["index"] for e in frames])
     print(f"measuring at {dpi} dpi, samples 1, no IR")
     exposures = None
     focus = "auto"
@@ -849,7 +901,8 @@ def cmd_scan(args):
 
     selected = None
     if args.frames:
-        selected = _parse_index_list(args.frames)
+        selected = _parse_index_list(args.frames,
+                                     valid=[e["index"] for e in frames])
 
     is_mono = film.lower() in ("mono", "monochrome", "mononegative")
     clean = bool(args.clean) and not is_mono
@@ -1440,7 +1493,8 @@ def build_parser():
     p.add_argument("--fast", action="store_true",
                    help=f"super quick pass at {MEASURE_FAST_DPI} dpi (overrides --dpi)")
     p.add_argument("--frames", default=None,
-                   help="which frames to measure: 1, 1,4, 1-2,4 (default: every frame)")
+                   help="which frames to measure: 1, 1,4, 1-3, '1, 3-4, 6', or all "
+                        "(default: every frame; a number not on the strip is an error)")
     p.add_argument("--film", default=None)
     p.add_argument("--format", default=None)
     p.add_argument("--bright", type=float, default=None)
@@ -1474,7 +1528,8 @@ def build_parser():
                         "deflate = zlib+predictor, what negpy writes; zstd is slightly "
                         "smaller and faster; none = raw)")
     p.add_argument("--frames", default=None,
-                   help="which frames to scan: 1, 1,4, 1-2,4 (default: every frame)")
+                   help="which frames to scan: 1, 1,4, 1-3, '1, 3-4, 6', or all "
+                        "(default: every frame; a number not on the strip is an error)")
     p.add_argument("--offset", default=None)
     p.add_argument("--film", default=None)
     p.add_argument("--format", default=None)
@@ -1563,7 +1618,8 @@ def build_parser():
 
     p = sub.add_parser("auto", help="preview, measure, scan and eject in one go")
     p.add_argument("--frames", default=None,
-                   help="which frames to scan: 1, 1,4, 1-2,4 (default: every frame)")
+                   help="which frames to scan: 1, 1,4, 1-3, '1, 3-4, 6', or all "
+                        "(default: every frame; a number not on the strip is an error)")
     p.add_argument("--plan", required=True,
                    help="plan.json to write and read (its folder gets the "
                         "thumbnail and the scan plan)")

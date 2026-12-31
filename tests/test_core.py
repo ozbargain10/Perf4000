@@ -270,12 +270,90 @@ def test_parse_frames_accepts_lists_and_ranges():
     assert cli._parse_index_list("1-3") == [1, 2, 3]
     assert cli._parse_index_list("3,1-2,2") == [1, 2, 3]   # sorted, no repeats
     assert cli._parse_index_list("1-4,2-3") == [1, 2, 3, 4]
-    for bad in ("0", "3-2", "a-b", "1-", "-2", "x"):
+    for bad in ("0", "a-b", "1-", "-2", "x"):
         try:
             cli._parse_index_list(bad)
             assert False, bad
         except SystemExit:
             pass
+
+
+def test_frame_selection_accepts_every_spelling_of_the_same_choice():
+    from perf4000.cli import parse_frame_selection as P
+    valid = [1, 2, 3, 4, 5, 6]
+    # same answer, many ways to type it
+    for text in ("1, 3-4, 6", "1,3-4,6", "1 , 3 - 4 , 6", "1;3-4;6",
+                 "6 4-3 1", "01,03,04,06", "1,3\u20134,6", "1,3..4,6", "1,,3-4,,6"):
+        assert P(text, valid) == [1, 3, 4, 6], text
+    assert P("1-3, 5", valid) == [1, 2, 3, 5]
+    assert P("3-1", valid) == [1, 2, 3]            # reversed range is the same set
+    assert P("3, 2, 1", valid) == [1, 2, 3]
+    assert P("  2  ", valid) == [2]
+    # empty / words mean every frame
+    for text in (None, "", "   ", "all", "ALL", "*", "every"):
+        assert P(text, valid) is None, text
+
+
+def test_frame_selection_refuses_what_it_cannot_read_and_says_why():
+    from perf4000.cli import parse_frame_selection as P
+    valid = [1, 2, 3, 4, 5, 6]
+    # a number the strip does not have, named with the frames that do
+    for text, bad in (("7", "7"), ("1, 7", "7"), ("5-7", "7"), ("1, 7-8", "7-8")):
+        try:
+            P(text, valid)
+            assert False, text
+        except ValueError as exc:
+            msg = str(exc)
+            assert f"frame {bad} is not on this strip" in msg, msg
+            assert "1-6" in msg, msg
+    # not a number, or a malformed range, names the token and shows the syntax
+    for text, tok in (("x", "'x'"), ("1, x", "'x'"), ("1-", "'1-'"), ("1-2-3", "'1-2-3'"),
+                      ("1,3a", "'3a'"), ("1.5", "'1.5'")):
+        try:
+            P(text, valid)
+            assert False, text
+        except ValueError as exc:
+            msg = str(exc)
+            assert tok in msg, msg
+            assert "range like 1-3" in msg, msg
+    # frame numbers start at 1
+    for text in ("0", "-1", "1, 0"):
+        try:
+            P(text, valid)
+            assert False, text
+        except ValueError as exc:
+            assert "start at 1" in str(exc), str(exc)
+    # a plan with no frames
+    try:
+        P("1", [])
+        assert False
+    except ValueError as exc:
+        assert "no frames yet" in str(exc), str(exc)
+    # the CLI form is a clean exit carrying the same message
+    from perf4000 import cli
+    try:
+        cli._parse_index_list("7", valid=valid)
+        assert False
+    except SystemExit as exc:
+        assert "not on this strip" in str(exc.code), str(exc.code)
+
+
+def test_scan_refuses_a_frame_the_strip_does_not_have():
+    """--frames 7 against a 6-frame plan stops before anything is scanned."""
+    from perf4000 import cli
+    d = Path(tempfile.mkdtemp(prefix="p4fk-"))
+    plan = d / "plan.json"
+    plan.write_text(json.dumps({
+        "strip": [0, 100], "thumb_size": [8, 6],
+        "frames": [{"index": i, "rect": [i * 100, 0, (i + 1) * 100, 6]}
+                   for i in range(1, 7)],
+    }))
+    try:
+        rc = cli.main(["scan", "--plan", str(plan), "--frames", "7",
+                       "--root", str(d / "rolls")])
+        assert False, rc
+    except SystemExit as exc:
+        assert "frame 7 is not on this strip" in str(exc.code), str(exc.code)
 
 
 def test_missing_file_is_a_clean_error():
@@ -2622,6 +2700,50 @@ def test_activity_line_words_from_progress_record():
     ) == "saved frame 3 of 6"
     assert prog.describe_activity({"op": "preview", "phase": "discover"}) == "previewing the strip"
     assert prog.describe_activity({"op": "measure", "phase": "measure"}) == "measuring the frames"
+
+
+def test_frames_field_refuses_a_bad_choice_before_the_dialog():
+    """The Frames field is checked against the plan before Scan opens its
+    confirmation; a bad choice goes to the log and marks the field."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from perf4000 import gui
+    win = gui.NKFilmWindow()
+    win.plan = {"frames": [{"index": i} for i in range(1, 5)]}
+    win.plan_path = Path(tempfile.mkdtemp(prefix="p4ff-")) / "plan.json"
+    seen = []
+    win.log = lambda msg: seen.append(msg)
+    ctx = win.frames_entry.get_style_context()
+
+    # a frame the plan does not hold: refused, named, field marked
+    assert win._frames_field_ok("1, 3-4, 7") is False
+    assert seen and "frame 7 is not on this strip" in seen[-1], seen
+    assert "1-4" in seen[-1], seen
+    assert ctx.has_class("nk-bad")
+
+    # not a number: refused, token named
+    assert win._frames_field_ok("1, x") is False
+    assert "'x'" in seen[-1], seen
+
+    # a good mixed choice clears the mark
+    assert win._frames_field_ok("1, 3-4") is True
+    assert not ctx.has_class("nk-bad")
+    assert win._frames_field_ok("all") is True
+    assert win._frames_field_ok("") is True
+
+    # on_scan stops at the check: no dialog is opened
+    called = []
+    real_dialog = gui.Gtk.MessageDialog
+    gui.Gtk.MessageDialog = lambda *a, **k: called.append(1)
+    try:
+        win.dpi_combo.set_active_id("4000")
+        win.frames_entry.set_text("9")
+        win.on_scan()
+    finally:
+        gui.Gtk.MessageDialog = real_dialog
+    assert not called, "on_scan opened a dialog for a bad frame choice"
+    assert "frame 9 is not on this strip" in seen[-1], seen
 
 
 def test_saved_frame_count_handles_spaces_in_the_roll_name():

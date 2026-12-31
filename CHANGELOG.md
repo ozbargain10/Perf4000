@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.11 - 2026-12-31
+
+- **Frames selection hardened.** `parse_frame_selection` (shared by the window
+  and `--frames`) accepts any mix of numbers and inclusive ranges in any
+  order or spacing: `1`, `1,4`, `1-3`, `1, 3-4, 6`, `1;4`, `1 - 3 5`, `01`,
+  `3-1`, `1..3`, and `all` / empty for every frame. Duplicates collapse and
+  the result is sorted. It refuses what it cannot read, naming the token and
+  showing the syntax, and refuses a frame the plan does not hold, naming the
+  frames that strip has (for example `frame 7 is not on this strip (this
+  strip has frames 1-6)`).
+- The window checks the Frames field before the scan confirmation: a bad
+  choice goes to the log, outlines the field and stops, so no dialog opens.
+  `--frames 7` on the CLI is the same clean error, before anything is scanned.
+- The Frames tooltip and `--frames` help describe the full syntax.
+
 ## 0.4.10
 
 - **The settings column hugs the right edge and stops growing.** The controls inside it hexpand,
