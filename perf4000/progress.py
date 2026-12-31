@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import env as _env
 
-DEFAULT_PATH = Path(_env.get("PROGRESS", "/tmp/perf4000-progress.json"))
+DEFAULT_PATH = _env.runtime_path("PROGRESS", "/tmp/perf4000-progress.json")
 # the pre-rename record: still READ when the new file does not exist
 LEGACY_PATH = Path("/tmp/nkfilm-progress.json")
 

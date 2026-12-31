@@ -19,8 +19,13 @@ import tempfile
 import time
 from pathlib import Path
 
+def _default_root() -> str:
+    from . import env as _env
+    return str(_env.default_scan_root())
+
+
 DEFAULTS = {
-    "scan_root": str(Path.home() / "Pictures"),
+    "scan_root": _default_root(),
 }
 
 

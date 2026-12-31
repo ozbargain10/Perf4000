@@ -33,10 +33,10 @@ import numpy as np
 
 from . import env as _env
 
-DEFAULT_PATH = Path(_env.get("LIVE", "/dev/shm/perf4000-live.bin"))
+DEFAULT_PATH = _env.runtime_path("LIVE", "/dev/shm/perf4000-live.bin")
 if not DEFAULT_PATH.parent.is_dir():
     # /dev/shm is tmpfs on any normal Linux; /tmp is the fallback for the rest
-    DEFAULT_PATH = Path("/tmp/perf4000-live.bin")
+    DEFAULT_PATH = _env.runtime_path("LIVE", "/tmp/perf4000-live.bin")
 
 MAGIC = b"P4LIVE01"
 HEADER_SIZE = 64

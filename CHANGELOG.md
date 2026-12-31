@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.12 - 2026-12-31
+
+- **Two tracks on one host.** A working tree can be run (and edited) while the
+  installed package is in the middle of a scan. A run imported from a source
+  checkout, or with `PERF4000_TRACK=dev`, uses its own progress record, live
+  canvas, stop/cancel flags, log, config folder, roll history and default scan
+  root, all tagged `perf4000-dev-<hash of the checkout>`; the installed .deb
+  keeps the untagged names. The scanner lock stays shared on purpose: one unit,
+  one initiator.
+- The test suite runs under the installed track's layout (`PERF4000_TRACK=installed`);
+  the dev track is covered by tests that spawn a subprocess with a clean env.
+
 ## 0.4.11 - 2026-12-31
 
 - **Frames selection hardened.** `parse_frame_selection` (shared by the window

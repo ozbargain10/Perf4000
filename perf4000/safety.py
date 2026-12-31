@@ -32,13 +32,13 @@ _stop = {"requested": False, "busy": False, "cancel": False}
 # frame it is on: the same safe point a SIGTERM sets.  The GUI's "Stop after
 # frame" button uses it, so a scan started from a terminal can be stopped too.
 from . import env as _env
-STOP_FILE = Path(_env.get("STOP", "/tmp/perf4000-stop"))
+STOP_FILE = _env.runtime_path("STOP", "/tmp/perf4000-stop")
 
 # The hard stop: the nkscan progress callback returns False, the pass fails
 # with nkscan.ScanCancelled and the unread remainder is drained by the driver.
 # Nothing waits for the mechanism and no ABORT is sent, so the unit is left
 # fine.  A separate file from STOP_FILE so the two never get confused.
-CANCEL_FILE = Path(_env.get("CANCEL", "/tmp/perf4000-cancel"))
+CANCEL_FILE = _env.runtime_path("CANCEL", "/tmp/perf4000-cancel")
 
 
 def _handler(signum, _frame):

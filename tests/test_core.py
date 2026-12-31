@@ -26,6 +26,10 @@ os.environ.setdefault("PERF4000_ROLLS_DB",
                       str(Path(tempfile.mkdtemp(prefix="nkfilm-rolls-test-")) / "rolls.db"))
 os.environ.setdefault("XDG_CONFIG_HOME",
                       tempfile.mkdtemp(prefix="nkfilm-cfg-test-"))
+# The suite exercises the installed track's file layout (the .deb's paths); the
+# working-tree "dev track", which tags every runtime file with the checkout hash,
+# is covered by the tests that spawn their own subprocess with a clean env.
+os.environ.setdefault("PERF4000_TRACK", "installed")
 
 
 def _start_xvfb_if_no_display():
@@ -3513,3 +3517,87 @@ if __name__ == "__main__":
         fn()
         print("ok ", name)
     print(f"{len(fns)} tests passed")
+
+
+def test_two_tracks_never_share_a_file_while_both_run():
+    """A working-tree run keeps its own progress, live canvas, stop flags, log,
+    config and scan root; only the scanner lock is shared (one physical unit)."""
+    import subprocess
+
+    here = Path(__file__).resolve().parents[1]
+    clean = {k: v for k, v in os.environ.items()
+             if not k.startswith(("PERF4000_", "NKFILM_", "XDG_"))}
+    clean["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="nkfilm-track-cfg-")
+    clean["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="nkfilm-track-state-")
+    clean["PYTHONPATH"] = str(here)
+    code = (
+        "from perf4000 import env, progress, liveframe, safety, session, logfile, appconfig\n"
+        "print('dev', env.dev_track(), env.dev_tag())\n"
+        "print('progress', progress.DEFAULT_PATH)\n"
+        "print('live', liveframe.DEFAULT_PATH)\n"
+        "print('stop', safety.STOP_FILE)\n"
+        "print('cancel', safety.CANCEL_FILE)\n"
+        "print('log', logfile.default_path())\n"
+        "print('config', appconfig.config_path())\n"
+        "print('root', env.default_scan_root())\n"
+        "print('lock', session.LOCK_FILE)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], cwd=here, env=clean,
+                         capture_output=True, text=True, timeout=60).stdout
+    got = dict(line.split(" ", 1) for line in out.strip().splitlines())
+    assert got["dev"].startswith("True "), got
+    tag = got["dev"].split()[-1]
+    for key in ("progress", "live", "stop", "cancel", "log", "config", "root"):
+        assert f"perf4000-dev-{tag}" in got[key], (key, got[key])
+    # none of the installed track's shared files
+    for installed in ("/tmp/perf4000-progress.json", "/dev/shm/perf4000-live.bin",
+                      "/tmp/perf4000-stop", "/tmp/perf4000-cancel",
+                      "/home/dylan/Pictures"):
+        assert all(v != installed for v in got.values()), installed
+    # the lock is deliberately shared: one unit, one initiator
+    assert got["lock"] == "/tmp/perf4000-scanner.lock"
+
+
+def test_installed_track_keeps_the_untagged_paths():
+    """With PERF4000_TRACK=installed the defaults are the ones the .deb uses."""
+    import subprocess
+
+    here = Path(__file__).resolve().parents[1]
+    clean = {k: v for k, v in os.environ.items()
+             if not k.startswith(("PERF4000_", "NKFILM_", "XDG_"))}
+    clean["PERF4000_TRACK"] = "installed"
+    clean["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="nkfilm-track-state-")
+    clean["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="nkfilm-track-cfg-")
+    code = (
+        "from perf4000 import env, progress, liveframe, safety\n"
+        "print(env.dev_track(), progress.DEFAULT_PATH, liveframe.DEFAULT_PATH, safety.STOP_FILE)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], cwd=here, env=clean,
+                         capture_output=True, text=True, timeout=60).stdout.strip()
+    assert out.split() == ["False", "/tmp/perf4000-progress.json",
+                           "/dev/shm/perf4000-live.bin", "/tmp/perf4000-stop"], out
+
+
+def test_dev_track_stop_flag_is_not_the_installed_one():
+    """clear_stop() in a working-tree run must never delete the live GUI's flag."""
+    import subprocess
+
+    here = Path(__file__).resolve().parents[1]
+    clean = {k: v for k, v in os.environ.items()
+             if not k.startswith(("PERF4000_", "NKFILM_", "XDG_"))}
+    clean["PYTHONPATH"] = str(here)
+    code = ("from perf4000 import safety\n"
+            "print(safety.STOP_FILE, safety.CANCEL_FILE)\n"
+            "safety.request_stop()\n"
+            "print('exists', safety.STOP_FILE.exists())\n"
+            "safety.clear_stop()\n"
+            "print('cleared', not safety.STOP_FILE.exists())\n")
+    out = subprocess.run([sys.executable, "-c", code], cwd=here, env=clean,
+                         capture_output=True, text=True, timeout=60).stdout
+    lines = out.strip().splitlines()
+    stop, cancel = lines[0].split()
+    assert stop != "/tmp/perf4000-stop" and cancel != "/tmp/perf4000-cancel", lines
+    assert "perf4000-dev-" in stop, stop
+    assert lines[1] == "exists True" and lines[2] == "cleared True", lines
+    for f in (stop, cancel):
+        Path(f).unlink(missing_ok=True)

@@ -27,7 +27,7 @@ try:  # Gtk 4 typelib is not installed on M90q; the app targets 3.0
 except (ValueError, ImportError) as exc:  # pragma: no cover
     raise SystemExit(f"GTK 3 is required: {exc}")
 
-from . import api, cli, liveframe, measure, outputs, presets
+from . import api, cli, env, liveframe, measure, outputs, presets
 
 APP_ID = "au.homelab.perf4000"
 
@@ -255,7 +255,7 @@ def _style_stop_now(btn):
     provider.load_from_data(STOP_NOW_CSS)
     ctx.add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     return provider
-DEFAULT_ROOT = Path.home() / "Pictures"
+DEFAULT_ROOT = env.default_scan_root()
 
 # ---------------------------------------------------------------------------
 # Hover tips, in plain words. Keys are the visible text of a label or button;

@@ -26,11 +26,11 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ice, gem, liveframe, logfile, measure, outputs, progress, qc, rolls, rollhist, safety, session, writer as writer_mod
+from . import env as _env, ice, gem, liveframe, logfile, measure, outputs, progress, qc, rolls, rollhist, safety, session, writer as writer_mod
 
 MEDIA_ERROR_HINT = ("eject the film, re-seat it (check the orientation; trim the leader "
                     "if a sticker or tape is at the end), then Preview again")
-DEFAULT_ROOT = Path.home() / "Pictures"
+DEFAULT_ROOT = _env.default_scan_root()
 DUST_FRAC = 0.25
 MEASURE_DPI = 250
 # a super quick pass: the unit's lowest resolution step (its pitch is
