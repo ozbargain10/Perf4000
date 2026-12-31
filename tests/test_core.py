@@ -2651,6 +2651,50 @@ def test_saved_frame_count_handles_spaces_in_the_roll_name():
     assert gui.saved_frame_count("frames saved: 0\n") == 0
 
 
+def test_gui_sidebar_scales_and_panels_collapse():
+    """The settings column grows with the window; Frame offset and Log fold away.
+
+    Both panels start expanded. Clicking their title hides the content and
+    hands the space back to the strip pane; clicking again restores it.
+    """
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from perf4000 import gui
+    old_xdg = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="nkfilm-xdg-")
+    try:
+        win = gui.NKFilmWindow()
+        # the column width follows the body width, clamped
+        class A:
+            width = 0
+        a = A()
+        a.width = 1000
+        win._on_body_allocated(None, a)
+        assert win.side_scroll.get_size_request()[0] == win.SIDEBAR_MIN
+        a.width = 1600
+        win._on_body_allocated(None, a)
+        assert win.side_scroll.get_size_request()[0] == int(1600 * win.SIDEBAR_FRACTION)
+        a.width = 4000
+        win._on_body_allocated(None, a)
+        assert win.side_scroll.get_size_request()[0] == win.SIDEBAR_MAX
+        # controls grow with the column instead of keeping a narrow width
+        assert win.roll_entry.get_hexpand() and win.dpi_combo.get_hexpand()
+        # both panels start expanded and fold on a click
+        assert win.offsets_toggle.get_active() and win.log_toggle.get_active()
+        offsets_body = win.offsets_frame.get_child()
+        log_body = win.log_frame.get_child()
+        assert offsets_body.get_visible() and log_body.get_visible()
+        win.offsets_toggle.set_active(False)
+        win.log_toggle.set_active(False)
+        assert not offsets_body.get_visible() and not log_body.get_visible()
+        assert "\u25b8" in win.offsets_toggle.get_label()
+        win.offsets_toggle.set_active(True)
+        assert offsets_body.get_visible() and not log_body.get_visible()
+    finally:
+        os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+
 def test_activity_label_hidden_without_a_record_and_notify_argv():
     """The header label is hidden when nothing runs; the notify-send line uses
     the real frame count and is skipped when nothing was saved."""

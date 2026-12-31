@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.9
+
+- **The settings column scales with the window.** It was a fixed 430 px box whose controls kept
+  their natural width, so a wider window gave it blank space rather than wider fields (the example
+  in the report). The column is now 28 % of the window width (360 px minimum, 640 px maximum),
+  every control in the value column expands to fill it, the preset row does the same, and the
+  column scrolls vertically when it is taller than the window.
+- **Frame offset and Log can be minimised.** Their titles are now toggle buttons with a triangle
+  (expanded by default: a small down triangle shown, a right one hidden): a click folds the panel away so the strip
+  pane gets the height, and another click brings it back.
+
 ## 0.4.8
 
 - **The strip-complete count is right again.** After a real strip the popup and the log said

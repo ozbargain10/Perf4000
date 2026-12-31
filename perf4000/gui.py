@@ -504,6 +504,32 @@ def saved_frame_count(text, files=None):
     return len(saved_frame_files(text) if files is None else files)
 
 
+def collapsible_frame(title, content, tip=None):
+    """A titled frame whose content folds away when its title is clicked.
+
+    Returns (frame, toggle). The title is a flat toggle button showing a
+    small triangle: DOWN while the content is shown (the default), RIGHT
+    when it is hidden.
+    """
+    frame = Gtk.Frame()
+    btn = Gtk.ToggleButton()
+    btn.set_relief(Gtk.ReliefStyle.NONE)
+    btn.set_active(True)
+
+    def sync(*_):
+        on = btn.get_active()
+        arrow = "\u25be" if on else "\u25b8"
+        btn.set_label(f"{title}  {arrow}")
+        content.set_visible(on)
+
+    btn.connect("toggled", sync)
+    sync()
+    btn.set_tooltip_text(tip or f"Click to hide or show the {title.lower()} panel.")
+    frame.set_label_widget(btn)
+    frame.add(content)
+    return frame, btn
+
+
 def notify_argv(n_frames):
     """The notify-send command line for a finished strip (None if none saved)."""
     if not n_frames:
@@ -1237,7 +1263,14 @@ class NKFilmWindow(Gtk.Window):
 
         # ---- right-hand sidebar: every option, grouped by what it changes
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        side.set_size_request(430, -1)
+        side.set_size_request(self.SIDEBAR_MIN, -1)
+        self.side_panel = side
+        # the column is its own scroller so a tall panel never pushes the
+        # bottom settings off the window
+        side_sw = Gtk.ScrolledWindow()
+        side_sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        side_sw.add(side)
+        self.side_scroll = side_sw
 
         # presets: five slots at the top of the column, one click loads one
         self._preset_data = presets.load()
@@ -1272,6 +1305,7 @@ class NKFilmWindow(Gtk.Window):
             "Scan folder", Gtk.FileChooserAction.SELECT_FOLDER)
         self.scan_root_btn.set_width_chars(10)
         self.scan_root_btn.set_size_request(150, -1)
+        self.scan_root_btn.set_hexpand(True)
         root_now = self._scan_root()
         try:
             if root_now.is_dir():
@@ -1353,6 +1387,7 @@ class NKFilmWindow(Gtk.Window):
             "for every frame, or type one frame (3), a list (1,4) or a range "
             "with a dash (1-2,4). Frames you leave out are not touched.")
         opts.attach(self.frames_entry, 1, row, 1, 1)
+        self._expand_column(opts)
         f_scan.add(opts)
         side.pack_start(f_scan, False, False, 0)
 
@@ -1387,6 +1422,7 @@ class NKFilmWindow(Gtk.Window):
             "Also scan a darker and a brighter copy of each frame and merge them, so the "
             "brightest and darkest parts of the negative both keep their detail. Slow.")
         g_exp.attach(self.hdr_combo, 1, row, 1, 1)
+        self._expand_column(g_exp)
         f_exp = Gtk.Frame(label="Exposure and scan")
         f_exp.add(g_exp)
         side.pack_start(f_exp, False, False, 0)
@@ -1452,6 +1488,7 @@ class NKFilmWindow(Gtk.Window):
         self.roc_combo.set_active(0)
         self.roc_combo.set_tooltip_text(PLAIN_TIPS["ROC"])
         g_clean.attach(self.roc_combo, 1, row, 2, 1)
+        self._expand_column(g_clean)
         f_clean = Gtk.Frame(label="Cleanup")
         f_clean.add(g_clean)
         side.pack_start(f_clean, False, False, 0)
@@ -1482,6 +1519,7 @@ class NKFilmWindow(Gtk.Window):
             "Let a new scan replace a file of the same name. Off by default: the app "
             "stops instead of quietly overwriting a picture you already have.")
         g_lab.attach(self.overwrite_check, 0, row, 2, 1)
+        self._expand_column(g_lab)
         f_lab = Gtk.Frame(label="Labels and files")
         f_lab.add(g_lab)
         side.pack_start(f_lab, False, False, 0)
@@ -1538,7 +1576,6 @@ class NKFilmWindow(Gtk.Window):
         self.zoom_in.connect("clicked", lambda *_: self._zoom_by(+1))
 
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        right.pack_start(Gtk.Label(label="Frame offset (mm)"), False, False, 0)
         self.frame_list = Gtk.ListBox()
         sw = Gtk.ScrolledWindow()
         sw.set_size_request(-1, 120)
@@ -1552,25 +1589,29 @@ class NKFilmWindow(Gtk.Window):
         self.btn_apply_all.set_sensitive(False)
         self.btn_apply_all.connect("clicked", self.on_apply_all_suggestions)
         right.pack_start(self.btn_apply_all, False, False, 0)
-        pane.pack_start(right, False, False, 0)
+        self.offsets_frame, self.offsets_toggle = collapsible_frame(
+            "Frame offset (mm)", right,
+            "Click to hide or show the frame offset list.")
+        pane.pack_start(self.offsets_frame, False, False, 0)
 
         # log
-        log_frame = Gtk.Frame(label="Log")
         from . import logfile as _lf
-        log_frame.set_tooltip_text(
-            f"What the app is doing, and every error.  Also written to {_lf.LOG_PATH}")
         self.log_view = Gtk.TextView()
         self.log_view.set_editable(False)
         self.log_view.set_monospace(True)
         sw2 = Gtk.ScrolledWindow()
         sw2.set_size_request(-1, 170)
         sw2.add(self.log_view)
-        log_frame.add(sw2)
-        pane.pack_start(log_frame, False, False, 0)
+        self.log_frame, self.log_toggle = collapsible_frame(
+            "Log", sw2,
+            f"Click to hide or show the log.  What the app is doing, and every "
+            f"error.  Also written to {_lf.LOG_PATH}")
+        pane.pack_start(self.log_frame, False, False, 0)
 
         body.pack_start(pane, True, True, 0)
-        body.pack_start(side, False, False, 0)
+        body.pack_start(side_sw, False, False, 0)
         outer.pack_start(body, True, True, 0)
+        body.connect("size-allocate", self._on_body_allocated)
 
         self.btn_status.connect("clicked", self.on_status)
         self.btn_preview.connect("clicked", self.on_preview)
@@ -1742,6 +1783,8 @@ class NKFilmWindow(Gtk.Window):
             "the output folder are not part of a preset.")
         self.preset_save_btn.connect("clicked", self._preset_save)
         g.attach(self.preset_save_btn, 1, 1, 1, 1)
+        self.preset_name_entry.set_hexpand(True)
+        row_btns.set_hexpand(True)
         f_pre.add(g)
         side.pack_start(f_pre, False, False, 0)
         self._preset_refresh()
@@ -2507,6 +2550,35 @@ values leave the control as it is."""
     )
     ACTION_ATTRS = ("btn_status", "btn_preview", "btn_load", "btn_measure",
                     "btn_scan", "btn_auto")
+    # the settings column is never narrower than this, and grows with the
+    # window up to the maximum before the preview pane keeps the rest
+    SIDEBAR_MIN = 360
+    SIDEBAR_MAX = 640
+    SIDEBAR_FRACTION = 0.28
+
+    def _on_body_allocated(self, _widget, alloc):
+        """The settings column follows the window width.
+
+        The column is SIDEBAR_FRACTION of the body's width, clamped to
+        [SIDEBAR_MIN, SIDEBAR_MAX]; the preview pane takes what is left.
+        """
+        want = int(alloc.width * self.SIDEBAR_FRACTION)
+        want = max(self.SIDEBAR_MIN, min(self.SIDEBAR_MAX, want))
+        if want != getattr(self, "_sidebar_want", None):
+            self._sidebar_want = want
+            self.side_scroll.set_size_request(want, -1)
+
+    @staticmethod
+    def _expand_column(grid, columns=(1,)):
+        """Let the controls in the given grid columns take the spare width.
+
+        Without this a wider settings column just leaves blank space to the
+        right of every field: the labels sit in column 0 and the controls
+        keep their natural width.
+        """
+        for child in grid.get_children():
+            if grid.child_get_property(child, "left-attach") in columns:
+                child.set_hexpand(True)
 
     def _settings_panel_widgets(self):
         ws = [getattr(self, a) for a in self.SETTING_ATTRS]
