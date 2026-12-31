@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.13 - 2026-12-31
+
+- **Clip guard is visible before a scan.** The preview frame boxes are now
+  green (ok), orange (1 % or more of a channel at the raw ceiling) or red (5 %
+  or more) once Measure has read the frame.  The frame row carries the reading
+  and the action the guard will take (`clip 31.0% -> x0.5`), and the scan
+  prompt names every selected frame that will be exposed lower.  With no
+  Measure pass the prompt says `Clip guard: off for this strip - Measure has not
+  been run` instead of silently scanning at the Exposure above; the full-auto
+  prompt says the Measure pass runs first.
+- **Clipping, exposure and HDR documented** in the README and the Exposure and
+  HDR tooltips: a negative's shadows sit at the raw ceiling, a clipped pixel is
+  not recovered by HDR, lower Exposure (or the guard) and keep the bracket.
+  `TODO.md` records the deferred HDR dark-pass clamp.
+- The test runner block (`if __name__ == "__main__"`) was in the middle of
+  `tests/test_core.py` and tests appended after it never ran; moved to the end
+  (112 tests now run).
+
 ## 0.4.12 - 2026-12-31
 
 - **Two tracks on one host.** A working tree can be run (and edited) while the

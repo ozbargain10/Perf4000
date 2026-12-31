@@ -315,6 +315,29 @@ is loaded, so a preset cannot resurrect dust on a negpy run.
 | `--resume` / `--no-resume` | on | skip frames already on disk |
 | `--live` | off | write the frame being scanned to a live canvas as it fills (`/dev/shm/perf4000-live.bin`); the window passes it and paints it in the strip pane. A terminal scan pays nothing for a canvas nobody reads |
 
+### Clipping, exposure and HDR
+
+A negative scan is raw linear light: the **shadows of the picture** are the thin
+part of the film and pile up at the ceiling of the raw (>= 0.99 of full scale);
+the highlights are the dense part and sit near the floor.  A pixel at the ceiling
+has recorded nothing - no exposure, tone curve or merge brings it back.
+
+- **Clipped shadows: lower `--exposure`** (or let Clip guard do it per frame from
+  the Measure reading) **and keep the bracket** - e.g. `--exposure 0.65 --hdr 1.0`
+  gives passes at 0.33 / 0.65 / 1.3 of the meter.
+- `--hdr` on its own is not a recovery for a frame that already clipped: `hdr.fuse`
+  weights the bright (+EV) pass for the dense end; the dark pass only protects
+  itself, and the metered pass stays in the blend, so its clipped pixels stay
+  clipped.
+- The dark pass is clamped at 0.4x the metered exposure (`CLIP_GUARD_MIN`), so
+  `--hdr` above about 1.3 EV is asymmetric: the bright side keeps going.
+- In the window the preview frame boxes say the same thing: **green** ok,
+  **orange** from 1 % of a channel at the ceiling, **red** from 5 %.  After
+  Measure the frame row shows the reading and the action the guard will take
+  (`clip 31.0% -> x0.5`), and the scan prompt lists every frame that will be
+  exposed lower.  Without a Measure pass the prompt says so - the guard has no
+  reading to act on.
+
 ### Live preview while a frame scans
 
 With `--live` - on `scan`, `auto`, `preview` and `measure` (the window always

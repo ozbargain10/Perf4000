@@ -43,6 +43,21 @@ def clip_fraction(arr):
     return out
 
 
+# warning thresholds for the preview frame boxes: orange from 1 %, red from 5 %
+CLIP_WARN_LOW = 0.01
+CLIP_WARN_HIGH = 0.05
+
+
+def clip_level(clip):
+    """'high', 'low' or None for the preview box colour from a clip reading."""
+    m = clip_max(clip)
+    if m >= CLIP_WARN_HIGH:
+        return "high"
+    if m >= CLIP_WARN_LOW:
+        return "low"
+    return None
+
+
 def clip_max(clip) -> float:
     """Largest channel share from a clip dict (or a bare number)."""
     if clip is None:

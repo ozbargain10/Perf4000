@@ -27,7 +27,7 @@ try:  # Gtk 4 typelib is not installed on M90q; the app targets 3.0
 except (ValueError, ImportError) as exc:  # pragma: no cover
     raise SystemExit(f"GTK 3 is required: {exc}")
 
-from . import api, cli, env, liveframe, measure, outputs, presets
+from . import api, cli, env, exposure, liveframe, measure, outputs, presets
 
 APP_ID = "au.homelab.perf4000"
 
@@ -317,12 +317,17 @@ PLAIN_TIPS = {
            "the way to the TIFF.",
     "Exposure": "Brightness multiplier on top of what the scanner measured.\n"
                 "1.00 is the scanner's own choice; 0.50 one stop darker, 2.00 "
-                "one stop brighter.",
+                "one stop brighter.\n"
+                "A negative's shadows sit at the top of the raw range: when the "
+                "box is red or orange they are clipping. Lower Exposure (or let "
+                "Clip guard do it per frame) - HDR cannot bring clipped pixels back.",
     "Passes": "How many times each frame is scanned and the results averaged.\n"
               "More passes means less noise, and a scan that takes that many "
               "times longer.",
     "HDR": "Also scan a darker and a brighter copy of each frame and merge "
-           "them, so highlights and shadows both keep detail. Slow.",
+           "them, so highlights and shadows both keep detail. Slow.\n"
+           "It helps the dense end (the bright pass). A frame already clipped at "
+           "the ceiling is not recovered by it: lower Exposure instead.",
     "Frames": "Which frames to scan, by their number on the strip.\n"
               "Empty or all means every frame; otherwise one (3), a list (1,4), "
               "a range (1-3) or any mix (1, 3-4, 6). Spaces are fine.\n"
@@ -1056,8 +1061,13 @@ class PreviewArea(Gtk.DrawingArea):
                 cr.set_source_rgb(0.35, 0.65, 1.0)
             else:
                 cr.set_line_width(2)
+                level = b.get("clip")
                 if b.get("blank"):
                     cr.set_source_rgb(0.9, 0.75, 0.1)
+                elif level == "high":
+                    cr.set_source_rgb(0.92, 0.2, 0.2)
+                elif level == "low":
+                    cr.set_source_rgb(0.95, 0.55, 0.1)
                 else:
                     cr.set_source_rgb(0.1, 0.85, 0.4)
             cr.rectangle(bx, by, bw, bh)
@@ -2509,7 +2519,8 @@ values leave the control as it is."""
         for e in self.plan["frames"]:
             if "thumb_cols" in e:
                 boxes.append({"cols": e["thumb_cols"], "rows": e["thumb_rows"],
-                              "blank": e.get("blank", False)})
+                              "blank": e.get("blank", False),
+                              "clip": exposure.clip_level(e.get("clip_fraction"))})
         self.preview.set_preview(img, boxes)
 
     def on_preview(self, *_):
@@ -2688,6 +2699,14 @@ values leave the control as it is."""
                         f"trail {m.get('trail_mm', 0):.2f}")
                 if e.get("suggest_mm") is not None:
                     text += f"   suggest {e['suggest_mm']:+.2f}"
+                cf = e.get("clip_fraction")
+                if cf is not None:
+                    m = exposure.clip_max(cf)
+                    fac = exposure.factor_for(cf)
+                    if fac < 1.0:
+                        text += f"   clip {m * 100:.1f}% \u2192 x{fac:g}"
+                    elif m > 0.005:
+                        text += f"   clip {m * 100:.1f}%"
             lbl = Gtk.Label(label=text)
             lbl.set_halign(Gtk.Align.START)
             lbl.set_ellipsize(Pango.EllipsizeMode.END)
@@ -2859,7 +2878,8 @@ values leave the control as it is."""
                 shift = (float(e.get("offset_mm", 0.0)) / mpc) if mpc else 0.0
                 boxes.append({"cols": [c0 + shift, c1 + shift],
                               "rows": e["thumb_rows"],
-                              "blank": e.get("blank", False)})
+                              "blank": e.get("blank", False),
+                              "clip": exposure.clip_level(e.get("clip_fraction"))})
         self.preview.set_preview(img, boxes)
 
     def _zoom_by(self, direction):
@@ -2988,7 +3008,39 @@ values leave the control as it is."""
 
     TARGET_NAMES = {"negpy": "NegPy", "nlp": "NLP", "dng": "DNG"}
 
-    def _summary_markup(self, roll, strip, target, dpi, samples, adv, frames, out_dpi, compress):
+    def _clip_guard_rows(self, frames_text, will_measure=False):
+        """One line per frame the clip guard will expose lower, with its reading."""
+        e = GLib.markup_escape_text
+        frames = (self.plan or {}).get("frames") or []
+        if will_measure:
+            return ["Clip guard: <b>measured first</b> - a frame that clips is "
+                    "exposed lower on its own"]
+        if not frames:
+            return ["Clip guard: <b>off for this strip</b> - Measure has not "
+                    "been run, so no frame has a reading"]
+        try:
+            sel = cli.parse_frame_selection(frames_text or "all",
+                                            valid=[f["index"] for f in frames])
+        except ValueError:
+            sel = None
+        chosen = [f for f in frames if sel is None or f["index"] in sel]
+        readings = [f for f in chosen if f.get("clip_fraction") is not None]
+        if not readings:
+            return ["Clip guard: <b>off for this strip</b> - Measure has not "
+                    "been run, so no frame has a reading"]
+        rows = []
+        for f in readings:
+            fac = exposure.factor_for(f["clip_fraction"])
+            if fac < 1.0:
+                m = exposure.clip_max(f["clip_fraction"])
+                rows.append(f"Frame {f['index']}: <b>clip {m * 100:.1f}%</b> "
+                            f"\u2192 exposure x{fac:g}")
+        if not rows:
+            return ["Clip guard: <b>nothing to adjust</b> - no frame clips above 1%"]
+        return rows
+
+    def _summary_markup(self, roll, strip, target, dpi, samples, adv, frames, out_dpi, compress,
+                        will_measure=False):
         """One Pango-markup line per setting, for the confirm dialogs.
 
         The values are the user's own text, so each one goes through
@@ -3012,6 +3064,7 @@ values leave the control as it is."""
         ]
         if adv["clip_guard"]:
             lines.append(row("Clip guard", "on"))
+            lines.extend(self._clip_guard_rows(frames, will_measure))
         if adv["passes"] > 1:
             lines.append(row("Passes", adv["passes"]))
         if adv["hdr"] > 0:
@@ -3132,7 +3185,7 @@ values leave the control as it is."""
         dlg.format_secondary_markup(
             f"Steps: <b>preview, measure at {mdpi} dpi, scan and eject</b>\n"
             + self._summary_markup(roll, strip, target, dpi, samples, adv,
-                                   frames_text, out_dpi, compress)
+                                   frames_text, out_dpi, compress, will_measure=True)
             + f"\nPlan: <b>{e(str(plan_path))}</b>")
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dlg.add_button("Run", Gtk.ResponseType.OK)

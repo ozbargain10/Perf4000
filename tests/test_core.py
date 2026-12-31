@@ -3511,12 +3511,6 @@ def test_confirm_summary_is_one_setting_per_line_and_escapes_markup():
     finally:
         win.destroy()
 
-if __name__ == "__main__":
-    fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
-    for name, fn in fns:
-        fn()
-        print("ok ", name)
-    print(f"{len(fns)} tests passed")
 
 
 def test_two_tracks_never_share_a_file_while_both_run():
@@ -3588,10 +3582,10 @@ def test_dev_track_stop_flag_is_not_the_installed_one():
     clean["PYTHONPATH"] = str(here)
     code = ("from perf4000 import safety\n"
             "print(safety.STOP_FILE, safety.CANCEL_FILE)\n"
-            "safety.request_stop()\n"
-            "print('exists', safety.STOP_FILE.exists())\n"
-            "safety.clear_stop()\n"
-            "print('cleared', not safety.STOP_FILE.exists())\n")
+            "safety.request_cancel()\n"
+            "print('exists', safety.CANCEL_FILE.exists())\n"
+            "safety.clear_cancel()\n"
+            "print('cleared', not safety.CANCEL_FILE.exists())\n")
     out = subprocess.run([sys.executable, "-c", code], cwd=here, env=clean,
                          capture_output=True, text=True, timeout=60).stdout
     lines = out.strip().splitlines()
@@ -3601,3 +3595,61 @@ def test_dev_track_stop_flag_is_not_the_installed_one():
     assert lines[1] == "exists True" and lines[2] == "cleared True", lines
     for f in (stop, cancel):
         Path(f).unlink(missing_ok=True)
+
+
+def test_clip_level_thresholds():
+    """Box colour bands: green under 1 %, orange 1-5 %, red 5 % and up."""
+    from perf4000 import exposure
+    assert exposure.clip_level({"max": 0.004}) is None
+    assert exposure.clip_level({"red": 0.02, "max": 0.02}) == "low"
+    assert exposure.clip_level({"blue": 0.303, "max": 0.303}) == "high"
+    assert exposure.clip_level(None) is None
+
+
+def test_confirm_dialog_names_the_clip_guard_action():
+    """Scan prompt: no measurement warns the guard is off; with measurements it
+    names each frame that will be exposed lower and by how much; the auto prompt
+    says Measure runs first."""
+    from perf4000 import gui
+    win = gui.NKFilmWindow()
+    try:
+        adv = dict(ir=True, exposure=1.0, clip_guard=True, passes=1, hdr=0.0,
+                   superfine=False, gem=0.0, roc=0)
+        kw = dict(roll="r", strip=1, target="negpy", dpi="4000", samples=2,
+                  adv=adv, frames="all", out_dpi=4000, compress="jxl")
+        # no plan yet: the warning
+        win.plan = None
+        text = win._summary_markup(**kw)
+        assert "Clip guard: <b>off for this strip</b>" in text, text
+        # plan without a measure reading: same warning
+        win.plan = {"frames": [{"index": 1}, {"index": 2}]}
+        assert "Clip guard: <b>off for this strip</b>" in win._summary_markup(**kw)
+        # measured plan: the frames that clip and their action, nothing for clean ones
+        win.plan = {"frames": [
+            {"index": 1, "clip_fraction": {"red": 0.004, "green": 0.002,
+                                           "blue": 0.003, "max": 0.004}},
+            {"index": 2, "clip_fraction": {"red": 0.303, "green": 0.12,
+                                           "blue": 0.31, "max": 0.31}},
+            {"index": 3, "clip_fraction": {"red": 0.02, "green": 0.01,
+                                           "blue": 0.02, "max": 0.02}},
+        ]}
+        text = win._summary_markup(**kw)
+        assert "Frame 2: <b>clip 31.0%</b> \u2192 exposure x0.5" in text, text
+        assert "Frame 3: <b>clip 2.0%</b> \u2192 exposure x0.8" in text, text
+        assert "Frame 1" not in text, text
+        # a Frames subset only names the chosen frames
+        text2 = win._summary_markup(**dict(kw, frames="1"))
+        assert "Clip guard: <b>nothing to adjust</b>" in text2, text2
+        # full auto: measure runs first
+        text3 = win._summary_markup(**dict(kw, will_measure=True))
+        assert "Clip guard: <b>measured first</b>" in text3, text3
+    finally:
+        win.destroy()
+
+
+if __name__ == "__main__":
+    fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for name, fn in fns:
+        fn()
+        print("ok ", name)
+    print(f"{len(fns)} tests passed")
