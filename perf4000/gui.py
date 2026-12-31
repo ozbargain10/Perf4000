@@ -320,7 +320,9 @@ PLAIN_TIPS = {
                 "one stop brighter.\n"
                 "A negative's shadows sit at the top of the raw range: when the "
                 "box is red or orange they are clipping. Lower Exposure (or let "
-                "Clip guard do it per frame) - HDR cannot bring clipped pixels back.",
+                "Clip guard do it per frame) - HDR cannot bring clipped pixels back.\n"
+                "This field applies to every frame; a frame's own x... box in the "
+                "frame list overrides it for that frame.",
     "Passes": "How many times each frame is scanned and the results averaged.\n"
               "More passes means less noise, and a scan that takes that many "
               "times longer.",
@@ -461,6 +463,21 @@ def frame_summary(sidecar):
     if not isinstance(sidecar, dict):
         return ""
     bits = []
+    try:
+        off = float(sidecar.get("offset_mm") or 0.0)
+    except (TypeError, ValueError):
+        off = 0.0
+    if abs(off) >= 0.005:
+        bits.append(f"window {off:+.2f} mm")
+    try:
+        ef = float(sidecar.get("exposure_factor") or 1.0)
+    except (TypeError, ValueError):
+        ef = 1.0
+    if abs(ef - 1.0) > 1e-6:
+        bits.append(f"exposed x{ef:g}")
+        src = sidecar.get("exposure_source")
+        if src == "manual":
+            bits[-1] += " (by hand)"
     ice = sidecar.get("ice") or {}
     mf = ice.get("masked_fraction")
     if mf is not None:
@@ -1103,6 +1120,7 @@ class NKFilmWindow(Gtk.Window):
         self.plan_path = None
         self.plan = None
         self.offset_spins = {}
+        self.exposure_combos = {}
         self.busy = False
         self._frames_blank = False     # offset panel cleared while preview/measure run
         self._frame_summaries = {}     # frame index -> grey summary from its sidecar
@@ -1597,22 +1615,70 @@ class NKFilmWindow(Gtk.Window):
         self.zoom_in.connect("clicked", lambda *_: self._zoom_by(+1))
 
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+
+        # Per-frame control: the one place the values that differ frame to frame
+        # live.  The settings column is the default for every frame; this list
+        # overrides per frame.  Measure fills the list in; the Edit switch lets
+        # the values be changed by hand before the scan.
+        bar = Gtk.Box(spacing=6)
+        self.edit_frames_check = Gtk.CheckButton(label="Edit per frame")
+        self.edit_frames_check.set_tooltip_text(
+            "Off: this list only shows what Measure set for each frame.\n"
+            "On: the offset and the exposure of every frame can be changed "
+            "here before the scan.")
+        self.edit_frames_check.set_active(False)
+        self.edit_frames_check.connect("toggled", self._on_edit_frames_toggled)
+        bar.pack_start(self.edit_frames_check, False, False, 0)
+        self.frames_summary = Gtk.Label()
+        self.frames_summary.set_halign(Gtk.Align.START)
+        self.frames_summary.set_ellipsize(Pango.EllipsizeMode.END)
+        bar.pack_start(self.frames_summary, True, True, 0)
+        self.btn_apply_all = Gtk.Button(label="Reset all to measured")
+        self.btn_apply_all.set_tooltip_text(
+            "Put every frame's offset back to the value Measure worked out "
+            "(the lead and trail difference).  Lit only when an offset "
+            "differs from it.")
+        self.btn_apply_all.set_sensitive(False)
+        self.btn_apply_all.connect("clicked", self.on_apply_all_suggestions)
+        bar.pack_end(self.btn_apply_all, False, False, 0)
+        right.pack_start(bar, False, False, 0)
+
+        hdr_box = Gtk.Box(spacing=6)
+        self.frames_hdr = Gtk.Label()
+        self.frames_hdr.set_markup("<small>Frame / measured value</small>")
+        self.frames_hdr.set_halign(Gtk.Align.START)
+        hdr_box.pack_start(self.frames_hdr, True, True, 0)
+        hdr_cols = Gtk.Label()
+        hdr_cols.set_markup("<small>Exposure   Offset (mm)   From   \u21ba</small>")
+        hdr_cols.set_halign(Gtk.Align.END)
+        hdr_box.pack_end(hdr_cols, False, False, 0)
+        right.pack_start(hdr_box, False, False, 0)
+
         self.frame_list = Gtk.ListBox()
         sw = Gtk.ScrolledWindow()
-        sw.set_size_request(-1, 120)
+        sw.set_size_request(-1, 170)
         sw.add(self.frame_list)
         self.frame_list.connect("row-activated", self._on_frame_row_activated)
         right.pack_start(sw, True, True, 0)
-        self.btn_apply_all = Gtk.Button(label="Apply all suggestions")
-        self.btn_apply_all.set_tooltip_text(
-            "Set every frame's offset to the suggested value (the measured "
-            "lead and trail difference) and redraw the boxes.")
-        self.btn_apply_all.set_sensitive(False)
-        self.btn_apply_all.connect("clicked", self.on_apply_all_suggestions)
-        right.pack_start(self.btn_apply_all, False, False, 0)
+
+        self.legend = Gtk.Label()
+        self.legend.set_markup(
+            "<small><span foreground='#666666'>Box: green fine \u00b7 orange "
+            "clips \u22651% \u00b7 red \u22655% \u00b7 yellow blank.\n"
+            "Offset = where the scan window lands along the film, in mm "
+            "(auto = centred by Measure).\n"
+            "Exposure = a multiplier for that frame only; auto follows the "
+            "Exposure field and the clip guard.</span></small>")
+        self.legend.set_halign(Gtk.Align.START)
+        self.legend.set_line_wrap(True)
+        right.pack_start(self.legend, False, False, 0)
+
         self.offsets_frame, self.offsets_toggle = collapsible_frame(
-            "Frame offset (mm)", right,
-            "Click to hide or show the frame offset list.")
+            "Per-frame control", right,
+            "Per-frame values: each frame's offset and exposure.  Measure "
+            "sets them from the low-dpi pass; tick Edit per frame to change "
+            "one by hand before the scan.  The settings column is the default "
+            "for every frame.")
         pane.pack_start(self.offsets_frame, False, False, 0)
 
         # log
@@ -2572,14 +2638,22 @@ values leave the control as it is."""
         for row in self.frame_list.get_children():
             self.frame_list.remove(row)
         self.offset_spins = {}
+        self.exposure_combos = {}
         self._frames_blank = True
 
     def _set_spins_editable(self):
-        """Offsets can only be changed while the scanner is idle."""
-        editable = not (self.busy or self.preview.locked)
+        """Offsets and per-frame exposure can be changed only while the scanner
+        is idle and the Edit per frame switch is on.  The \u21ba buttons follow
+        the same rule and only light for a frame whose offset differs."""
+        editable = self._frames_editable()
         for spin in self.offset_spins.values():
             if spin.get_sensitive() != editable:
                 spin.set_sensitive(editable)
+        for combo in self.exposure_combos.values():
+            if combo.get_sensitive() != editable:
+                combo.set_sensitive(editable)
+        for idx in list(getattr(self, "_frame_row_widgets", {})):
+            self._refresh_row(idx)
 
     # ---------------------------------------------------------- sensitivity
     # The settings that belong to the scan plan: they are fixed for the length
@@ -2703,36 +2777,59 @@ values leave the control as it is."""
         for row in self.frame_list.get_children():
             self.frame_list.remove(row)
         self.offset_spins = {}
+        self.exposure_combos = {}
+        self._frame_row_widgets = {}
         self._frames_blank = False
-        for e in self.plan["frames"]:
+        frames = (self.plan or {}).get("frames") or []
+        if not frames:
+            empty = Gtk.Label()
+            empty.set_markup(
+                "<small><span foreground='#777777'>No plan yet.  Press "
+                "Preview strip to find the frames; Measure then fills this "
+                "list in.</span></small>")
+            empty.set_halign(Gtk.Align.START)
+            box = Gtk.ListBoxRow()
+            box.add(empty)
+            box.set_activatable(False)
+            self.frame_list.add(box)
+            self.frame_list.show_all()
+            self._update_frames_summary()
+            self._update_sensitivity()
+            return
+        editable = self._frames_editable()
+        for e in frames:
             row = Gtk.Box(spacing=6)
             m = e.get("margins") or {}
+            parts = [f"Frame {e['index']}"]
             if e.get("blank"):
-                text = f"Frame {e['index']}   BLANK"
+                parts.append("BLANK")
             elif not m.get("measured"):
                 reason = m.get("margin_reason") or "band_not_found"
-                word = {"sum_out_of_range": "margin refused (over-exposed)",
+                word = {"sum_out_of_range": "margins don't fit the 36 mm frame",
                         "band_not_found": "no band found",
                         "blank": "blank"}.get(reason, "margin unknown")
-                text = f"Frame {e['index']}   {word}"
+                parts.append(word)
             else:
-                text = (f"Frame {e['index']}   lead {m.get('lead_mm', 0):.2f}  "
-                        f"trail {m.get('trail_mm', 0):.2f}")
-                if e.get("suggest_mm") is not None:
-                    text += f"   suggest {e['suggest_mm']:+.2f}"
-                cf = e.get("clip_fraction")
-                if cf is not None:
-                    share = exposure.clip_max(cf)
-                    fac = exposure.factor_for(cf)
-                    if fac < 1.0:
-                        text += f"   clip {share * 100:.1f}% \u2192 x{fac:g}"
-                    elif share > 0.005:
-                        text += f"   clip {share * 100:.1f}%"
+                parts.append(f"lead {m.get('lead_mm', 0):.2f}  "
+                             f"trail {m.get('trail_mm', 0):.2f}")
+            cf = e.get("clip_fraction")
+            if cf is not None:
+                share = exposure.clip_max(cf)
+                if share > 0.005:
+                    parts.append(f"clip {share * 100:.1f}%")
+            text = "   ".join(parts)
             lbl = Gtk.Label(label=text)
             lbl.set_halign(Gtk.Align.START)
             lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            tips = []
             if m.get("note"):
-                lbl.set_tooltip_text(m["note"])
+                tips.append(m["note"])
+            if e.get("suggest_mm") is not None:
+                tips.append(f"Measured window offset: {e['suggest_mm']:+.2f} mm")
+            if cf is not None:
+                tips.append(f"Clip guard at 4000 dpi would aim for x{exposure.factor_for(cf):g}")
+            if tips:
+                lbl.set_tooltip_text("\n".join(tips))
             row.pack_start(lbl, True, True, 0)
             summary = (getattr(self, "_frame_summaries", None) or {}).get(e["index"])
             if summary:
@@ -2742,27 +2839,187 @@ values leave the control as it is."""
                 sl.set_halign(Gtk.Align.START)
                 sl.set_tooltip_text("From the frame's own sidecar file")
                 row.pack_start(sl, False, False, 0)
-            # the spin (+ / - and typed entry) is always there, baseline 0.00:
-            # an offset that was never set reads as 0 (no shift), the row label
-            # says why there is no suggestion
+            combo = self._exposure_combo(e)
+            combo.set_sensitive(editable)
+            row.pack_start(combo, False, False, 0)
+            # the offset spin is the value the scan will use: 0.00 = no shift
             spin = Gtk.SpinButton.new_with_range(-10.0, 10.0, 0.05)
             spin.set_digits(2)
             spin.set_width_chars(6)
             spin.set_numeric(False)
             spin.set_value(float(e.get("offset_mm", 0.0)) if _offset_set(e) else 0.0)
-            if not _offset_set(e):
-                spin.set_tooltip_text(
-                    "no offset set - type one, drag the frame's box on the strip, or run Measure")
-            spin.set_sensitive(not (self.busy or self.preview.locked))
+            spin.set_tooltip_text(
+                "Where the scan window lands along the film, in mm (0.00 = "
+                "exactly the box drawn on the strip).\n"
+                "auto = set by Measure to centre the picture.\n"
+                "drag = moved by dragging the box on the strip.  manual = typed here.")
+            spin.set_sensitive(editable)
             spin.connect("value-changed", self._offset_changed, e["index"])
             self.offset_spins[e["index"]] = spin
             row.pack_start(spin, False, False, 0)
+            tagl = Gtk.Label(label=self._offset_tag(e))
+            tagl.set_tooltip_text("Where this offset came from: auto (Measure), "
+                                  "drag (box moved), manual (typed), or not set")
+            row.pack_start(tagl, False, False, 0)
+            restore = Gtk.Button(label="\u21ba")
+            restore.set_tooltip_text("Put this frame's offset back to the measured value")
+            restore.set_relief(Gtk.ReliefStyle.NONE)
+            restore.connect("clicked", self._restore_offset, e["index"])
+            row.pack_start(restore, False, False, 0)
+            self._frame_row_widgets[e["index"]] = (tagl, restore)
+            self._refresh_row(e["index"])
             box = Gtk.ListBoxRow()
             box.add(row)
             self.frame_list.add(box)
             self.frame_list.show_all()
-        # the Apply-all button follows what the plan has
+        self._update_frames_summary()
+        # the reset button follows what the plan has
         self._update_sensitivity()
+
+    def _frames_editable(self):
+        """Per-frame widgets are editable only while the scanner is idle and
+        the Edit per frame switch is on."""
+        chk = getattr(self, "edit_frames_check", None)
+        on = bool(chk.get_active()) if chk is not None else False
+        return on and not (self.busy or self.preview.locked)
+
+    def _on_edit_frames_toggled(self, _chk):
+        self._set_spins_editable()
+
+    def _refresh_row(self, idx):
+        """Update one frame row's tag and \u21ba button from the plan entry."""
+        widgets = getattr(self, "_frame_row_widgets", {}).get(idx)
+        if not widgets:
+            return
+        tagl, restore = widgets
+        e = next((f for f in (self.plan or {}).get("frames") or []
+                  if f["index"] == idx), None)
+        if e is None:
+            return
+        tagl.set_text(self._offset_tag(e))
+        differs = self._offset_differs(e)
+        restore.set_sensitive(self._frames_editable() and differs)
+        restore.set_opacity(1.0 if differs else 0.35)
+
+    def _update_frames_summary(self):
+        lbl = getattr(self, "frames_summary", None)
+        if lbl is None:
+            return
+        frames = (self.plan or {}).get("frames") or []
+        if not frames:
+            lbl.set_text("")
+            return
+        measured = sum(1 for e in frames if (e.get("margins") or {}).get("measured"))
+        clip = sum(1 for e in frames
+                   if e.get("clip_fraction") is not None
+                   and exposure.clip_max(e["clip_fraction"]) > 0.005)
+        fixed = sum(1 for e in frames if e.get("exposure_override") is not None)
+        differ = sum(1 for e in frames if self._offset_differs(e))
+        bits = [f"{len(frames)} frames", f"measured {measured}"]
+        if clip:
+            bits.append(f"{clip} clip")
+        if fixed:
+            bits.append(f"{fixed} fixed exp")
+        if differ:
+            bits.append(f"{differ} offset differ")
+        lbl.set_text(" \u00b7 ".join(bits))
+        lbl.set_tooltip_text(
+            "Frames in the plan \u00b7 how many Measure has read \u00b7 frames "
+            "that clip \u00b7 frames with an exposure fixed by hand \u00b7 "
+            "offsets that differ from the measured value")
+
+    @staticmethod
+    def _offset_tag(e):
+        if not _offset_set(e):
+            return "not set"
+        return {"measure": "auto", "suggest": "auto",
+                "drag": "drag", "manual": "manual"}.get(e.get("offset_source"), "auto")
+
+    @staticmethod
+    def _offset_differs(e):
+        """True when this frame's offset is not the value Measure suggested."""
+        s = e.get("suggest_mm")
+        if s is None:
+            return False
+        if not _offset_set(e):
+            return True
+        return abs(float(e.get("offset_mm", 0.0)) - float(s)) > 0.005
+
+    def _restore_offset(self, _btn, idx):
+        if self.busy or self.preview.locked or not self.plan:
+            return
+        for e in self.plan.get("frames") or []:
+            if e["index"] != idx:
+                continue
+            s = e.get("suggest_mm")
+            if s is None:
+                return
+            e["offset_mm"] = round(float(s), 2)
+            e["offset_source"] = "measure"
+            break
+        else:
+            return
+        self._write_plan()
+        self.log(f"frame {idx}: offset back to the measured {float(s):+.2f} mm")
+        spin = self.offset_spins.get(idx)
+        if spin is not None and abs(spin.get_value() - float(s)) > 1e-6:
+            spin.handler_block_by_func(self._offset_changed)
+            spin.set_value(float(s))
+            spin.handler_unblock_by_func(self._offset_changed)
+        self._refresh_row(idx)
+        self._update_frames_summary()
+        self._update_sensitivity()
+        self._refresh_boxes()
+
+    EXPOSURE_CHOICES = ("1.00", "0.80", "0.65", "0.50", "0.40", "0.32", "0.25")
+
+    def _exposure_combo(self, e):
+        """Per-frame exposure: auto (global Exposure, or the clip guard's step
+        when it is on and steps lower), or a value fixed for this frame."""
+        combo = Gtk.ComboBoxText()
+        cf = e.get("clip_fraction")
+        fac = exposure.factor_for(cf) if cf is not None else 1.0
+        auto_txt = f"auto x{fac:g}" if fac < 1.0 else "auto"
+        combo.append("auto", auto_txt)
+        for v in self.EXPOSURE_CHOICES:
+            combo.append(v, f"x{v}")
+        manual = e.get("exposure_override")
+        if manual is not None:
+            key = f"{float(manual):.2f}"
+            if key not in self.EXPOSURE_CHOICES:
+                combo.append(key, f"x{float(manual):g}")
+            combo.set_active_id(key)
+        else:
+            combo.set_active_id("auto")
+        combo.set_tooltip_text(
+            "Exposure for this frame only.\n"
+            "auto - the global Exposure, lowered by the clip guard when the "
+            "frame clips (x0.8 at 1%, x0.65 at 5%, x0.5 at 20%).\n"
+            "x... - this frame scans at that multiplier on the scanner's own "
+            "meter, whatever the global Exposure and the clip guard say.")
+        combo.set_sensitive(not (self.busy or self.preview.locked))
+        combo.connect("changed", self._frame_exposure_changed, e["index"])
+        self.exposure_combos[e["index"]] = combo
+        return combo
+
+    def _frame_exposure_changed(self, combo, idx):
+        if not self.plan:
+            return
+        if self.busy or self.preview.locked:
+            return
+        cid = combo.get_active_id()
+        for e in self.plan.get("frames") or []:
+            if e["index"] != idx:
+                continue
+            if cid in (None, "auto"):
+                e.pop("exposure_override", None)
+                self.log(f"frame {idx}: exposure back to auto")
+            else:
+                e["exposure_override"] = round(float(cid), 2)
+                self.log(f"frame {idx}: exposure fixed at x{float(cid):g}")
+            break
+        self._write_plan()
+        self._update_frames_summary()
 
     def _on_frame_row_activated(self, _listbox, row):
         """A frame row was clicked: light its box on the strip and centre it."""
@@ -2790,11 +3047,13 @@ values leave the control as it is."""
             self.preview.focus_box(box_i)
 
     def _has_suggestions(self):
+        """Any frame whose offset is not (or not yet) the measured value."""
         return bool(self.plan and any(
-            e.get("suggest_mm") is not None for e in self.plan.get("frames") or []))
+            self._offset_differs(e) for e in self.plan.get("frames") or []))
 
     def on_apply_all_suggestions(self, *_):
-        """Set every suggested offset at once, write the plan, redraw boxes."""
+        """Put every frame's offset back to the measured value, write the plan,
+        redraw the boxes.  A no-op when every offset already is the measured one."""
         if self.busy or self.preview.locked or not self.plan:
             return
         n = 0
@@ -2802,23 +3061,35 @@ values leave the control as it is."""
             s = e.get("suggest_mm")
             if s is None:
                 continue
-            e["offset_mm"] = round(float(s), 2)
-            e["offset_source"] = "suggest"
+            new_off = round(float(s), 2)
+            if _offset_set(e) and abs(float(e.get("offset_mm", 0.0)) - new_off) < 1e-6:
+                continue
+            e["offset_mm"] = new_off
+            e["offset_source"] = "measure"
             n += 1
-            spin = self.offset_spins.get(e["index"])
-            if spin is not None:
-                spin.handler_block_by_func(self._offset_changed)
-                spin.set_value(e["offset_mm"])
-                spin.handler_unblock_by_func(self._offset_changed)
         if not n:
             return
+        self._write_plan()
+        self.log(f"offsets: {n} frame(s) reset to the measured value")
+        for e in self.plan.get("frames") or []:
+            if not _offset_set(e):
+                continue
+            spin = self.offset_spins.get(e["index"])
+            if spin is not None and abs(spin.get_value() - float(e["offset_mm"])) > 1e-6:
+                spin.handler_block_by_func(self._offset_changed)
+                spin.set_value(float(e["offset_mm"]))
+                spin.handler_unblock_by_func(self._offset_changed)
+            self._refresh_row(e["index"])
+        self._update_frames_summary()
+        self._update_sensitivity()
+        self._refresh_boxes()
+
+    def _write_plan(self):
         try:
             if self.plan_path:
                 self.plan_path.write_text(json.dumps(self.plan, indent=2))
         except OSError:
             pass
-        self.log(f"offsets: {n} frame(s) set to the suggested value")
-        self._refresh_boxes()
 
     def _offset_changed(self, spin, idx):
         if not self.plan:
@@ -2836,11 +3107,10 @@ values leave the control as it is."""
             if e["index"] == idx:
                 e["offset_mm"] = round(val, 2)
                 e["offset_source"] = "manual"
-        try:
-            if self.plan_path:
-                self.plan_path.write_text(json.dumps(self.plan, indent=2))
-        except OSError:
-            pass
+        self._write_plan()
+        self._refresh_row(idx)
+        self._update_frames_summary()
+        self._update_sensitivity()
         if getattr(self, "plan", None) and self.preview.pixbuf is not None:
             self._refresh_boxes()
 
@@ -3033,35 +3303,52 @@ values leave the control as it is."""
     TARGET_NAMES = {"negpy": "NegPy", "nlp": "NLP", "dng": "DNG"}
 
     def _clip_guard_rows(self, frames_text, will_measure=False):
-        """One line per frame the clip guard will expose lower, with its reading."""
-        e = GLib.markup_escape_text
+        """One line per frame the clip guard will expose lower, with its reading.
+
+        Frames with a hand-set per-frame exposure are named instead: that value
+        wins, so the guard does not touch them.
+        """
         frames = (self.plan or {}).get("frames") or []
         if will_measure:
             return ["Clip guard: <b>measured first</b> - a frame that clips is "
                     "exposed lower on its own"]
-        if not frames:
-            return ["Clip guard: <b>off for this strip</b> - Measure has not "
-                    "been run, so no frame has a reading"]
         try:
             sel = cli.parse_frame_selection(frames_text or "all",
-                                            valid=[f["index"] for f in frames])
+                                            valid=[f["index"] for f in frames]) if frames else None
         except ValueError:
             sel = None
         chosen = [f for f in frames if sel is None or f["index"] in sel]
-        readings = [f for f in chosen if f.get("clip_fraction") is not None]
-        if not readings:
-            return ["Clip guard: <b>off for this strip</b> - Measure has not "
-                    "been run, so no frame has a reading"]
         rows = []
-        for f in readings:
-            fac = exposure.factor_for(f["clip_fraction"])
+        for f in chosen:
+            manual = f.get("exposure_override")
+            cf = f.get("clip_fraction")
+            if manual is not None:
+                m = exposure.clip_max(cf) if cf is not None else None
+                tail = f"clip {m * 100:.1f}%" if (m is not None and m > 0.005) else "no reading"
+                rows.append(f"Frame {f['index']}: <b>{tail}</b> - set by hand to "
+                            f"x{float(manual):g} (guard skipped)")
+                continue
+            if cf is None:
+                continue
+            fac = exposure.factor_for(cf)
             if fac < 1.0:
-                m = exposure.clip_max(f["clip_fraction"])
+                m = exposure.clip_max(cf)
                 rows.append(f"Frame {f['index']}: <b>clip {m * 100:.1f}%</b> "
                             f"\u2192 exposure x{fac:g}")
         if not rows:
-            return ["Clip guard: <b>nothing to adjust</b> - no frame clips above 1%"]
+            if any(f.get("clip_fraction") is not None for f in chosen):
+                return ["Clip guard: <b>nothing to adjust</b> - no frame clips above 1%"]
+            return ["Clip guard: <b>off for this strip</b> - Measure has not "
+                    "been run, so no frame has a reading"]
         return rows
+
+    def _fixed_exposure_note(self):
+        fixed = [f["index"] for f in (self.plan or {}).get("frames") or []
+                 if f.get("exposure_override") is not None]
+        if not fixed:
+            return ""
+        return " (frame" + ("s " if len(fixed) > 1 else " ") + \
+            ", ".join(str(i) for i in fixed) + " set by hand)"
 
     def _summary_markup(self, roll, strip, target, dpi, samples, adv, frames, out_dpi, compress,
                         will_measure=False):
@@ -3084,7 +3371,7 @@ values leave the control as it is."""
             row("DPI", dpi),
             row("Samples", samples),
             row("IR", "on" if adv["ir"] else "off"),
-            row("Exposure", f"x{adv['exposure']:g}"),
+            row("Exposure", f"x{adv['exposure']:g}" + self._fixed_exposure_note()),
         ]
         if adv["clip_guard"]:
             lines.append(row("Clip guard", "on"))

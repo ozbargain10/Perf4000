@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.16 - 2026-12-31
+
+- **Per-frame control section** (was "Frame offset (mm)"): the one place the
+  values that differ from frame to frame live.  The settings column stays the
+  default for every frame; this list overrides per frame.  An **Edit per frame**
+  switch keeps it read-only until ticked, so Measure's results can be read
+  without any risk of changing them by accident.
+- **Per-frame exposure.**  Each frame has an exposure combo: `auto` (the global
+  Exposure field, lowered by the clip guard when the frame clips) or a fixed
+  multiplier for that frame only (`x0.80`, `x0.65`, `x0.50`, ...).  Stored in
+  the plan as `exposure_override`; `perf4000 scan` and Full auto honour it, and
+  the sidecar records `exposure_source` (`global`, `clip guard`, `manual`).
+- **Offset row wording.**  The spin is the applied value.  A tag beside it says
+  where it came from (`auto` / `drag` / `manual` / `not set`), and a small
+  revert button puts that frame back to the measured value.  "Apply all
+  suggestions" became **Reset all to measured**: it is lit only while an offset
+  differs from what Measure worked out.
+- **Summary and legend.**  A one-line summary counts frames, measured, clipping
+  and differing offsets; a short legend explains the box colours and what the
+  offset and exposure columns mean.  Margin errors read "margins don't fit the
+  36 mm frame" instead of "over-exposed".
+- **Post-scan summary** now includes the window offset and the exposure factor
+  actually used (`window +0.41 mm`, `exposed x0.8`).
+- **Clip reading no longer inline as "clip 7.0% -> x0.65"**: the reading is the
+  value, the exposure the guard would use is the combo's `auto x0.65`.
+
+
 ## 0.4.15 - 2026-12-31
 
 - **Measure no longer fails on a stale plan.** When the plan in the temp preview

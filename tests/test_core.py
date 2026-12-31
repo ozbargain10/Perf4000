@@ -635,6 +635,36 @@ def test_fake_scanner_end_to_end():
         session.nkscan = real
 
 
+def test_fake_scan_per_frame_exposure_override():
+    """A frame with exposure_override scans at that value on its own; the
+    other frames keep the global Exposure and the clip guard."""
+    import tempfile
+    from perf4000 import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        assert cli.main(["preview", "--out", str(d), "--thumbnail"]) == 0
+        assert cli.main(["measure", "--plan", str(d / "plan.json"), "--dpi", "250"]) == 0
+        plan_path = d / "plan.json"
+        plan = json.loads(plan_path.read_text())
+        plan["frames"][1]["exposure_override"] = 0.5
+        plan_path.write_text(json.dumps(plan))
+        rc = cli.main(["scan", "--plan", str(plan_path), "--out", str(d / "o"),
+                       "--basename", "e", "--dpi", "400", "--samples", "1",
+                       "--target", "negpy", "--out-dpi", "400", "--compress", "none",
+                       "--frames", "1-2"])
+        assert rc == 0
+        m1 = json.loads((d / "o" / "e_1.json").read_text())
+        m2 = json.loads((d / "o" / "e_2.json").read_text())
+        assert m1["exposure_factor"] < 1.0 and m1["exposure_source"] == "clip guard", m1
+        assert m2["exposure_factor"] == 0.5, m2["exposure_factor"]
+        assert m2["exposure_source"] == "manual", m2["exposure_source"]
+    finally:
+        session.nkscan = real
+
+
 def test_fake_scan_gem_applies_to_each_frame():
     """scan --gem N runs the native GEM on the frame before the TIFF is written."""
     import tempfile
@@ -2933,8 +2963,9 @@ def test_frame_summary_and_sidecar_attach():
 
 
 def test_apply_all_suggestions_and_its_sensitivity():
-    """Apply all sets offset_mm = suggest_mm with offset_source 'suggest', writes
-    plan.json, redraws; the button is greyed while busy or with no suggestions."""
+    """Reset offsets sets offset_mm = suggest_mm with offset_source 'measure',
+    writes plan.json; the button is lit only while an offset differs from the
+    measured value and the scanner is idle."""
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
@@ -2954,14 +2985,22 @@ def test_apply_all_suggestions_and_its_sensitivity():
         win.plan_path.write_text(json.dumps(win.plan))
         win.populate_frames()
         win._update_sensitivity({})
-        assert win.btn_apply_all.get_sensitive(), "idle with a suggestion: must be live"
+        assert win.btn_apply_all.get_sensitive(), "idle with an unapplied suggestion: must be live"
         win.on_apply_all_suggestions()
         f1, f2 = win.plan["frames"]
-        assert f1["offset_mm"] == 0.4 and f1["offset_source"] == "suggest", f1
+        assert f1["offset_mm"] == 0.4 and f1["offset_source"] == "measure", f1
         assert f2["offset_mm"] == 0.0 and f2["offset_source"] is None, f2
         on_disk = json.loads((tmp / "plan.json").read_text())
         assert on_disk["frames"][0]["offset_mm"] == 0.4
-        assert on_disk["frames"][0]["offset_source"] == "suggest"
+        assert on_disk["frames"][0]["offset_source"] == "measure"
+        # every offset now equals the measured value: greyed again
+        win._update_sensitivity({})
+        assert not win.btn_apply_all.get_sensitive(), "reset is a no-op now"
+        # a hand-typed offset lights it again
+        f1["offset_mm"] = 0.9
+        f1["offset_source"] = "manual"
+        win._update_sensitivity({})
+        assert win.btn_apply_all.get_sensitive()
         # busy: greyed
         win.busy = True
         win._update_sensitivity({})
@@ -3857,8 +3896,14 @@ def test_gui_frame_rows_show_the_clip_reading_after_measure():
             box = row.get_child()
             texts.append("\n".join(w.get_text() for w in box.get_children()
                                    if isinstance(w, Gtk.Label)))
-        assert "clip 7.0% \u2192 x0.65" in texts[0], texts[0]
-        assert "clip 1.0% \u2192 x0.8" in texts[1], texts[1]
+        assert "clip 7.0%" in texts[0] and "\u2192" not in texts[0], texts[0]
+        # the exposure the clip guard would use is in the per-frame combo, not inline
+        combo = win.exposure_combos[1]
+        assert combo.get_active_id() == "auto", combo.get_active_id()
+        assert "x0.65" in (combo.get_active_text() or ""), combo.get_active_text()
+        assert "clip 1.0%" in texts[1] and "\u2192" not in texts[1], texts[1]
+        combo2 = win.exposure_combos[2]
+        assert "x0.8" in (combo2.get_active_text() or ""), combo2.get_active_text()
     finally:
         win.destroy()
 
@@ -3887,6 +3932,72 @@ def test_device_indicator_names_the_connected_scanner():
             assert "no scanner found" in win.scanner_label.get_text()
         finally:
             gui.NKFilmWindow._device_model = real
+    finally:
+        win.destroy()
+
+
+
+def test_per_frame_control_section_edit_toggle_and_summary():
+    """The per-frame section is read-only until Edit per frame is ticked; the
+    summary counts frames, measured, clipping and differing offsets; an empty
+    plan shows the hint row instead of controls."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from perf4000 import gui
+    win = gui.NKFilmWindow()
+    try:
+        win.busy = False
+        win.plan = None
+        win.populate_frames()
+        rows = win.frame_list.get_children()
+        assert len(rows) == 1, "empty plan: one hint row"
+        assert win.frames_summary.get_text() == ""
+        win.plan = {"frames": [
+            {"index": 1, "rect": [0, 0, 10, 10], "offset_mm": 0.0,
+             "offset_source": None, "margins": {"measured": True, "lead_mm": 1.0,
+                                                "trail_mm": 0.6},
+             "suggest_mm": 0.4, "clip_fraction": {"red": 0.02, "green": 0.0,
+                                                  "blue": 0.0, "max": 0.02}},
+            {"index": 2, "rect": [10, 0, 20, 10], "offset_mm": 0.4,
+             "offset_source": "measure", "margins": {"measured": True,
+                                                     "lead_mm": 1.2, "trail_mm": 0.4},
+             "suggest_mm": 0.4},
+        ], "strip": [0, 100], "thumb_size": [100, 100]}
+        win.plan_path = None
+        win.populate_frames()
+        # read-only by default
+        assert not win.edit_frames_check.get_active()
+        assert not win.offset_spins[1].get_sensitive()
+        assert not win.exposure_combos[1].get_sensitive()
+        # ticking the switch makes them editable
+        win.edit_frames_check.set_active(True)
+        assert win.offset_spins[1].get_sensitive()
+        assert win.exposure_combos[1].get_sensitive()
+        # summary: 2 frames, 1 measured (2nd is measured too -> 2), 1 clip, 1 differ
+        s = win.frames_summary.get_text()
+        assert "2 frames" in s and "1 clip" in s and "1 offset differ" in s, s
+        # the \u21ba button is lit only for a frame whose offset differs from
+        # the measured value; frame 1 has no offset set yet and its measured
+        # value is 0.4, frame 2 is already at the measured 0.4
+        tag1, rest1 = win._frame_row_widgets[1]
+        tag2, rest2 = win._frame_row_widgets[2]
+        assert tag1.get_text() == "not set"
+        assert rest1.get_sensitive() is True, "not set is not the measured 0.4"
+        assert not rest2.get_sensitive(), "frame 2 is at the measured value"
+        win.offset_spins[1].set_value(0.9)
+        assert rest1.get_sensitive() is True
+        assert tag1.get_text() == "manual"
+        # the reset restores the measured value and the tag goes back to auto
+        win._restore_offset(None, 1)
+        assert win.plan["frames"][0]["offset_mm"] == 0.4
+        assert win.plan["frames"][0]["offset_source"] == "measure"
+        assert tag1.get_text() == "auto"
+        assert not rest1.get_sensitive()
+        # unticking the switch greys them again
+        win.edit_frames_check.set_active(False)
+        assert not win.offset_spins[1].get_sensitive()
+        assert not rest1.get_sensitive()
     finally:
         win.destroy()
 

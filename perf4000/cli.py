@@ -788,7 +788,7 @@ def _capture(s, rect, args, base, film, fmt, infrared, clean, base_density,
 
 def _process_and_finish(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, film,
                         fmt, strip, off, rect, eff, used_exposures, clip, results, manifest,
-                        root, todo_n, smear, focus, dust):
+                        root, todo_n, smear, focus, dust, exposure_source="global"):
     """Dust removal, GEM and ROC, then _finish_frame - all on the writer thread.
 
     None of these steps touch the scanner, so the capture loop hands the raw
@@ -846,12 +846,13 @@ def _process_and_finish(args, out_dir, stem, idx, arr, ir_arr, result, icc, targ
         pre_meta["frame"] = int(stem.rsplit("_f", 1)[1])
     _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, film, fmt, strip,
                   off, rect, eff, used_exposures, clip, ice_info, gem_info, pre_meta, results,
-                  manifest, root, todo_n, smear, focus)
+                  manifest, root, todo_n, smear, focus, exposure_source)
 
 
 def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, film,
                   fmt, strip, off, rect, eff, used_exposures, clip, ice_info, gem_info,
-                  pre_meta, results, manifest, root, todo_n, smear=None, focus=None):
+                  pre_meta, results, manifest, root, todo_n, smear=None, focus=None,
+                  exposure_source="global"):
     """Write one scanned frame and record it.
 
     Runs on the writer thread once the capture loop has moved on, so every
@@ -913,7 +914,8 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
         "margins": {k: m[k] for k in ("lead_mm", "trail_mm", "note", "std", "blank")},
         "files": files, "sha256": hashes, "smear": smear, "focus_detail": focus,
         "out_dpi": args.out_dpi or result.dpi, "compress": args.compress,
-        "exposure_factor": eff, "exposures": used_exposures,
+        "exposure_factor": eff, "exposure_source": exposure_source,
+        "exposures": used_exposures,
         "passes": int(getattr(args, "passes", 1) or 1),
         "hdr_stops": float(getattr(args, "hdr", 0.0) or 0.0),
         "superfine": bool(getattr(args, "superfine", False)),
@@ -1105,14 +1107,22 @@ def cmd_scan(args):
             rect = tuple(measure.shifted(base_rect, off)) if off else _rect_tuple(base_rect)
             rect = safety.clamp_rect(rect, strip_range, label=f"{idx}")
 
-            # exposure: the scalar, then the clip guard for this frame
+            # exposure: a per-frame value set by hand wins; otherwise the
+            # global scalar, then the clip guard for this frame
             eff = float(getattr(args, "exposure", 1.0) or 1.0)
             clip_plan = entry.get("clip_fraction")
             guard_note = ""
-            if getattr(args, "clip_guard", False) and clip_plan is not None:
+            exposure_source = "global"
+            manual_exp = entry.get("exposure_override")
+            if manual_exp is not None:
+                eff = float(manual_exp)
+                exposure_source = "manual"
+                guard_note = f"  set by hand for this frame (x{eff:g})"
+            elif getattr(args, "clip_guard", False) and clip_plan is not None:
                 g = exposure_mod.factor_for(clip_plan)
                 if g < eff:
                     eff = g
+                    exposure_source = "clip guard"
                     guard_note = f"  clip guard: x{eff:g} (measured clip {exposure_mod.clip_max(clip_plan) * 100:.1f}%)"
 
             print(f"scanning frame {idx}  rect {rect}  offset {off:+.2f} mm "
@@ -1181,7 +1191,7 @@ def cmd_scan(args):
             writer.submit(functools.partial(
                 _writer_job, _process_and_finish, args, out_dir, stem, idx, arr, ir_arr,
                 result, icc, target, film, fmt, strip, off, rect, eff, used_exposures,
-                clip, results, manifest, root, todo_n, smear, focus, dust))
+                clip, results, manifest, root, todo_n, smear, focus, dust, exposure_source))
 
         # The film is the scanner's business: once the last frame is captured
         # the scanner is done with the strip, so hand it back now - before the
