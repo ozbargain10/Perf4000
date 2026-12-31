@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.10
+
+- **The settings column hugs the right edge and stops growing.** The controls inside it hexpand,
+  and GTK propagates that flag up to the sidebar's scroller, so the box was splitting the spare
+  width between the two columns and leaving the settings stranded in the middle of the window.
+  The scroller's hexpand is now cleared: the column holds its natural width (about 330 px, some
+  70% of what a maximised window gave it before) and every extra pixel goes to the preview pane.
+
 ## 0.4.9
 
 - **The settings column scales with the window.** It was a fixed 430 px box whose controls kept

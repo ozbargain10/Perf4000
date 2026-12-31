@@ -1269,6 +1269,11 @@ class NKFilmWindow(Gtk.Window):
         # bottom settings off the window
         side_sw = Gtk.ScrolledWindow()
         side_sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # the controls inside the column hexpand to fill it, and that flag
+        # propagates up to this scroller: without clearing it here the box
+        # would share the spare width between the two columns and leave the
+        # settings stranded in the middle of the window
+        side_sw.set_hexpand(False)
         side_sw.add(side)
         self.side_scroll = side_sw
 
@@ -2550,17 +2555,19 @@ values leave the control as it is."""
     )
     ACTION_ATTRS = ("btn_status", "btn_preview", "btn_load", "btn_measure",
                     "btn_scan", "btn_auto")
-    # the settings column is never narrower than this, and grows with the
-    # window up to the maximum before the preview pane keeps the rest
-    SIDEBAR_MIN = 360
-    SIDEBAR_MAX = 640
+    # the settings column stops at its natural width (about 330 px, roughly
+    # 70% of what a maximised window gave it before); every extra pixel of a
+    # wider window goes to the preview pane, never to the controls
+    SIDEBAR_MIN = 280
+    SIDEBAR_MAX = 330
     SIDEBAR_FRACTION = 0.28
 
     def _on_body_allocated(self, _widget, alloc):
         """The settings column follows the window width.
 
         The column is SIDEBAR_FRACTION of the body's width, clamped to
-        [SIDEBAR_MIN, SIDEBAR_MAX]; the preview pane takes what is left.
+        [SIDEBAR_MIN, SIDEBAR_MAX]; the preview pane takes what is left, so
+        a wider window grows the picture and never the controls.
         """
         want = int(alloc.width * self.SIDEBAR_FRACTION)
         want = max(self.SIDEBAR_MIN, min(self.SIDEBAR_MAX, want))

@@ -2660,7 +2660,9 @@ def test_gui_sidebar_scales_and_panels_collapse():
     if not os.environ.get("DISPLAY"):
         print("   (skipped: no display and no Xvfb)")
         return
+    import time
     from perf4000 import gui
+    from gi.repository import Gtk
     old_xdg = os.environ.get("XDG_CONFIG_HOME")
     os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="nkfilm-xdg-")
     try:
@@ -2672,14 +2674,34 @@ def test_gui_sidebar_scales_and_panels_collapse():
         a.width = 1000
         win._on_body_allocated(None, a)
         assert win.side_scroll.get_size_request()[0] == win.SIDEBAR_MIN
+        a.width = 1100
+        win._on_body_allocated(None, a)
+        assert win.side_scroll.get_size_request()[0] == int(1100 * win.SIDEBAR_FRACTION)
         a.width = 1600
         win._on_body_allocated(None, a)
-        assert win.side_scroll.get_size_request()[0] == int(1600 * win.SIDEBAR_FRACTION)
+        assert win.side_scroll.get_size_request()[0] == win.SIDEBAR_MAX
         a.width = 4000
         win._on_body_allocated(None, a)
         assert win.side_scroll.get_size_request()[0] == win.SIDEBAR_MAX
         # controls grow with the column instead of keeping a narrow width
         assert win.roll_entry.get_hexpand() and win.dpi_combo.get_hexpand()
+        # the column must not expand with the pane: that flag propagates up from
+        # the controls and would split the spare width, stranding the settings
+        # in the middle of the window instead of against the right edge
+        assert not win.side_scroll.get_hexpand()
+        win.show_all()
+        win.resize(1500, 800)
+        end = time.time() + 0.5
+        while time.time() < end:
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+        body = win.side_scroll.get_parent()
+        pane_kid, side_kid = body.get_children()
+        ba = body.get_allocation()
+        sa = side_kid.get_allocation()
+        assert sa.x + sa.width == ba.x + ba.width
+        assert side_kid.get_allocation().width <= win.SIDEBAR_MAX
+        assert pane_kid.get_allocation().width > ba.width - win.SIDEBAR_MAX - 40
         # both panels start expanded and fold on a click
         assert win.offsets_toggle.get_active() and win.log_toggle.get_active()
         offsets_body = win.offsets_frame.get_child()
