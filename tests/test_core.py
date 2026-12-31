@@ -3269,7 +3269,8 @@ def test_activity_line_is_really_visible_during_a_scan():
         assert win.prog_scan_name.get_parent() is win.progress_panel
         assert win.activity_label.get_parent() is win.progress_panel
         assert win.progress_bar.get_parent() is win.progress_panel
-        assert not win.progress_bar.get_parent() is win.status_label.get_parent()
+        # the activity word lives on the status dot, not on a line of its own
+        assert "scanning & saving" in win.scanner_label.get_text(), win.scanner_label.get_text()
         need_name = win.prog_scan_text.create_pango_layout(
             win.prog_scan_text.get_text()).get_pixel_size()[0]
         assert win.prog_scan_text.get_allocation().width >= need_name - 8
@@ -3953,10 +3954,30 @@ def test_device_indicator_names_the_connected_scanner():
             win._scanner_media = True
             win._update_scanner_indicator(None)
             text = win.scanner_label.get_text()
-            assert "LS-4000 ED connected - film loaded" in text, text
+            assert "LS-4000 ED connected: idle - film loaded" in text, text
             win._scanner_media = None
             win._update_scanner_indicator(None)
-            assert "LS-4000 ED connected" in win.scanner_label.get_text()
+            assert "LS-4000 ED connected: idle" in win.scanner_label.get_text()
+            # what is running, combined when the scanner and the writer overlap
+            from perf4000 import progress as prog
+            win._update_scanner_indicator({"op": "scan", "phase": "scanning"})
+            assert "LS-4000 ED connected: scanning" in win.scanner_label.get_text()
+            win._update_scanner_indicator(
+                {"op": "scan", "phase": "scanning",
+                 "writer": {"step": "ice", "frame": 2, "frames_total": 6}})
+            assert ("LS-4000 ED connected: scanning & saving"
+                    in win.scanner_label.get_text()), win.scanner_label.get_text()
+            win._update_scanner_indicator({"writer": {"step": "ice"}})
+            assert "LS-4000 ED connected: saving" in win.scanner_label.get_text()
+            win._update_scanner_indicator({"op": "preview", "phase": "discover"})
+            assert "LS-4000 ED connected: previewing the strip" in win.scanner_label.get_text()
+            win._update_scanner_indicator({"op": "measure", "phase": "scanning"})
+            assert "LS-4000 ED connected: measuring" in win.scanner_label.get_text()
+            win.set_status("measured")
+            win._update_scanner_indicator(None)
+            assert "LS-4000 ED connected: measured" in win.scanner_label.get_text()
+            assert prog.op_word(None) == "idle"
+            assert prog.op_word({"op": "scan", "phase": "done"}) == "idle"
             gui.NKFilmWindow._device_model = staticmethod(lambda: None)
             win._update_scanner_indicator(None)
             assert "no scanner found" in win.scanner_label.get_text()

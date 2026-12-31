@@ -259,14 +259,30 @@ OP_ROW_NAMES = {"scan": "Scanner", "preview": "Preview", "measure": "Measure"}
 
 
 def op_word(p):
-    """The status label's short state word while a record is being ticked."""
+    """The status dot's short state word: what is running right now.
+
+    The scanner and the writer run at the same time, so the words combine:
+    "scanning & saving", "previewing the strip", "measuring", "idle".
+    """
     if not p:
         return "idle"
-    if writer_of(p):
-        return "saving"
-    op = p.get("op") or "working"
-    return {"scan": "scanning", "preview": "previewing the strip",
-            "measure": "measuring"}.get(op, op)
+    scan = scan_of(p)
+    parts = []
+    if scan:
+        op = scan.get("op") or ""
+        phase = scan.get("phase") or ""
+        if phase not in ("done", "error"):
+            if op == "preview":
+                parts.append("previewing the strip")
+            elif op == "measure":
+                parts.append("measuring")
+            elif phase == "saving":
+                parts.append("saving")
+            else:
+                parts.append("scanning")
+    if writer_of(p) and "saving" not in parts:
+        parts.append("saving")
+    return " & ".join(parts) if parts else "idle"
 
 
 def scan_row(p):

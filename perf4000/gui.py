@@ -393,7 +393,6 @@ CONTROL_TIPS = {
     "roc_combo": PLAIN_TIPS["ROC"],
     "wb_combo": PLAIN_TIPS["WB"],
     "stock_entry": PLAIN_TIPS["Film stock"],
-    "status_label": "What the app is doing right now, in one word.",
     "progress_bar": "Scanner row: how far through the whole run the scanner is - the frames \
 already saved plus the part of the frame it is scanning now.",
     "progress_save": "Saving row: how far through cleaning up and saving one frame the \
@@ -1140,6 +1139,7 @@ class NKFilmWindow(Gtk.Window):
         self.busy = False
         self._frames_blank = False     # offset panel cleared while preview/measure run
         self._frame_summaries = {}     # frame index -> grey summary from its sidecar
+        self._status_text = "idle"      # the dot's word when nothing runs
         self._scanner_media = None      # True/False once probed, else None
         self._scanner_probe_at = 0.0
         self._scanner_probe_running = False
@@ -1289,23 +1289,13 @@ class NKFilmWindow(Gtk.Window):
                   self.btn_scan, self.btn_auto, self.btn_stop, self.btn_stop_now,
                   self.btn_eject, self.btn_recover):
             bar.pack_start(b, False, False, 0)
-        self.status_label = Gtk.Label(label="idle")
-        self.status_label.set_halign(Gtk.Align.START)
-        self.status_label.set_ellipsize(Pango.EllipsizeMode.END)
-        self.status_label.set_max_width_chars(48)
         self.scanner_label = Gtk.Label()
         self.scanner_label.set_halign(Gtk.Align.END)
         self.scanner_label.set_tooltip_text(
-            "How the scanner is doing: green = ready, yellow = busy, "
-            "red = not found on the machine")
+            "Which scanner is on the bus and what it is doing: green = idle, "
+            "yellow = working, red = not found on the machine")
         bar.pack_end(self.scanner_label, False, False, 6)
         outer.pack_start(bar, False, False, 0)
-        # the status line gets a row of its own: in the button row, with the
-        # stop buttons up, it was squeezed to a few pixels and the user saw
-        # nothing of it
-        info = Gtk.Box(spacing=6)
-        info.pack_start(self.status_label, False, False, 0)
-        outer.pack_start(info, False, False, 0)
         # the progress panel: two named rows, each with its own bar and its
         # own figure, so which bar is the scanner and which is the save is
         # never a guess
@@ -2228,20 +2218,33 @@ values leave the control as it is."""
         threading.Thread(target=run, daemon=True).start()
 
     def _update_scanner_indicator(self, p=None):
-        """Green = on the bus and idle, yellow = working, red = off the bus."""
+        """The status dot: which Nikon is on the bus and what is running.
+
+        "<model> connected: <status>", the status being the combined activity
+        ("scanning & saving", "previewing the strip", "measuring"), the last
+        message (set_status), or "idle".  Green = on the bus and idle, yellow =
+        working, red = off the bus.
+        """
         import time
         from . import progress as prog
-        if p or self.busy:
-            what = prog.describe(p) if p else "working"
-            self._set_scanner_dot("busy", what)
-            return
         model = self._device_model()
         if model is None:
             self._set_scanner_dot("offline", "no scanner found")
             return
-        media = self._scanner_media
-        detail = " - film loaded" if media is True else (" - no film" if media is False else "")
-        self._set_scanner_dot("ready", f"{model} connected" + detail)
+        what = prog.op_word(p) if p else "idle"
+        if what == "idle" and self.busy:
+            what = "working"
+        if what != "idle":
+            self._set_scanner_dot("busy", f"{model} connected: {what}")
+            return
+        what = self._status_text or "idle"
+        if what == "idle":
+            media = self._scanner_media
+            if media is True:
+                what = "idle - film loaded"
+            elif media is False:
+                what = "idle - no film"
+        self._set_scanner_dot("ready", f"{model} connected: {what}")
         now = time.time()
         if not self._scanner_probe_running and (now - self._scanner_probe_at) > 30:
             self._scanner_probe_at = now
@@ -2278,7 +2281,7 @@ values leave the control as it is."""
             # any such action closes the completion popup as 'ok'
             if self._cli_signature() != getattr(self, "_done_sig", None):
                 self._close_done_popup()
-        self._update_scanner_indicator(scan)
+        self._update_scanner_indicator(p)
         self._update_sensitivity(p)
         self.preview.set_locked(bool(scan) or self.busy)
         self._sync_panel_state(p)
@@ -2528,7 +2531,8 @@ values leave the control as it is."""
                 self.log(f"plan reload: {exc}")
 
     def set_status(self, text):
-        self.status_label.set_text(text)
+        """The status word shown after "<model> connected:" on the dot."""
+        self._status_text = text
 
     # ------------------------------------------------------------- actions
     def on_status(self, *_):

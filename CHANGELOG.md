@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.19 - 2026-12-31
+
+- **The status word lives on the status dot.**  The small "scanning" line above
+  the progress bars is gone; the dot now reads "<model> connected: <status>",
+  e.g. "LS-4000 ED connected: scanning & saving", "... previewing the strip",
+  "... measuring", "... idle - film loaded", and the last message from an
+  action ("... measured", "... scan done") while nothing runs.  Red on
+  "no scanner found".  `progress.op_word` combines the scanner and the writer
+  into one word when both run at once.
+
 ## 0.4.18 - 2026-12-31
 
 - **The clip reading is taken from the picture only.**  The outer 5 % of the
