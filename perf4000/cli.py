@@ -364,11 +364,79 @@ def _discover_and_write_plan(s, out_dir, film, fmt, bright=None, blank_std=None,
     return discovery, plan, plan_path
 
 
+def _check_args(args, caps=None):
+    """Refuse nonsensical numeric options before anything touches the scanner.
+
+    Returns an error sentence, or None.  `caps`, when given, adds the scanner's
+    own dpi range and sample limit (the same checks the unit would fail with
+    later, moved to the front so the transport never moves).
+    """
+    bad = []
+    dpi = getattr(args, "dpi", None)
+    if dpi is not None:
+        if dpi < 1:
+            bad.append(f"--dpi {dpi} refused: the resolution must be positive")
+        elif caps is not None:
+            try:
+                lo, hi = caps.x_dpi_range
+                if not (lo <= dpi <= hi):
+                    bad.append(f"--dpi {dpi} refused: this scanner scans {lo} to {hi} dpi")
+            except Exception:  # noqa: BLE001
+                pass
+    samples = getattr(args, "samples", None)
+    if samples is not None:
+        if samples < 1:
+            bad.append(f"--samples {samples} refused: at least 1 sample a line")
+        elif caps is not None:
+            try:
+                mx = int(caps.max_samples)
+                if mx and samples > mx:
+                    bad.append(f"the scanner takes at most {mx} samples per line "
+                               f"(--samples {samples} refused)")
+            except Exception:  # noqa: BLE001
+                pass
+    passes = getattr(args, "passes", None)
+    if passes is not None and passes < 1:
+        bad.append(f"--passes {passes} refused: at least 1 pass")
+    exp = getattr(args, "exposure", None)
+    if exp is not None and not (exp > 0):
+        bad.append(f"--exposure {exp} refused: it is a multiplier and must be above 0")
+    hdr = getattr(args, "hdr", None)
+    if hdr is not None and hdr < 0:
+        bad.append(f"--hdr {hdr} refused: the bracket is in stops and cannot be negative")
+    gem = getattr(args, "gem", None)
+    if gem is not None and not (0 <= gem <= 4):
+        bad.append(f"--gem {gem:g} refused: the GEM slider is 0 to 4")
+    roc = getattr(args, "roc", None)
+    if roc is not None and not (0 <= roc <= 10):
+        bad.append(f"--roc {roc} refused: the ROC slider is 0 to 10")
+    out_dpi = getattr(args, "out_dpi", None)
+    if out_dpi is not None and out_dpi < 1:
+        bad.append(f"--out-dpi {out_dpi} refused: the output resolution must be positive")
+    strip = getattr(args, "strip", None)
+    if strip is not None and strip < 0:
+        bad.append(f"--strip {strip} refused: strip numbers start at 0 (0 = the next strip)")
+    ice = getattr(args, "ice_frac", None)
+    if ice is not None and not (0 < ice <= 1):
+        bad.append(f"--ice-frac {ice} refused: a fraction of the clear-film IR level (0 to 1)")
+    roll = getattr(args, "roll", None)
+    if roll:
+        from . import rolls as _rolls
+        why = _rolls.name_error(roll)
+        if why:
+            bad.append(why)
+    return "; ".join(bad) if bad else None
+
+
 def cmd_preview(args):
     # a new command: the landed-frame record of any earlier scan is stale
     progress.write_last()
     s = _open(args)
     try:
+        err = _check_args(args, s.capabilities)
+        if err:
+            print(err, file=sys.stderr)
+            return 2
         if not s.media_loaded():
             print("no holder loaded - insert a strip and retry", file=sys.stderr)
             return 2
@@ -534,6 +602,10 @@ def cmd_measure(args):
     progress.write_last()
     s = _open(args)
     try:
+        err = _check_args(args, s.capabilities)
+        if err:
+            print(err, file=sys.stderr)
+            return 2
         if not s.media_loaded():
             print("no holder loaded", file=sys.stderr)
             return 2
@@ -890,6 +962,10 @@ def cmd_scan(args):
     # a new scan run: forget the previous run's landed frame, so the window
     # shows the frame of THIS run even when it lands on the same path
     progress.write_last()
+    err = _check_args(args)
+    if err:
+        print(err, file=sys.stderr)
+        return 2
     plan = json.loads(Path(args.plan).read_text())
     film = args.film or plan.get("film") or "negative"
     fmt = args.format or plan.get("format") or "135"
@@ -925,8 +1001,10 @@ def cmd_scan(args):
         want_ir = target in ("negpy", "nlp", "dng") or clean or dust
     else:
         want_ir = args.ir
-    if target in ("negpy", "nlp", "dng") and not want_ir:
-        print(f"{target} target needs the IR plane", file=sys.stderr)
+    if target in ("negpy", "dng") and not want_ir:
+        print(f"the {target} target needs the IR plane to write its layout "
+              f"(--ir, or --target nlp for an RGB-only TIFF)", file=sys.stderr)
+        return 2
 
     out_dir, stems, manifest, root, strip = _resolve_naming(args, frames)
     if manifest is not None and args.roll:
@@ -962,18 +1040,14 @@ def cmd_scan(args):
             args.scanner = s.capabilities.product
         except Exception:  # noqa: BLE001
             args.scanner = None
+        err = _check_args(args, s.capabilities)
+        if err:
+            print(err, file=sys.stderr)
+            return 2
         if not s.media_loaded():
             print("no holder loaded", file=sys.stderr)
             return 2
         s.stage()
-        try:
-            max_samples = int(s.capabilities.max_samples)
-        except Exception:  # noqa: BLE001
-            max_samples = 0
-        if max_samples and args.samples > max_samples:
-            print(f"the scanner takes at most {max_samples} samples per line "
-                  f"(--samples {args.samples} refused)", file=sys.stderr)
-            return 2
         cache = base64.b64decode(plan["cache"]) if plan.get("cache") else None
         discovery = None
         if cache:
@@ -1226,6 +1300,10 @@ def cmd_auto(args):
     stops there and the strip is left where it is (never ejected after a
     failed scan).
     """
+    err = _check_args(args)
+    if err:
+        print(err, file=sys.stderr)
+        return 2
     plan_path = Path(args.plan)
     out_dir = plan_path.parent
 

@@ -87,9 +87,19 @@ def _exif_datetime(meta) -> str:
     return datetime.now().strftime("%Y:%m:%d %H:%M:%S")
 
 
+def _ascii(text) -> str:
+    """TIFF ASCII fields (tag 270, 271, 272) take 7-bit text only.
+
+    A roll name or film stock with an accent or an em dash would otherwise make
+    tifffile raise in the middle of a save; the XMP packet (UTF-8) keeps the
+    exact text, this is only the plain fallback.
+    """
+    return str(text).encode("ascii", "replace").decode("ascii")
+
+
 def _ascii_tag(code, text):
     """An ASCII extra tag for tifffile.extratags."""
-    return (code, "s", None, str(text), False)
+    return (code, "s", None, _ascii(text), False)
 
 
 def _embed_fields(meta: dict):
@@ -336,8 +346,9 @@ def _write_tiff(path, arr, dpi=None, icc=None, compress=None, meta=None):
         except Exception:  # noqa: BLE001 - metadata must never stop a frame
             xmp = None
         if xmp is not None:
-            kwargs["description"] = (f"{meta.get('film', '')} scan "
-                                     f"{meta.get('roll', '')} frame {meta.get('frame', '')}").strip()
+            kwargs["description"] = _ascii(
+                f"{meta.get('film', '')} scan "
+                f"{meta.get('roll', '')} frame {meta.get('frame', '')}").strip()
             extra.append((700, "B", len(xmp), xmp, False))
     kwargs["extratags"] = extra
     kwargs = _compression_kwargs(kwargs, compress)

@@ -3647,6 +3647,154 @@ def test_confirm_dialog_names_the_clip_guard_action():
         win.destroy()
 
 
+
+
+def test_bad_numeric_options_are_refused_before_the_scanner_moves():
+    """Fake-scanner battery: nonsense numbers are refused with rc 2 and a
+    sentence, and no scanner call is made (the fake's scan_frame would raise)."""
+    import io
+    import tempfile
+    from contextlib import redirect_stdout, redirect_stderr
+    from perf4000 import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        with redirect_stdout(io.StringIO()):
+            assert cli.main(["preview", "--out", str(d)]) == 0
+        plan = str(d / "plan.json")
+
+        def refused(extra):
+            buf = io.StringIO()
+            with redirect_stdout(buf), redirect_stderr(buf):
+                rc = cli.main(["scan", "--plan", plan, "--out", str(d / "o"),
+                               "--dpi", "300", "--out-dpi", "300", "--compress", "none",
+                               "--frames", "1"] + extra)
+            return rc, buf.getvalue()
+
+        for extra, wants in [
+            (["--dpi", "0"], "--dpi 0 refused"),
+            (["--dpi", "9000"], "this scanner scans 90 to 4000 dpi"),
+            (["--samples", "0"], "--samples 0 refused"),
+            (["--samples", "17"], "at most 16 samples"),
+            (["--exposure", "0"], "--exposure 0.0 refused"),
+            (["--exposure", "-1"], "multiplier and must be above 0"),
+            (["--hdr", "-1"], "--hdr -1.0 refused"),
+            (["--passes", "0"], "--passes 0 refused"),
+            (["--out-dpi", "0"], "--out-dpi 0 refused"),
+            (["--strip", "-1"], "--strip -1 refused"),
+            (["--gem", "9"], "GEM slider is 0 to 4"),
+            (["--roc", "11"], "ROC slider is 0 to 10"),
+            (["--ice-frac", "-1"], "--ice-frac -1.0 refused"),
+            (["--roll", "a/b"], "cannot contain a path separator"),
+        ]:
+            rc, text = refused(extra)
+            assert rc == 2, (extra, rc, text)
+            assert wants in text, (extra, wants, text)
+        # no frame was written by any refused run (an empty folder may exist)
+        assert not list((d / "o").glob("*")) if (d / "o").exists() else True
+    finally:
+        session.nkscan = real
+
+
+def test_negpy_and_dng_need_the_ir_plane_nlp_does_not():
+    """--no-ir with a target whose layout writes the IR plane is a clean rc 2,
+    not a ValueError inside the writer after the frames were scanned."""
+    import io
+    import tempfile
+    from contextlib import redirect_stdout, redirect_stderr
+    from perf4000 import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        with redirect_stdout(io.StringIO()):
+            assert cli.main(["preview", "--out", str(d)]) == 0
+        plan = str(d / "plan.json")
+        for target in ("negpy", "dng"):
+            buf = io.StringIO()
+            with redirect_stdout(buf), redirect_stderr(buf):
+                rc = cli.main(["scan", "--plan", plan, "--out", str(d / target),
+                               "--target", target, "--no-ir", "--no-dust", "--compress", "none",
+                               "--dpi", "300", "--out-dpi", "300", "--frames", "1"])
+            assert rc == 2, (target, rc, buf.getvalue())
+            assert "needs the IR plane" in buf.getvalue(), buf.getvalue()
+        buf = io.StringIO()
+        with redirect_stdout(buf), redirect_stderr(buf):
+            rc = cli.main(["scan", "--plan", plan, "--out", str(d / "nlp"),
+                           "--target", "nlp", "--no-ir", "--no-dust", "--compress", "none",
+                           "--dpi", "300", "--out-dpi", "300", "--frames", "1"])
+        assert rc == 0, buf.getvalue()
+        assert (d / "nlp" / "frame_1.tif").exists()
+    finally:
+        session.nkscan = real
+
+
+def test_unicode_roll_name_writes_ascii_tiff_tags():
+    """A roll name with an accent is fine: TIFF's ASCII fields fall back to a
+    plain transliteration and the save never raises mid-frame."""
+    import io
+    import tempfile
+    from contextlib import redirect_stdout, redirect_stderr
+    from perf4000 import cli, fake, rolls, session
+    assert rolls.name_error("film-é") is None
+    assert rolls.name_error("a/b") and rolls.name_error(".") and rolls.name_error("..")
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        with redirect_stdout(io.StringIO()):
+            assert cli.main(["preview", "--out", str(d)]) == 0
+        buf = io.StringIO()
+        with redirect_stdout(buf), redirect_stderr(buf):
+            rc = cli.main(["scan", "--plan", str(d / "plan.json"), "--root", str(d / "r"),
+                           "--roll", "film-é", "--strip", "1", "--dpi", "300",
+                           "--out-dpi", "300", "--compress", "none", "--frames", "1"])
+        assert rc == 0, buf.getvalue()
+        tif = d / "r" / "film-é" / "film-é_s1_f01.tif"
+        assert tif.exists()
+        import tifffile
+        with tifffile.TiffFile(tif) as tf:
+            desc = tf.pages[0].tags["ImageDescription"].value
+        assert desc.isascii() and "frame 1" in desc, desc
+    finally:
+        session.nkscan = real
+
+
+def test_measure_fast_and_odd_strip_sizes_on_the_fake():
+    """The fake strip of 1, 2, 3 and 12 frames previews and measures at --fast."""
+    import io
+    import tempfile
+    from contextlib import redirect_stdout, redirect_stderr
+    from perf4000 import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    old = os.environ.get("PERF4000_FAKE_FRAMES")
+    try:
+        for n in ("1", "2", "3", "12"):
+            os.environ["PERF4000_FAKE_FRAMES"] = n
+            fake.reset()
+            d = Path(tempfile.mkdtemp())
+            with redirect_stdout(io.StringIO()):
+                assert cli.main(["preview", "--out", str(d)]) == 0
+            plan = json.loads((d / "plan.json").read_text())
+            assert len(plan["frames"]) == int(n), (n, len(plan["frames"]))
+            buf = io.StringIO()
+            with redirect_stdout(buf), redirect_stderr(buf):
+                rc = cli.main(["measure", "--plan", str(d / "plan.json"), "--fast"])
+            assert rc == 0, buf.getvalue()
+            assert json.loads((d / "plan.json").read_text()).get("measured_at")
+    finally:
+        if old is None:
+            os.environ.pop("PERF4000_FAKE_FRAMES", None)
+        else:
+            os.environ["PERF4000_FAKE_FRAMES"] = old
+        session.nkscan = real
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

@@ -522,7 +522,7 @@ loader code and testing; it is not part of this repo and is not modified.
 ## Tests
 
 ```sh
-./venv/bin/python tests/test_core.py          # 96 tests, no scanner needed
+./venv/bin/python tests/test_core.py          # 116 tests, no scanner needed
 PERF4000_FAKE=1 ./venv/bin/python -m perf4000 scan ...   # run any command against the simulator
 ```
 
@@ -530,3 +530,8 @@ The simulator (`PERF4000_FAKE=1`) stands in for the LS-4000 and writes real TIFF
 end-to-end paths (targets, compression, writer, manifest) can be tested with the scanner
 off. `test_core.py` covers margins, offsets, ICE, exposure/HDR, the DNG target, the
 writer's ordering and error propagation, and a full fake scan with `--compress jxl`.
+It also runs a battery of bad inputs against the fake unit (dpi, samples, exposure, HDR,
+passes, GEM/ROC, roll names, targets without IR, odd strip sizes): each one is refused
+with a sentence and rc 2 before the scanner is driven.
+
+`docs/MULTI-DEVICE.md` lists what running on the other Coolscan models would take.

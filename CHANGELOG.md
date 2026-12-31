@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.14 - 2026-12-31
+
+- **Bad numeric options are refused before the scanner is driven.** A fake-scanner
+  battery found that `--dpi 0/9000`, `--samples 0/-1`, `--exposure 0/-1`, `--hdr -1`,
+  `--passes 0`, `--out-dpi 0`, `--strip -1`, `--ice-frac -1`, `--gem 9`, `--roc 11`
+  and a roll name with a path separator were all accepted (some crashed mid-scan in
+  the writer). `cli._check_args` now refuses each with a sentence and rc 2, checks
+  dpi and samples against the unit's own capabilities, and runs before the film
+  moves in preview, measure, scan and auto.
+- **Targets that write the IR plane refuse `--no-ir` cleanly.** `--target negpy
+  --no-ir` and `--target dng --no-ir` used to print a note and then raise a
+  ValueError inside the writer after the frames were scanned; now rc 2 before the
+  scan. `--target nlp` with `--no-ir --no-dust` still works (RGB only).
+- **Unicode roll names save.** A roll name outside ASCII made tifffile raise
+  `TIFF strings must be 7-bit ASCII` mid-frame (the tag-270 description); TIFF
+  ASCII fields are now transliterated, the XMP packet keeps the exact text.
+  Roll names `a/b`, `.` and `..` are refused (they wrote into a different folder).
+- `docs/MULTI-DEVICE.md`: what running on the rest of the Coolscan family
+  (LS-40/50/5000/8000/9000, 120 film, slide and roll adapters) would take, and
+  which LS-4000 assumptions each needs removed.
+- Four fake-scanner battery tests added (116 total).
+
 ## 0.4.13 - 2026-12-31
 
 - **Clip guard is visible before a scan.** The preview frame boxes are now

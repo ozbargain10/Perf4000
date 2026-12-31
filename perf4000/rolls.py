@@ -23,6 +23,23 @@ def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def name_error(roll):
+    """Why `roll` cannot be used as a folder and file-name prefix, or None.
+
+    The roll is a directory name under the scan root and a prefix on every
+    file, so a path separator or a bare dot would put the files somewhere
+    other than the roll the operator asked for.
+    """
+    if roll is None:
+        return None
+    s = str(roll)
+    if s in (".", ".."):
+        return f"roll name {s!r} is refused: it is not a folder name"
+    if any(c in s for c in ("/", "\\", "\0")):
+        return f"roll name {s!r} is refused: a roll is one folder, so it cannot contain a path separator"
+    return None
+
+
 def roll_dir(root, roll) -> Path:
     """Directory holding one roll's files and manifest."""
     return Path(root) / roll
