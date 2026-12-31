@@ -492,6 +492,29 @@ def test_exposure_clip_guard_steps():
     assert abs(cf["red"] - 0.5) < 1e-6 and cf["max"] == cf["red"]
 
 
+def test_clip_fraction_ignores_the_rebate_border():
+    """A bright film rebate at the frame edge is not picture and must not
+    count as clipping (strip 7 frame 1 read 2.1 % clipped, all in the left
+    260 columns)."""
+    from perf4000 import exposure
+    import numpy as np
+    a = np.full((200, 600, 3), 12000, dtype=np.uint16)
+    a[:, :20] = 65535          # left rebate, 3.3 % of the width
+    a[-6:, :] = 65535          # a thin bottom edge
+    whole = exposure.clip_fraction(a, inset=False)
+    pic = exposure.clip_fraction(a)
+    assert whole["max"] > 0.03, whole
+    assert pic["max"] == 0.0, pic
+    # an in-picture clipped patch still counts
+    b = np.full((200, 600, 3), 12000, dtype=np.uint16)
+    b[80:100, 200:500] = 65535
+    pic = exposure.clip_fraction(b)
+    assert pic["max"] > 0.0, pic
+    # a tiny array is used whole rather than crashing
+    small = exposure.clip_fraction(np.full((2, 2, 3), 65535, dtype=np.uint16))
+    assert small["max"] == 1.0, small
+
+
 def test_hdr_fuse_recovers_clipped_highlights():
     from perf4000 import hdr
     import numpy as np
@@ -3889,13 +3912,20 @@ def test_gui_frame_rows_show_the_clip_reading_after_measure():
                                                   "blue": 0.0, "max": 0.01}},
         ]}
         win.populate_frames()
-        rows = win.frame_list.get_children()
+        rows = [r for r in win.frame_list.get_children()
+                if r is not getattr(win, "_hdr_row", None)]
         assert len(rows) == 2
+        def labels_in(w):
+            # the row's text sits in a nested box so the control columns can
+            # be grouped with their headers
+            if isinstance(w, Gtk.Label):
+                yield w
+            elif hasattr(w, "get_children"):
+                for c in w.get_children():
+                    yield from labels_in(c)
         texts = []
         for row in rows:
-            box = row.get_child()
-            texts.append("\n".join(w.get_text() for w in box.get_children()
-                                   if isinstance(w, Gtk.Label)))
+            texts.append("\n".join(w.get_text() for w in labels_in(row.get_child())))
         assert "clip 7.0%" in texts[0] and "\u2192" not in texts[0], texts[0]
         # the exposure the clip guard would use is in the per-frame combo, not inline
         combo = win.exposure_combos[1]

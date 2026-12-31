@@ -891,8 +891,8 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
         "scanner": getattr(args, "scanner", None),
         "rect": list(rect), "rows": result.rows, "cols": result.cols,
         "clip_guard": bool(getattr(args, "clip_guard", False)),
-        "clip_fraction": {"red": round(clip[0], 5), "green": round(clip[1], 5),
-                          "blue": round(clip[2], 5), "level": 0.99},
+        "clip_fraction": {"red": clip["red"], "green": clip["green"],
+                          "blue": clip["blue"], "level": 0.99},
         "margins": {k: embed_margins.get(k) for k in ("lead_mm", "trail_mm")},
         "ice": ({k: ice_info[k] for k in ("masked_fraction", "clear_level", "frac")}
                 if ice_info else None),
@@ -925,8 +925,8 @@ def _finish_frame(args, out_dir, stem, idx, arr, ir_arr, result, icc, target, fi
                                           "floor")}
                 if gem_info else None),
         "roc": pre_meta.get("roc"),
-        "clip_fraction": {"red": round(clip[0], 5), "green": round(clip[1], 5),
-                          "blue": round(clip[2], 5), "max": round(max(clip), 5),
+        "clip_fraction": {"red": clip["red"], "green": clip["green"],
+                          "blue": clip["blue"], "max": clip["max"],
                           "level": 0.99},
         "margins": {k: m[k] for k in ("lead_mm", "trail_mm", "note", "std", "blank")},
         "files": files, "sha256": hashes, "smear": smear, "focus_detail": focus,
@@ -1180,13 +1180,17 @@ def cmd_scan(args):
                     break
             arr = np.stack([colors[k] for k in ("red", "green", "blue")], axis=-1)
 
-            # Scan clip: per-channel share of pixels at the sensor's ceiling
-            # (0.99 linear, the same level negpy warns on). Once clipped there
-            # is no density left to recover, so record it at capture time.
-            clip = [float((arr[..., c] >= 0.99 * 65535).mean()) for c in range(3)]
-            if max(clip) > 0.01:
-                print(f"  scan clip: red {clip[0] * 100:.1f}%  green {clip[1] * 100:.1f}%  "
-                      f"blue {clip[2] * 100:.1f}% of the frame at sensor white", file=sys.stderr)
+            # Scan clip: per-channel share of PICTURE pixels at the sensor's
+            # ceiling (0.99 linear, the same level negpy warns on). Once
+            # clipped there is no density left to recover, so record it at
+            # capture time.  The rebate border is dropped first (exposure.
+            # clip_fraction), the same crop the measure pass uses.
+            clip = exposure_mod.clip_fraction(arr)
+            if clip["max"] > 0.01:
+                print(f"  scan clip: red {clip.get('red', 0) * 100:.1f}%  "
+                      f"green {clip.get('green', 0) * 100:.1f}%  "
+                      f"blue {clip.get('blue', 0) * 100:.1f}% of the picture at sensor white",
+                      file=sys.stderr)
 
             # Stopped-transport smear: a stall part way down a frame leaves a
             # run of repeated rows at the tail. Measured on the captured plane,

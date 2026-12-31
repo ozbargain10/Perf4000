@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.18 - 2026-12-31
+
+- **The clip reading is taken from the picture only.**  The outer 5 % of the
+  columns and 3 % of the rows of a frame (the clear rebate / leader) are
+  dropped before the share at the sensor ceiling is counted, in both the
+  measure pass and the scan (`exposure.clip_fraction`, `picture_slice`).
+  Frame 1 of strip 7 read 2.1 % clipped with 100 % of it in the rebate, and
+  the guard cost that frame 20 % of its exposure; the picture itself clipped
+  0.12 % at x1.0.  Scan-side readings recorded in the sidecar use the same
+  crop.
+- **Per-frame control columns line up at any window width.**  The header row
+  sits inside the frame list as a non-selectable row and shares a horizontal
+  size group per column with the row widgets, so Exposure / Offset (mm) /
+  From / undo sit over their controls when the window is maximised.
+- **The window opens maximised** (`win.maximize()` on activate).
+
+
 ## 0.4.17 - 2026-12-31
 
 - **Re-measure keeps a hand-set offset.**  A frame whose offset was dragged on

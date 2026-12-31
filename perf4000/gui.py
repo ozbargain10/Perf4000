@@ -1659,16 +1659,27 @@ class NKFilmWindow(Gtk.Window):
         bar.pack_end(self.btn_apply_all, False, False, 0)
         right.pack_start(bar, False, False, 0)
 
+        # Column headers share a size group with the row widgets below, so a
+        # header sits over its column at any window width (maximised included).
+        # Groups are rebuilt in populate_frames, one per column.
         hdr_box = Gtk.Box(spacing=6)
         self.frames_hdr = Gtk.Label()
         self.frames_hdr.set_markup("<small>Frame / measured value</small>")
         self.frames_hdr.set_halign(Gtk.Align.START)
         hdr_box.pack_start(self.frames_hdr, True, True, 0)
-        hdr_cols = Gtk.Label()
-        hdr_cols.set_markup("<small>Exposure   Offset (mm)   From   \u21ba</small>")
-        hdr_cols.set_halign(Gtk.Align.END)
-        hdr_box.pack_end(hdr_cols, False, False, 0)
-        right.pack_start(hdr_box, False, False, 0)
+        self._hdr_labels = {}
+        for key, text in (("exposure", "Exposure"), ("offset", "Offset (mm)"),
+                          ("from", "From"), ("reset", "\u21ba")):
+            hl = Gtk.Label()
+            hl.set_markup(f"<small>{text}</small>")
+            hl.set_halign(Gtk.Align.CENTER)
+            hdr_box.pack_start(hl, False, False, 0)
+            self._hdr_labels[key] = hl
+        self._col_groups = {}
+        self._make_col_groups()
+        # the header is the list's first (non-selectable) row, so it picks up
+        # the same row insets as the data rows and the columns line up
+        self._hdr_box = hdr_box
 
         self.frame_list = Gtk.ListBox()
         sw = Gtk.ScrolledWindow()
@@ -2651,11 +2662,34 @@ values leave the control as it is."""
         describe the previous strip or the previous measurement, and an offset
         read off them while the scanner is re-measuring is misleading.
         """
-        for row in self.frame_list.get_children():
-            self.frame_list.remove(row)
+        self._clear_frame_rows()
         self.offset_spins = {}
         self.exposure_combos = {}
         self._frames_blank = True
+
+    def _clear_frame_rows(self):
+        """Empty the frame list, keeping the column-header box alive."""
+        hdr = getattr(self, "_hdr_box", None)
+        if hdr is not None and hdr.get_parent() is not None:
+            hdr.get_parent().remove(hdr)
+        for row in self.frame_list.get_children():
+            self.frame_list.remove(row)
+
+    def _add_header_row(self):
+        """Put the column headers in the list as its first, non-selectable
+        row so they share the row insets and column widths of the data rows."""
+        hdr = getattr(self, "_hdr_box", None)
+        if hdr is None:
+            return
+        if hdr.get_parent() is not None:
+            hdr.get_parent().remove(hdr)
+        hrow = Gtk.ListBoxRow()
+        hrow.set_activatable(False)
+        hrow.set_selectable(False)
+        hrow.set_can_focus(False)
+        hrow.add(hdr)
+        self.frame_list.add(hrow)
+        self._hdr_row = hrow
 
     def _set_spins_editable(self):
         """Offsets and per-frame exposure can be changed only while the scanner
@@ -2789,15 +2823,29 @@ values leave the control as it is."""
             self.rotate_btn.set_sensitive(rot_on)
         return writer
 
+    def _make_col_groups(self):
+        """One horizontal SizeGroup per control column; the header labels and
+        every row's widget join the same group, so the columns line up at any
+        window width."""
+        self._col_groups = {}
+        for key in ("exposure", "offset", "from", "reset"):
+            grp = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+            self._col_groups[key] = grp
+            hl = (getattr(self, "_hdr_labels", None) or {}).get(key)
+            if hl is not None:
+                grp.add_widget(hl)
+
     def populate_frames(self):
-        for row in self.frame_list.get_children():
-            self.frame_list.remove(row)
+        self._clear_frame_rows()
         self.offset_spins = {}
         self.exposure_combos = {}
         self._frame_row_widgets = {}
         self._frames_blank = False
+        if getattr(self, "_hdr_labels", None):
+            self._make_col_groups()
         frames = (self.plan or {}).get("frames") or []
         if not frames:
+            self._hdr_row = None
             empty = Gtk.Label()
             empty.set_markup(
                 "<small><span foreground='#777777'>No plan yet.  Press "
@@ -2812,6 +2860,7 @@ values leave the control as it is."""
             self._update_frames_summary()
             self._update_sensitivity()
             return
+        self._add_header_row()
         editable = self._frames_editable()
         for e in frames:
             row = Gtk.Box(spacing=6)
@@ -2846,18 +2895,25 @@ values leave the control as it is."""
                 tips.append(f"Clip guard at 4000 dpi would aim for x{exposure.factor_for(cf):g}")
             if tips:
                 lbl.set_tooltip_text("\n".join(tips))
-            row.pack_start(lbl, True, True, 0)
+            # the text column owns the spare width; the control columns are
+            # fixed-size and grouped with their headers so they never drift
+            left = Gtk.Box(spacing=6)
+            left.pack_start(lbl, False, False, 0)
             summary = (getattr(self, "_frame_summaries", None) or {}).get(e["index"])
             if summary:
                 # what the sidecar says was done to this frame, in small grey
                 sl = Gtk.Label()
                 sl.set_markup(f"<small><span foreground='#777777'>{summary}</span></small>")
                 sl.set_halign(Gtk.Align.START)
+                sl.set_ellipsize(Pango.EllipsizeMode.END)
                 sl.set_tooltip_text("From the frame's own sidecar file")
-                row.pack_start(sl, False, False, 0)
+                left.pack_start(sl, True, True, 0)
+            row.pack_start(left, True, True, 0)
             combo = self._exposure_combo(e)
             combo.set_sensitive(editable)
+            combo.set_size_request(-1, -1)
             row.pack_start(combo, False, False, 0)
+            self._col_groups["exposure"].add_widget(combo)
             # the offset spin is the value the scan will use: 0.00 = no shift
             spin = Gtk.SpinButton.new_with_range(-10.0, 10.0, 0.05)
             spin.set_digits(2)
@@ -2873,15 +2929,18 @@ values leave the control as it is."""
             spin.connect("value-changed", self._offset_changed, e["index"])
             self.offset_spins[e["index"]] = spin
             row.pack_start(spin, False, False, 0)
+            self._col_groups["offset"].add_widget(spin)
             tagl = Gtk.Label(label=self._offset_tag(e))
             tagl.set_tooltip_text("Where this offset came from: auto (Measure), "
                                   "drag (box moved), manual (typed), or not set")
             row.pack_start(tagl, False, False, 0)
+            self._col_groups["from"].add_widget(tagl)
             restore = Gtk.Button(label="\u21ba")
             restore.set_tooltip_text("Put this frame's offset back to the measured value")
             restore.set_relief(Gtk.ReliefStyle.NONE)
             restore.connect("clicked", self._restore_offset, e["index"])
             row.pack_start(restore, False, False, 0)
+            self._col_groups["reset"].add_widget(restore)
             self._frame_row_widgets[e["index"]] = (tagl, restore)
             self._refresh_row(e["index"])
             box = Gtk.ListBoxRow()
@@ -3042,6 +3101,9 @@ values leave the control as it is."""
         if not self.plan:
             return
         rows = self.frame_list.get_children()
+        hdr_row = getattr(self, "_hdr_row", None)
+        if hdr_row is not None:
+            rows = [r for r in rows if r is not hdr_row]
         try:
             i = rows.index(row)
         except ValueError:
@@ -3706,6 +3768,7 @@ class NKFilmApp(Gtk.Application):
     def do_activate(self):
         win = NKFilmWindow(application=self)
         win.show_all()
+        win.maximize()
         if self.plan_path:
             try:
                 win.load_plan(Path(self.plan_path))
