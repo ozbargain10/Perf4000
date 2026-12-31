@@ -1137,23 +1137,28 @@ def test_hdr_fuse_linear_passes_are_identity_per_channel():
     assert d.max() <= 1, int(d.max())
 
 
-def test_roc_approx_is_identity_at_zero_and_monotone_above():
-    """APPROXIMATE ROC (nkfilm/roc.py): level 0 changes nothing, level > 0
-    builds monotone tables and pulls the channel medians towards the median."""
+def test_roc_port_is_identity_at_zero_and_runs_the_dll_chain_above():
+    """Digital ROC (perf4000/roc.py, DRAGNKL1.dll chain): level 0 changes
+    nothing; a frame runs the whole chain (records, stat, inlut, crosstalk,
+    opcode-6 thumbnail, unmix, level LUT) and comes out in 0..65535."""
     from perf4000 import roc
 
     rng = np.random.default_rng(1)
-    img = rng.integers(6000, 40000, size=(64, 64, 3)).astype(np.uint16)
-    img[..., 1] = img[..., 1] // 2          # make the green channel darker
+    img = rng.integers(6000, 40000, size=(256, 256, 3)).astype(np.uint16)
     assert np.array_equal(roc.apply(img, 0), img)
-    an = roc.analyze(img)
-    tab = roc.build_tables(an, 10)
+    an = roc.analyze(img, 5)
+    assert an.level_luts.shape == (3, 65536)
     for c in range(3):
-        assert np.all(np.diff(tab[c].astype(np.int32)) >= 0)
-    out = roc.apply(img, 10, analysis=an)
-    before = abs(float(an.middle[1]) - float(an.middle[0]))
-    after = abs(float(np.median(out[..., 1])) - float(np.median(out[..., 0])))
-    assert after < before
+        assert np.all(np.diff(an.level_luts[c].astype(np.float64)) >= -1e-3)
+    out = roc.apply(img, 5, analysis=an)
+    assert out.shape == img.shape and out.dtype == np.uint16
+    assert out.max() > 0
+    res = roc.run_roc(img, slider=5.0)
+    assert np.array_equal(res.output_u16, out)
+    # the eight-bit path is widened, run, and narrowed back
+    small = (img >> 8).astype(np.uint8)
+    assert roc.apply(small, 0) is small
+    assert roc.apply(small, 5).dtype == np.uint8
 
 
 def test_frames_overlap_postprocessing_with_next_capture():
@@ -3208,7 +3213,7 @@ def test_plain_tips_are_the_final_plain_wording():
         "jxl - default, smallest | lzma - previous default | deflate - most widely "
         "readable | zstd | none")
     assert t["GEM"].startswith("Our own rebuild of Nikon Digital GEM grain reduction.")
-    assert t["ROC"].startswith("Our own rebuild of Digital ROC for faded film")
+    assert t["ROC"].startswith("Digital ROC for faded film")
     assert t["Passes"] == ("How many times each frame is scanned and the results averaged.\n"
                            "More passes means less noise, and a scan that takes that many "
                            "times longer.")

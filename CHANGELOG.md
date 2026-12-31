@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.20 - 2027-01-01
+
+- **Digital ROC is the real chain now, not the approximation.**  `perf4000/roc.py`
+  runs the DRAGNKL1.dll 4.0.3 stages (block records and the level-noise stat,
+  noise table, VST input LUT, grain-coherence crosstalk k6, opcode 6 thumbnail,
+  unmix, the level LUTs, apply) in NumPy - `perf4000/roc_models.py` is the
+  clean-room transcription from `roc-re/` (thetalkingdrum's
+  `feat/complete-roc-models`).  Scanner profile and dpi are parameters; a 4000
+  dpi frame takes ~5 s and < 1 GB.  The sidecar no longer writes
+  `"approximate": true`.
+
 ## 0.4.19 - 2026-12-31
 
 - **The status word lives on the status dot.**  The small "scanning" line above

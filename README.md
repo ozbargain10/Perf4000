@@ -284,7 +284,7 @@ is loaded, so a preset cannot resurrect dust on a negpy run.
 | `check TIFF` | measure margins on a finished TIFF |
 | `ice --rgb RGB.tif --ir IR.tif [--out OUT.tif]` | dust removal from the IR plane → `<stem>_ICE.tif` |
 | `gem --rgb RGB.tif [--level 0..4] [--out OUT.tif]` | Digital-GEM grain reduction on a saved frame, per channel → `<stem>_GEM.tif`; see `GEM.md` |
-| `roc --rgb RGB.tif [--level 0..10] [--out OUT.tif]` | **approximate** Digital ROC colour restoration on a saved frame → `<stem>_ROC.tif`; see below |
+| `roc --rgb RGB.tif [--level 0..10] [--out OUT.tif]` | Digital ROC colour restoration on a saved frame → `<stem>_ROC.tif`; see below |
 | `roll list\|show\|remeasure\|adopt [roll]` | roll manifests: strips, frame numbers, file paths |
 | `eject` | eject the loaded strip |
 | `recover` | eject the film, take it back in and stage it - clears a media error (nonstandard film) without restarting |
@@ -310,7 +310,7 @@ is loaded, so a preset cannot resurrect dust on a negpy run.
 | `--ir` / `--no-ir` | target rule | take the infrared pass and save `<stem>_IR.tif` beside the RGB. Left out, the CLI decides: on for the targets that need it (negpy, nlp, dng) or when `--clean` or `--dust` is on. In the GUI: the **IR plane** checkbox |
 | `--dust` / `--no-dust` | on | our own dust removal from the IR plane (inpaints only the dust pixels); skipped for mono film and when `--clean` is on |
 | `--gem L` | 0 (off) | our own Digital-GEM grain reduction, slider 0-4, applied to each frame after dust removal on the way to the TIFF (the scan keeps 16-bit, no extra pass). In the GUI: the **GEM** dropdown |
-| `--roc L` | 0 (off) | **approximate** Digital ROC colour restoration, slider 0-10, applied after GEM on the way to the TIFF. In the GUI: the **ROC (approx)** dropdown |
+| `--roc L` | 0 (off) | Digital ROC colour restoration, slider 0-10, applied after GEM on the way to the TIFF. In the GUI: the **ROC** dropdown |
 | `--lock-ae` / `--no-lock-ae` | on | lock auto-exposure across the strip |
 | `--exposure F` | 1.0 | exposure multiplier (0.5 = one stop down) |
 | `--clip-guard` / `--no-clip-guard` | on | lower exposure per frame if the measure pass saw clipping |
@@ -503,7 +503,7 @@ perf4000/  (with a tiny nkfilm/ shim that aliases it)
   hdr.py        bracket + align + fuse for --hdr
   ice.py        our IR dust removal (mask + inpaint), calibration
   gem.py        Digital-GEM-style grain reduction (see GEM.md)
-  roc.py        APPROXIMATE Digital ROC (histogram percentiles; see GEM.md)
+  roc.py        Digital ROC (DRAGNKL1 chain port; roc_models.py)
   dllmeasure.py the DLL's own noise table / VST inlut models (not shipped, see GEM.md)
   outputs.py    TIFF/DNG writers, targets, compression map, XMP, sidecar, atomic write
   qc.py         stopped-transport smear and focus detail checks, SHA-256 digests
@@ -517,17 +517,23 @@ tests/test_core.py   the suite (see Tests)
 vuescan_frame_align.py   VueScan offset helper (no scanner access)
 ```
 
-## Digital ROC (approximate)
+## Digital ROC
 
-Nikon's Digital ROC was reverse engineered to the last stage (see `../roc-re/`),
-and since 2027-01-01 the statistics reference its level stage consumes is known
-to be built by the plugin itself (DRAGCore opcode 6), so a real port is possible.
-What is missing for it is a Python transcription of the level stage
-(FUN_10016230) and the leakage estimator (FUN_100192f0). Until that is done
-`perf4000/roc.py` stays a labelled **approximation**: per-channel 4096-bin
-histogram percentiles (0.2 % / 50 % / 99.8 %) blended by level 0-10, in the
-style of the nkcolor project. It restores the colour balance of a faded frame;
-it is not Nikon's curve.
+Digital ROC is the DRAGNKL1.dll 4.0.3 chain, ported stage for stage into
+`perf4000/roc.py` + `perf4000/roc_models.py` from the clean-room transcription
+in `../roc-re/` (thetalkingdrum's `feat/complete-roc-models` scripts, validated
+there against live DLL dumps: records/stat/inlut bit-exact, level LUT r = 0.999,
+MAE ~5/255):
+
+1. per 16x16 block records and the 3 x 256 x 256 level-noise stat
+2. noise table and the VST input LUT (`inlut`)
+3. grain-coherence crosstalk `k6` (the six `k_ij` of opcode 5)
+4. opcode 6 thumbnail (inlut, 4x or 8x downsample, 5x5 median)
+5. unmix, level LUTs, apply
+
+A 4000 dpi frame (3946 x 5959) takes about 5 s and under 1 GB. The scanner
+profile (LS-4000, LS-IV, LS-5000, LS-8000, LS-9000, LS-V) and the dpi are
+parameters. The slider is Nikon's 0-10; the crosstalk gain is slider / 5.
 
 ## Upstream and licence
 

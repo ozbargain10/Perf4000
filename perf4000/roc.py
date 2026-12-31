@@ -1,19 +1,21 @@
-"""APPROXIMATE Digital ROC for perf4000 - placeholder until the real chain is ported.
+"""Digital ROC for perf4000 - the DRAGNKL1.dll 4.0.3 chain, ported.
 
-The real ROC stage is portable: DRAGNKL1.dll builds its statistics image itself
-(DRAGCore opcode 6: inlut, 4x/8x downsample, 6-pixel edge fix, 5x5 median ->
-unmix FUN_10016e20) and FUN_10016230 turns that reference into the level LUT
-(roc-re/ROC.md, CONFIRMED 2027-01-01).  What is still missing for a port is a
-Python transcription of the level-stage family (FUN_10016230 and its helpers)
-and of FUN_100192f0; the measurement chain in dllmeasure.py (records, stat,
-noise table, inlut) is already there and bit-exact.
+The full chain runs in NumPy with no Nikon Scan and no DLL (roc_models.py is the
+clean-room transcription; roc-re/ROC.md, CONFIRMED 2027-01-01):
 
-So this module is an APPROXIMATION in the style of nkcolor's portable ROC
-(wtouchstone/nkcolor, src/nkcolor/nikon/roc.py, MIT): whole-image per-channel
-histogram percentiles (0.2 %, 50 %, 99.8 %) mapped towards the medians of the
-three channels, blended by the ROC level 0..10.  It reproduces the *look* of
-Digital ROC (a per-channel grey-point / tone restoration towards a neutral
-median) and is NOT the Nikon curve.  Labelled approximate in GEM.md.
+  1. per 16x16 block records (FUN_1001a600) and the 3 x 256 x 256 level-noise
+     stat (FUN_100199e0)
+  2. noise table (FUN_10017140) and the VST input LUT (FUN_100183a0)
+  3. grain-coherence crosstalk k6 (opcodes 3-5, FUN_100192f0)
+  4. opcode 6 thumbnail: inlut, 4x (below 4000 dpi) or 8x downsample, 5x5 median
+  5. unmix (FUN_10016e20), level LUTs (FUN_10016230), apply (FUN_100156a0)
+
+Input is an H x W x 3 uint16 frame in the scanner's 16-bit code space (8-bit
+input is widened by 257).  Like the DLL, the level LUT is normalised to the
+frame's own min/max, so the output fills 0..65535.
+
+The ROC setting is Nikon Scan's 0..10 slider; it scales the crosstalk gain
+(slider / 5.0) and 0 leaves the frame untouched.
 """
 
 from __future__ import annotations
@@ -24,31 +26,13 @@ from typing import Optional
 
 import numpy as np
 
+from . import roc_models as _m
+
 #: Highest colour level.  Nikon Scan's ROC slider runs 0 through 10.
 ROC_MAX = 10
 
-#: 4096-bin histogram: 16-bit codes shifted right 4, twelve source bits.
-_HISTOGRAM_BINS = 4096
-_LOW_FRACTION = 0.002
-_HIGH_FRACTION = 0.998
-
-
-@dataclass(frozen=True)
-class RocAnalysis:
-    """Whole-image measurements used by the approximate ROC."""
-
-    low: np.ndarray
-    middle: np.ndarray
-    high: np.ndarray
-    target_low: float
-    target_middle: float
-    target_high: float
-
-    def cache_key(self) -> tuple:
-        return tuple(float(v) for v in (
-            *self.low, *self.middle, *self.high,
-            self.target_low, self.target_middle, self.target_high,
-        ))
+#: rows of the full frame handled per pass (keeps the VST planes to ~100 MB)
+_TILE_ROWS = 512
 
 
 def validate(value: object) -> int:
@@ -73,66 +57,97 @@ def _validate_image(image: np.ndarray) -> np.ndarray:
     return pixels
 
 
-def _histogram_percentile(histogram: np.ndarray, fraction: float) -> float:
-    total = int(histogram.sum(dtype=np.uint64))
-    if total == 0:
-        return 0.0
-    target = min(total - 1, max(0, int(round((total - 1) * fraction))))
-    cumulative = np.cumsum(histogram, dtype=np.uint64)
-    index = int(np.searchsorted(cumulative, target + 1, side="left"))
-    return float(index * 16 + 7.5)
+@dataclass(frozen=True)
+class RocResult:
+    """What the chain measured and applied for one frame."""
+
+    output_u16: np.ndarray
+    S: float
+    R: tuple[float, float, float]
+    k6: np.ndarray
+    m_med: float
+    min_all: float
+    max_all: float
 
 
-def analyze(image: np.ndarray, tile_rows: int = 512) -> RocAnalysis:
-    """Measure the per-channel low / middle / high percentiles of an image."""
+@dataclass(frozen=True)
+class RocAnalysis:
+    """The chain's measurement of a frame, reusable across ROC levels."""
+
+    k6: np.ndarray
+    S: float
+    R: tuple[float, float, float]
+    m_med: float
+    inlut: np.ndarray
+    level_luts: np.ndarray
+    min_all: float
+    max_all: float
+
+    def cache_key(self) -> tuple:
+        return (
+            tuple(float(v) for v in self.k6),
+            float(self.S),
+            float(self.m_med),
+            float(self.min_all),
+            float(self.max_all),
+            tuple(float(v) for v in self.inlut.ravel()[::1024]),
+            tuple(float(v) for v in self.level_luts.ravel()[::1024]),
+        )
+
+
+def _analyse(pixels: np.ndarray, scanner: str, dpi: float, slider: float):
+    profile = _m.SCANNER_PROFILES[scanner]
+    mask1, _ = _m.frequency_masks(profile, dpi)
+    blocks = _m.extract_blocks(pixels)
+    valid, level, noise, weight = _m.opcode0_records(blocks, mask1)
+    stat, ctx40, ctx44, ctx48 = _m.bin_stat_2d(valid, level, noise, weight)
+    noise_tab = _m.noise_table(stat)
+    inlut = _m.build_inlut_x87(noise_tab, ctx40, ctx44, ctx48)
+
+    b_int = np.clip(blocks.astype(np.int64), 0, 65535)
+    warped = np.stack([inlut[c][b_int[:, c]] for c in range(3)], axis=1).astype(np.float64)
+    k6, S, R, m_med = _m.estimate_crosstalk(warped, profile, dpi)
+
+    thumb = _m.build_thumbnail(pixels, inlut, dpi)
+    thumb_unmixed = _m.unmix_vst(thumb, k6, slider=slider)
+    level_luts, min_all, max_all = _m.build_level_luts(
+        thumb_unmixed, profile.local_scale, profile.shadow_lift)
+    return R, k6, S, m_med, inlut, level_luts, min_all, max_all
+
+
+def analyze(
+    image: np.ndarray,
+    level: int = 5,
+    *,
+    scanner: str = "LS-4000",
+    dpi: float = 4000.0,
+) -> RocAnalysis:
+    """Measure a frame the way the DLL does (stat, inlut, crosstalk, level LUT)."""
     pixels = _validate_image(image)
-    full_scale = 65535.0 if pixels.dtype == np.uint16 else 255.0
-    scale = 65535.0 / full_scale
-    histograms = np.zeros((3, _HISTOGRAM_BINS), dtype=np.uint64)
-    rows = max(1, int(tile_rows))
-    for row in range(0, pixels.shape[0], rows):
-        block = pixels[row : row + rows].astype(np.uint16, copy=False)
-        if pixels.dtype == np.uint8:
-            block = (block.astype(np.uint32) * 257).astype(np.uint16)
-        for channel in range(3):
-            histograms[channel] += np.bincount(
-                np.right_shift(block[..., channel], 4).ravel(),
-                minlength=_HISTOGRAM_BINS,
-            ).astype(np.uint64, copy=False)
-    low = np.array([_histogram_percentile(histograms[c], _LOW_FRACTION) for c in range(3)], dtype=np.float32)
-    middle = np.array([_histogram_percentile(histograms[c], 0.5) for c in range(3)], dtype=np.float32)
-    high = np.array([_histogram_percentile(histograms[c], _HIGH_FRACTION) for c in range(3)], dtype=np.float32)
-    return RocAnalysis(
-        low=low,
-        middle=middle,
-        high=high,
-        target_low=float(np.median(low)),
-        target_middle=float(np.median(middle)),
-        target_high=float(np.median(high)),
-    )
+    level = validate(level)
+    if pixels.dtype == np.uint8:
+        pixels = pixels.astype(np.uint16) * 257
+    R, k6, S, m_med, inlut, level_luts, min_all, max_all = _analyse(
+        pixels, scanner, float(dpi), float(level))
+    return RocAnalysis(k6=k6, S=S, R=R, m_med=m_med, inlut=inlut,
+                       level_luts=level_luts, min_all=min_all, max_all=max_all)
 
 
-def build_tables(analysis: RocAnalysis, level: int) -> np.ndarray:
-    """Three monotone 65536-entry 16-bit tables for one ROC setting."""
-    amount = validate(level) / float(ROC_MAX)
-    codes = np.arange(65536, dtype=np.float32)
-    tables = np.empty((3, 65536), dtype=np.uint16)
-    for channel in range(3):
-        source_points = np.array(
-            [0.0, analysis.low[channel], analysis.middle[channel], analysis.high[channel], 65535.0],
-            dtype=np.float32,
-        )
-        for index in range(1, source_points.size):
-            source_points[index] = max(source_points[index], source_points[index - 1] + 1.0)
-        source_points[-1] = max(source_points[-2], 65535.0)
-        target_points = np.array(
-            [0.0, analysis.target_low, analysis.target_middle, analysis.target_high, 65535.0],
-            dtype=np.float32,
-        )
-        restored = np.interp(codes, source_points, target_points).astype(np.float32)
-        values = codes + np.float32(amount) * (restored - codes)
-        tables[channel] = np.rint(np.clip(values, 0.0, 65535.0)).astype(np.uint16)
-    return tables
+def _apply_tiled(pixels: np.ndarray, analysis: RocAnalysis, level: int) -> np.ndarray:
+    """FUN_100156a0 stage: inlut, unmix and level LUT over the whole frame, tiled."""
+    out = np.empty_like(pixels)
+    rows = pixels.shape[0]
+    for y0 in range(0, rows, _TILE_ROWS):
+        tile = pixels[y0 : y0 + _TILE_ROWS]
+        vst = np.stack(
+            [analysis.inlut[c][tile[:, :, c]] for c in range(3)], axis=0
+        ).astype(np.float64)
+        unmixed = _m.unmix_vst(vst, analysis.k6, slider=float(level))
+        levelled = _m.apply_level_luts(
+            unmixed, analysis.level_luts, analysis.min_all, analysis.max_all)
+        out[y0 : y0 + _TILE_ROWS] = np.clip(
+            np.rint(np.moveaxis(levelled, 0, 2)), 0, 65535).astype(np.uint16)
+    return out
 
 
 def apply(
@@ -140,33 +155,50 @@ def apply(
     level: int,
     *,
     analysis: Optional[RocAnalysis] = None,
-    tile_rows: int = 512,
+    scanner: str = "LS-4000",
+    dpi: float = 4000.0,
+    tile_rows: int = _TILE_ROWS,
     in_place: bool = False,
 ) -> np.ndarray:
-    """APPROXIMATE Digital ROC.  level 0 returns the image unchanged."""
+    """Digital ROC, DRAGNKL1.dll 4.0.3 port.  level 0 returns the image unchanged."""
+    del tile_rows, in_place  # kept for callers of the old approximation API
     pixels = _validate_image(image)
     level = validate(level)
     if level == 0:
         return pixels
-    measured = analysis or analyze(pixels, tile_rows=tile_rows)
-    tables = build_tables(measured, level)
+    eight = pixels.dtype == np.uint8
+    work = (pixels.astype(np.uint16) * 257) if eight else pixels
+    measured = analysis or analyze(work, level, scanner=scanner, dpi=dpi)
+    out = _apply_tiled(work, measured, level)
+    return (out >> 8).astype(np.uint8) if eight else out
+
+
+def run_roc(
+    img_u16: np.ndarray,
+    slider: float = 5.0,
+    scanner: str = "LS-4000",
+    dpi: float = 4000.0,
+) -> RocResult:
+    """One-shot ROC on an (H, W, 3) uint16 frame (used by the tests)."""
+    pixels = _validate_image(img_u16)
     if pixels.dtype == np.uint8:
-        tables = (tables >> 8).astype(np.uint8)
-    output = pixels if (in_place and pixels.flags.writeable) else pixels.copy()
-    rows = max(1, int(tile_rows))
-    for row in range(0, output.shape[0], rows):
-        block = output[row : row + rows]
-        for channel in range(3):
-            block[..., channel] = tables[channel, block[..., channel]]
-    return output
+        pixels = pixels.astype(np.uint16) * 257
+    level = validate(int(round(slider)))
+    R, k6, S, m_med, inlut, level_luts, min_all, max_all = _analyse(
+        pixels, scanner, float(dpi), float(level))
+    measured = RocAnalysis(k6=k6, S=S, R=R, m_med=m_med, inlut=inlut,
+                           level_luts=level_luts, min_all=min_all, max_all=max_all)
+    out = _apply_tiled(pixels, measured, level)
+    return RocResult(out, S, R, k6, m_med, min_all, max_all)
 
 
 __all__ = [
     "ROC_MAX",
     "RocAnalysis",
+    "RocResult",
     "analyze",
     "apply",
-    "build_tables",
     "is_disabled",
+    "run_roc",
     "validate",
 ]

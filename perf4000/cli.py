@@ -8,7 +8,7 @@
   check    Measure margins on an existing TIFF.
   ice      Dust removal from the saved IR plane, written to <stem>_ICE.tif.
   gem      Digital-GEM-style grain reduction on a saved frame, to <stem>_GEM.tif.
-  roc      APPROXIMATE Digital-ROC tone/colour restoration on a saved frame, to <stem>_ROC.tif.
+  roc      Digital-ROC tone/colour restoration on a saved frame (DRAGNKL1 chain port), to <stem>_ROC.tif.
   roll     Roll manifests: list / show / adopt / remeasure.
   recover  Eject the film and take it back in (clear a scanner media error).
   gui      The GTK application.
@@ -838,13 +838,13 @@ def _process_and_finish(args, out_dir, stem, idx, arr, ir_arr, result, icc, targ
     roc_level = int(getattr(args, "roc", 0) or 0)
     if roc_level > 0:
         _writer_step("roc", idx, todo_n)
-        # APPROXIMATE Digital ROC (perf4000/roc.py): histogram percentiles,
-        # NOT Nikon's curve.  Applied after GEM, in the style of Nikon's
-        # stage order (grain reduction, then ROC).
+        # Digital ROC (perf4000/roc.py): the DRAGNKL1.dll chain ported
+        # (records, stat, inlut, crosstalk, opcode-6 thumbnail, unmix,
+        # level LUT).  Applied after GEM, Nikon's stage order.
         from . import roc as roc_mod
         arr = roc_mod.apply(arr, roc_level)
-        roc_info = {"level": roc_level, "approximate": True}
-        print(f"frame {idx}: ROC {roc_level} applied (approximate)", flush=True)
+        roc_info = {"level": roc_level}
+        print(f"frame {idx}: ROC {roc_level} applied", flush=True)
 
     pre_meta = {
         "stem": stem, "film": film, "format": fmt, "dpi": result.dpi,
@@ -1476,8 +1476,7 @@ def cmd_roc(args):
     if out_arr.dtype == np.uint8:
         out_arr = out_arr.astype(np.uint16) * 257      # same white point, 16-bit
     outputs.save_tiff16(out, out_arr.astype(np.uint16), dpi=args.dpi)
-    print(f"ROC {level} applied (APPROXIMATE: per-channel histogram percentiles, "
-          f"not Nikon's curve)")
+    print(f"ROC {level} applied (DRAGNKL1.dll chain port)")
     print(f"wrote {out}")
     return 0
 
@@ -1656,9 +1655,9 @@ def build_parser():
                         "1 = lightest .. 4 = strongest), applied to each frame after dust "
                         "removal on the way to the TIFF")
     p.add_argument("--roc", type=int, default=0, metavar="LEVEL",
-                   help="APPROXIMATE Digital-ROC colour restoration, slider 0..10 (0 = off, "
-                        "the default), applied to each frame after GEM. Histogram-percentile "
-                        "approximation (perf4000/roc.py), not Nikon's curve")
+                   help="Digital-ROC colour restoration, slider 0..10 (0 = off, "
+                        "the default), applied to each frame after GEM: the DRAGNKL1.dll "
+                        "chain ported (perf4000/roc.py)")
     p.add_argument("--target", choices=outputs.TARGETS, default="negpy",
                    help="output layout: negpy (RGB TIFF + _IR.tif), nlp (RGB TIFF only), "
                         "dng (one 4-sample LinearRaw DNG with the IR plane inside)")
@@ -1767,7 +1766,7 @@ def build_parser():
     p.add_argument("--gem", type=float, default=0.0, metavar="LEVEL",
                    help="our own Digital-GEM grain reduction, slider 0..4 (0 = off)")
     p.add_argument("--roc", type=int, default=0, metavar="LEVEL",
-                   help="APPROXIMATE Digital-ROC colour restoration, slider 0..10 (0 = off)")
+                   help="Digital-ROC colour restoration, slider 0..10 (0 = off)")
     p.add_argument("--wb-lock", action=argparse.BooleanOptionalAction, default=None, dest="wb_lock")
     p.add_argument("--ice-leakage", type=float, default=None)
     p.add_argument("--ice-frac", type=float, default=None, dest="ice_frac")
@@ -1816,7 +1815,7 @@ def build_parser():
                         "curve, or the DLL's variance-stabilising LUT")
     p.set_defaults(func=cmd_gem)
 
-    p = sub.add_parser("roc", help="APPROXIMATE Digital-ROC colour restoration on a saved frame")
+    p = sub.add_parser("roc", help="Digital-ROC colour restoration on a saved frame")
     p.add_argument("--rgb", required=True)
     p.add_argument("--level", type=int, default=5,
                    help="ROC slider 0..10 (0 = no change, 5 = Nikon's default)")

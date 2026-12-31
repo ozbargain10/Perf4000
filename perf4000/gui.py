@@ -312,8 +312,8 @@ PLAIN_TIPS = {
     "GEM": "Our own rebuild of Nikon Digital GEM grain reduction.\n"
            "off (default) to 4 (strongest); applied after dust removal, on the "
            "grain only, on the way to the TIFF.",
-    "ROC": "Our own rebuild of Digital ROC for faded film - approximate: a "
-           "histogram-percentile version, not Nikon's exact curve.\n"
+    "ROC": "Digital ROC for faded film - the DRAGNKL1.dll chain ported "\
+           "(records, stat, inlut, crosstalk, level LUT).\n"
            "off (default) to 10 (Nikon's default is 5); applied after GEM, on "
            "the way to the TIFF.",
     "Exposure": "Brightness multiplier on top of what the scanner measured.\n"
