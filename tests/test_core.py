@@ -4002,6 +4002,51 @@ def test_per_frame_control_section_edit_toggle_and_summary():
         win.destroy()
 
 
+
+def test_remeasure_keeps_a_hand_set_offset_and_says_so():
+    """M8: a re-measure leaves a dragged or typed offset alone, refreshes the
+    suggestion, and reports what it kept; untouched frames still follow Measure."""
+    import io
+    import tempfile
+    from contextlib import redirect_stdout
+    from perf4000 import cli, fake, gui, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    d = Path(tempfile.mkdtemp())
+    try:
+        with redirect_stdout(io.StringIO()):
+            assert cli.main(["preview", "--out", str(d), "--thumbnail"]) == 0
+            assert cli.main(["measure", "--plan", str(d / "plan.json"),
+                             "--dpi", "250"]) == 0
+        plan_path = d / "plan.json"
+        plan = json.loads(plan_path.read_text())
+        plan["frames"][1]["offset_mm"] = 0.9
+        plan["frames"][1]["offset_source"] = "manual"
+        plan["frames"][2]["offset_mm"] = -0.3
+        plan["frames"][2]["offset_source"] = "drag"
+        plan_path.write_text(json.dumps(plan))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            assert cli.main(["measure", "--plan", str(plan_path),
+                             "--dpi", "250"]) == 0
+        out = buf.getvalue()
+        plan = json.loads(plan_path.read_text())
+        f1, f2, f3 = plan["frames"][0], plan["frames"][1], plan["frames"][2]
+        # hand-set offsets did not move, and their source stayed
+        assert f2["offset_mm"] == 0.9 and f2["offset_source"] == "manual", f2
+        assert f3["offset_mm"] == -0.3 and f3["offset_source"] == "drag", f3
+        # the fresh reading is kept as the suggestion for the revert button
+        assert f2["suggest_mm"] is not None and f2["suggest_mm"] != 0.9, f2
+        # untouched frames were set by Measure as before
+        assert f1["offset_source"] == "measure" and f1["offset_mm"] == f1["suggest_mm"]
+        assert "kept 2 offset(s) you set yourself (frames 2, 3)" in out, out
+        assert gui.kept_offsets_note(out) == "kept 2 offsets you set yourself"
+        assert gui.kept_offsets_note("measured without keeping anything") is None
+    finally:
+        session.nkscan = real
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

@@ -9,6 +9,7 @@ scanner stays under one owner.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -578,6 +579,21 @@ def _previous_caption(p, frame=None, total=None):
         label += f" {frame}" + (f" of {total}" if total else "")
     live = _live_caption(p)
     return f"{label}   {live}" if live else label
+
+
+def kept_offsets_note(text):
+    """Status sentence from a measure run that left user offsets alone.
+
+    Measure no longer moves a frame whose offset was dragged or typed by hand;
+    it prints a line beginning "kept N offset(s) you set yourself".  Return a
+    short sentence for the status line, or None when nothing was kept.
+    """
+    m = re.search(r"^kept (\d+) offset\(s\) you set yourself", text or "",
+                  re.M)
+    if not m:
+        return None
+    n = int(m.group(1))
+    return f"kept {n} offset{'s' if n != 1 else ''} you set yourself"
 
 
 def _offset_set(e):
@@ -3228,7 +3244,8 @@ values leave the control as it is."""
                     self._show_plan_dir(out)
                 except Exception as exc:  # noqa: BLE001
                     self.log(f"plan reload: {exc}")
-            self.set_status("measured")
+            note = kept_offsets_note(text)
+            self.set_status(f"measured - {note}" if note else "measured")
 
         self._async(api.measure, plan_path, dpi, None, done=done, live=True)
 

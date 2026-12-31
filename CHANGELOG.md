@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.17 - 2026-12-31
+
+- **Re-measure keeps a hand-set offset.**  A frame whose offset was dragged on
+  the strip or typed in the panel (offset_source "drag" / "manual") is no
+  longer moved by a re-measure: the fresh reading goes into `suggest_mm` only,
+  so the revert button (or Reset all to measured) can still accept it.  Frames
+  never touched, or last set by Measure, follow the new reading as before.
+  The measure output says what was kept (`kept 2 offset(s) you set yourself
+  (frames 2, 3)`), and the window shows it in the status line
+  (`measured - kept 2 offsets you set yourself`).
+
+
 ## 0.4.16 - 2026-12-31
 
 - **Per-frame control section** (was "Frame offset (mm)"): the one place the

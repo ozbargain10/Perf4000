@@ -517,6 +517,7 @@ def _measure_frames(s, discovery, plan, plan_path, dpi, film, fmt,
     focus = "auto"
     todo = [e for e in frames if not wanted or e["index"] in wanted]
     done_n = 0
+    kept = []
     for entry in frames:
         if safety.stop_requested():
             print("stopped on request; no further frames touched", file=sys.stderr)
@@ -562,11 +563,20 @@ def _measure_frames(s, discovery, plan, plan_path, dpi, film, fmt,
             if max_shift is not None:
                 d = max(-max_shift, min(max_shift, d))
             entry["suggest_mm"] = d
-            # the measured offset IS the frame's offset from here on: what the
-            # panel shows is what a scan uses, with no separate apply step
-            entry["offset_mm"] = d
-            entry["offset_source"] = "measure"
-            tail = f"suggest {d:+.2f} mm"
+            src = entry.get("offset_source")
+            if src in ("drag", "manual"):
+                # a re-measure never moves a box the user placed by hand: the
+                # reading goes into suggest_mm only, and the revert button can
+                # still put it into offset_mm if that is what is wanted
+                kept.append(idx)
+                tail = (f"suggest {d:+.2f} mm  (kept your {src} offset "
+                        f"{off:+.2f} mm)")
+            else:
+                # the measured offset IS the frame's offset from here on: what
+                # the panel shows is what a scan uses, no separate apply step
+                entry["offset_mm"] = d
+                entry["offset_source"] = "measure"
+                tail = f"suggest {d:+.2f} mm"
         else:
             entry["suggest_mm"] = None
             tail = "no suggestion" + (" (blank)" if blank else "")
@@ -579,6 +589,13 @@ def _measure_frames(s, discovery, plan, plan_path, dpi, film, fmt,
         progress.write(op="measure", frame=idx, frames_total=len(todo),
                        phase="frame_done", frames_done=done_n,
                        percent=progress.percent(done_n, len(todo)))
+
+    if kept:
+        print(f"kept {len(kept)} offset(s) you set yourself "
+              f"(frame{'s' if len(kept) != 1 else ''} "
+              f"{', '.join(str(i) for i in kept)}): Measure left them where "
+              f"they were; the measured value is the new suggestion "
+              f"(the revert button accepts it)")
 
     progress.write(op="measure", phase="done", frames_total=len(todo),
                    frames_done=done_n, percent=100)
