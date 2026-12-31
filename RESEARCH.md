@@ -1021,3 +1021,82 @@ the clones were deleted, the facts worth keeping are here.
   line; p50_flat matches f1 but its g0 ladder falls out (G 0.67..1.60, B up
   to 2.53); dll_flat9 reaches 0.74..1.72 on G.  No candidate passes both
   gates -> clip band kept as shipped, no tuning.  Script: gem-re/up/sweep_p50.py.
+
+## LS-4000 ED service manual (VRA53501): connectors, adapter ID, no debug port (2026-12-31 19:25 AEDT)
+
+Source: `../scanner-manuals/LS-4000_service_manual_VRA53501.pdf`
+(VRA53501-R.3521.A, 78 pages, Nikon 2001 repair manual, a page scan with Paper
+Capture OCR) and the `pdftotext -layout` extraction beside it. Body text reads
+cleanly there; schematics and the wiring diagrams do not and must be read as
+images. Page map: pp.41-42 connection and signal wiring, pp.44-57 MAIN PCB
+(SE-40) schematic sheets 1-6, p.63 (manual page E14) adapter identification,
+pp.29-40 the J65037A/B inspection software and the flash log. Log record and
+init sequence below were re-read from the .txt; the connector pin lists and the
+AD SW table come from the schematic pages as images only.
+
+### SE-40 main board connectors
+
+| connector | goes to | pins | signals |
+|---|---|---|---|
+| CN111 | IEEE 1394 socket | 6 | VP, VG, TPB-, TPB+, TPA-, TPA+ |
+| CN102 | CN501 power unit (harness 1005) | 8 | +15V, -15V, +5V, GND |
+| CN101 | CN201 CCD assy 101-29 | 14 | ROD, OKCD1, OKCD2, EXRS, AGND, -3V, +12V, AIN |
+| CN105 | AF FPC assy 101-15-1 | 8 | - |
+| CN103 | LED block assy 101-21-5 | 5 | COM, LEDR, LEDI, LEDB, LEDG |
+| CN108 | scan motor 110-1 | 4 | SCAN-A/B |
+| CN109 | cover open/close switch 124-2 | 2 | - |
+| CN112 | rail perforation sensor assy 1016 | 3 | SA_RAIL, VCC, LED |
+| CN104 | CN401 photo interrupter 1013 | 3 | VCC, SCAN, GND |
+
+CN107 (26-pin) and CN106 (15-pin) both run to CN301 on the AD FPC assy 1009,
+the adapter dock: motor phases MT3/MT4, MSM/HSM, RSTG1/2, MSIG1/2, LED1/2,
+GND, +15V, -15V, +5V and NC pins. SW301 sits on that board.
+
+### Adapter identification (p.63, manual E14)
+
+The MCU reads the AD SW line plus ID pins 0, 1 and 2 on the AD connector. AD SW
+off means no adapter. With AD SW on:
+
+| adapter | ID2 ID1 ID0 |
+|---|---|
+| Inspection (MA-20/MA-21) | Lo Lo Lo |
+| 36SA | Lo Hi Lo |
+| 6SA | Hi Hi Lo |
+| FD | Lo Lo Hi |
+| IA | Hi Lo Hi |
+| MA | Hi Hi Hi |
+
+This is the same identity mechanism the SA-21 vs SA-30 difference (pin 16, MSW9
+= adapter bit 0, tied to DGND on the SA-30) comes from, per the coolscan-mods
+notes above: the 6-frame limit is the adapter telling the scanner what it is.
+
+### Power-on init sequence (p.63, and p.29 ff. in the .txt)
+
+MCU and ASIC register init; memory check of the work RAMs, coefficient memory
+and buffer SRAM (on failure the LED fast-flashes and stays there, and the unit
+does not answer on the interface at all); log area status; peripheral IC
+settings (interface controller, micro code download); remaining memory check,
+interface interrupt enabled; adapter identification; log recording starts (init
+count +1, adapter type); adapter initialisation; AF and scanning home points;
+WB, SD and other measurements (WB time compared against the value stored in
+flash, for mirror dirt); adapters to standby.
+
+### What is stored in the flash of the main board
+
+From the inspection software section (pp.29-40): log numbers, number of times
+scanned, number of AF operations, number of thumbnails, number of
+initialisations, number of adapter changes, adapter types, sense data and error
+contents. The J65037A/B software reads, saves and clears it over the interface,
+and the WB time can be read and rewritten there too (used after cleaning the
+optics or replacing the LED block).
+
+### The key negative: no internal interface
+
+There is no serial, UART, debug, monitor or service header, and no labelled
+test point, anywhere in the seven schematic sheets or the two wiring diagrams.
+The only service interface is IEEE 1394 plus the J65037A/B software running on
+a host. So nothing can be probed inside the unit: any diagnosis - error
+history, scan count, sense data, adapter identity, WB time - goes through the
+1394/SCSI side, by asking the unit over the same link nkscan already uses, or
+by reading the flash off the board (which means opening and unsoldering the
+MBM29F400BC, not a field procedure).

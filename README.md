@@ -240,6 +240,23 @@ idle instead of staying greyed out. **Recover** (button beside Eject, or
 `perf4000 recover`) ejects the film, takes it back in and stages it; it is live
 whenever the scanner is idle, including right after an error.
 
+### Diagnosing the unit: the only port is IEEE 1394
+
+The LS-4000 ED service manual (VRA53501, in `../scanner-manuals/`) shows the
+SE-40 main board has **no serial, UART, debug or service header and no labelled
+test points**. The only way in is the 1394 link, so every diagnosis - the scan,
+AF and init counters, adapter changes, sense data and the stored error contents,
+the white-balance time - is a question asked over the same interface nkscan
+already uses, or a reading of the main board's flash with a programmer. The
+full connector list, the adapter ID table (AD SW + ID pins 0-2: which adapter,
+including SA-21 vs SA-30 and why the strip length differs) and the power-on
+init sequence are written up in `RESEARCH.md`, section "LS-4000 ED service
+manual (VRA53501)". Two practical consequences: a fast-flashing LED with no
+response on the interface is the main board's memory check failing before the
+scanner ever opens the 1394 link, and the adapter tells the scanner what it is
+(the ID table lists 36SA and 6SA among others), which is why the strip length
+differs between adapters and is not a scanner-side limit.
+
 ### Cleanup and the IR plane
 
 The Cleanup grid starts with **IR plane**: the scanner takes the infrared pass and
