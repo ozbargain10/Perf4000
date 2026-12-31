@@ -1146,19 +1146,40 @@ def test_roc_port_is_identity_at_zero_and_runs_the_dll_chain_above():
     rng = np.random.default_rng(1)
     img = rng.integers(6000, 40000, size=(256, 256, 3)).astype(np.uint16)
     assert np.array_equal(roc.apply(img, 0), img)
-    an = roc.analyze(img, 5)
+    judged = roc.to_roc_domain(img)
+    an = roc.analyze(judged, 5)
     assert an.level_luts.shape == (3, 65536)
     for c in range(3):
         assert np.all(np.diff(an.level_luts[c].astype(np.float64)) >= -1e-3)
     out = roc.apply(img, 5, analysis=an)
     assert out.shape == img.shape and out.dtype == np.uint16
     assert out.max() > 0
-    res = roc.run_roc(img, slider=5.0)
-    assert np.array_equal(res.output_u16, out)
+    # apply() is the raw chain in the positive gamma-2.2 domain, wrapped by the
+    # frame-domain conversion; run_roc is the raw chain alone
+    res = roc.run_roc(judged, slider=5.0)
+    assert np.array_equal(out, roc.from_roc_domain(res.output_u16))
     # the eight-bit path is widened, run, and narrowed back
     small = (img >> 8).astype(np.uint8)
     assert roc.apply(small, 0) is small
     assert roc.apply(small, 5).dtype == np.uint8
+
+
+def test_roc_domain_is_positive_gamma_2_2_and_round_trips():
+    """ROC runs in Nikon Scan's download domain: positive, gamma 2.2.  A black
+    point of the negative (raw 0) becomes white in the judged frame and back."""
+    from perf4000 import roc
+
+    ramp = np.linspace(0, 65535, 4096, dtype=np.float64).astype(np.uint16)
+    frame = np.repeat(ramp[:, None], 3, axis=1)
+    judged = roc.to_roc_domain(frame)
+    assert judged[0, 0] == 65535 and judged[-1, 0] == 0          # inverted
+    mid = int(round(65535 * 0.5 ** (1 / 2.2)))                  # 0.5 -> 0.73
+    assert abs(int(judged[2048, 0]) - mid) <= 16
+    back = roc.from_roc_domain(judged)
+    assert np.max(np.abs(back.astype(np.int32) - frame.astype(np.int32))) <= 128
+    # a positive goes straight through the gamma encode without inversion
+    up = roc.to_roc_domain(frame, negative=False)
+    assert up[0, 0] == 0 and up[-1, 0] == 65535
 
 
 def test_frames_overlap_postprocessing_with_next_capture():

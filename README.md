@@ -284,7 +284,7 @@ is loaded, so a preset cannot resurrect dust on a negpy run.
 | `check TIFF` | measure margins on a finished TIFF |
 | `ice --rgb RGB.tif --ir IR.tif [--out OUT.tif]` | dust removal from the IR plane → `<stem>_ICE.tif` |
 | `gem --rgb RGB.tif [--level 0..4] [--out OUT.tif]` | Digital-GEM grain reduction on a saved frame, per channel → `<stem>_GEM.tif`; see `GEM.md` |
-| `roc --rgb RGB.tif [--level 0..10] [--out OUT.tif]` | Digital ROC colour restoration on a saved frame → `<stem>_ROC.tif`; see below |
+| `roc --rgb RGB.tif [--level 0..10] [--positive] [--out OUT.tif]` | Digital ROC colour restoration on a saved frame → `<stem>_ROC.tif`; see below |
 | `roll list\|show\|remeasure\|adopt [roll]` | roll manifests: strips, frame numbers, file paths |
 | `eject` | eject the loaded strip |
 | `recover` | eject the film, take it back in and stage it - clears a media error (nonstandard film) without restarting |
@@ -531,7 +531,15 @@ MAE ~5/255):
 4. opcode 6 thumbnail (inlut, 4x or 8x downsample, 5x5 median)
 5. unmix, level LUTs, apply
 
-A 4000 dpi frame (3946 x 5959) takes about 5 s and under 1 GB. The scanner
+**Domain.** Like Nikon Scan (which forces download gamma 2.2 while ROC is on),
+the chain works in the **positive, gamma-2.2** domain, not on the raw negative:
+`roc.apply()` inverts a negative, encodes gamma 2.2, runs the chain and converts
+back, so a negative in gives a negative out. Run flat on the linear negative the
+result is a pale pink cast and a crushed sky; in the positive gamma domain it
+is the only variant that improves the frame (level 5 leaves colour neutral to
+within R/G 0.96, B/G 1.02).
+
+A 4000 dpi frame (3946 x 5959) takes about 6 s and under 1 GB. The scanner
 profile (LS-4000, LS-IV, LS-5000, LS-8000, LS-9000, LS-V) and the dpi are
 parameters. The slider is Nikon's 0-10; the crosstalk gain is slider / 5.
 
@@ -548,7 +556,7 @@ loader code and testing; it is not part of this repo and is not modified.
 ## Tests
 
 ```sh
-./venv/bin/python tests/test_core.py          # 116 tests, no scanner needed
+./venv/bin/python tests/test_core.py          # 124 tests, no scanner needed
 PERF4000_FAKE=1 ./venv/bin/python -m perf4000 scan ...   # run any command against the simulator
 ```
 

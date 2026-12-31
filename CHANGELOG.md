@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.21 - 2027-01-01
+
+- **ROC now runs in Nikon Scan's domain: positive, gamma 2.2.**  The chain was
+  being fed the raw linear negative, which came out pale pink with a crushed
+  sky.  `roc.apply()` now inverts a negative (or takes a positive as is),
+  encodes gamma 2.2, runs the chain and converts back, so a negative in gives a
+  negative out; `roc --positive` marks a positive input file.  In the judged
+  domain level 5 is colour neutral (R/G 0.96, B/G 1.02) and the only variant
+  that improves the frame.  New `roc.to_roc_domain` / `from_roc_domain`, new
+  domain test; 124 tests.
+
 ## 0.4.20 - 2027-01-01
 
 - **Digital ROC is the real chain now, not the approximation.**  `perf4000/roc.py`

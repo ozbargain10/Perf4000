@@ -10,9 +10,12 @@ clean-room transcription; roc-re/ROC.md, CONFIRMED 2027-01-01):
   4. opcode 6 thumbnail: inlut, 4x (below 4000 dpi) or 8x downsample, 5x5 median
   5. unmix (FUN_10016e20), level LUTs (FUN_10016230), apply (FUN_100156a0)
 
-Input is an H x W x 3 uint16 frame in the scanner's 16-bit code space (8-bit
-input is widened by 257).  Like the DLL, the level LUT is normalised to the
-frame's own min/max, so the output fills 0..65535.
+Input is an H x W x 3 uint16 scanner frame (8-bit input is widened by 257).
+Like Nikon Scan, the chain works in the positive, gamma-2.2 domain and not on
+the raw negative: ``apply`` turns the frame into that domain (invert if it is a
+negative, then encode gamma 2.2), runs the chain, and converts back, so a
+negative in gives a negative out.  Like the DLL, the level LUT is normalised to
+the frame's own min/max, so the output fills 0..65535.
 
 The ROC setting is Nikon Scan's 0..10 slider; it scales the crosstalk gain
 (slider / 5.0) and 0 leaves the frame untouched.
@@ -150,6 +153,28 @@ def _apply_tiled(pixels: np.ndarray, analysis: RocAnalysis, level: int) -> np.nd
     return out
 
 
+#: Nikon Scan's download gamma while ROC is on (its ROC chain expects the
+#: frame in the positive, gamma-encoded domain, not the scanner's raw negative).
+GAMMA = 2.2
+
+
+def to_roc_domain(pixels: np.ndarray, negative: bool = True) -> np.ndarray:
+    """Scanner frame -> the domain the DLL chain works in: positive, gamma 2.2."""
+    x = pixels.astype(np.float32) / 65535.0
+    if negative:
+        x = 1.0 - x
+    g = np.clip(x, 0.0, 1.0) ** (1.0 / GAMMA)
+    return np.clip(np.rint(g * 65535.0), 0, 65535).astype(np.uint16)
+
+
+def from_roc_domain(out: np.ndarray, negative: bool = True) -> np.ndarray:
+    """The chain's positive output -> back to the scanner's frame domain."""
+    x = np.clip(out.astype(np.float32) / 65535.0, 0.0, 1.0) ** GAMMA
+    if negative:
+        x = 1.0 - x
+    return np.clip(np.rint(x * 65535.0), 0, 65535).astype(np.uint16)
+
+
 def apply(
     image: np.ndarray,
     level: int,
@@ -159,8 +184,15 @@ def apply(
     dpi: float = 4000.0,
     tile_rows: int = _TILE_ROWS,
     in_place: bool = False,
+    negative: bool = True,
 ) -> np.ndarray:
-    """Digital ROC, DRAGNKL1.dll 4.0.3 port.  level 0 returns the image unchanged."""
+    """Digital ROC, DRAGNKL1.dll 4.0.3 port.  level 0 returns the image unchanged.
+
+    ``image`` is a scanner frame: a negative in the scanner's linear codes when
+    ``negative`` is true (the normal case), a positive otherwise.  The frame is
+    turned into the positive gamma-2.2 domain the chain expects, run, and turned
+    back, so the result is in the same domain as the input.
+    """
     del tile_rows, in_place  # kept for callers of the old approximation API
     pixels = _validate_image(image)
     level = validate(level)
@@ -168,8 +200,9 @@ def apply(
         return pixels
     eight = pixels.dtype == np.uint8
     work = (pixels.astype(np.uint16) * 257) if eight else pixels
-    measured = analysis or analyze(work, level, scanner=scanner, dpi=dpi)
-    out = _apply_tiled(work, measured, level)
+    judged = to_roc_domain(work, negative)
+    measured = analysis or analyze(judged, level, scanner=scanner, dpi=dpi)
+    out = from_roc_domain(_apply_tiled(judged, measured, level), negative)
     return (out >> 8).astype(np.uint8) if eight else out
 
 
@@ -196,9 +229,12 @@ __all__ = [
     "ROC_MAX",
     "RocAnalysis",
     "RocResult",
+    "GAMMA",
     "analyze",
     "apply",
+    "from_roc_domain",
     "is_disabled",
     "run_roc",
+    "to_roc_domain",
     "validate",
 ]

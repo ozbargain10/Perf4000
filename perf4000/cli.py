@@ -1470,7 +1470,7 @@ def cmd_roc(args):
     if level == 0:
         print("ROC 0: no change")
         return 0
-    out_arr = roc.apply(rgb[:, :, :3], level)
+    out_arr = roc.apply(rgb[:, :, :3], level, negative=not args.positive)
     out = Path(args.out) if args.out else Path(
         str(args.rgb).rsplit(".", 1)[0] + "_ROC.tif")
     if out_arr.dtype == np.uint8:
@@ -1817,6 +1817,8 @@ def build_parser():
 
     p = sub.add_parser("roc", help="Digital-ROC colour restoration on a saved frame")
     p.add_argument("--rgb", required=True)
+    p.add_argument("--positive", action="store_true",
+                   help="the file is a positive; a negative scan is the default")
     p.add_argument("--level", type=int, default=5,
                    help="ROC slider 0..10 (0 = no change, 5 = Nikon's default)")
     p.add_argument("--out", default=None)
