@@ -621,20 +621,19 @@ def cmd_measure(args):
             if cache:
                 discovery = s.resume_frames(cache, format=fmt, film=film)
                 if discovery is None:
-                    # A fresh discovery is a whole-strip thumbnail pass, which
-                    # draws the film through the adapter: not something to
-                    # repeat blind.
-                    print("plan cache is stale (film or holder changed); the plan "
-                          "belongs to a strip that is no longer loaded - run preview again",
-                          file=sys.stderr)
-                    return 2
-            if discovery is None:
+                    # the plan belongs to a strip that is no longer loaded:
+                    # measure is asked to work from whatever is in the holder,
+                    # so the strip is discovered again and the plan rewritten
+                    print("plan cache is stale (film or holder changed): "
+                          "rediscovering the strip", file=sys.stderr)
+                    plan = None
+            if plan is not None and discovery is None:
                 discovery = s.discover_frames(format=fmt, film=film)
                 print(f"rediscovered {len(discovery.frames)} frames", file=sys.stderr)
-        else:
+        if plan is None:
             film = args.film or "negative"
             fmt = args.format or "135"
-            print(f"no plan at {plan_path}: discovering the strip first")
+            print("discovering the strip first (preview)")
             discovery, plan, plan_path = _discover_and_write_plan(
                 s, plan_path.parent, film, fmt,
                 bright=args.bright, blank_std=args.blank_std,

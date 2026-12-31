@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.15 - 2026-12-31
+
+- **Measure no longer fails on a stale plan.** When the plan in the temp preview
+  folder belonged to a strip that is no longer loaded (its cache does not resume),
+  `measure` now rediscovers the strip and writes a fresh plan, exactly as it does
+  when no plan exists yet: clicking Measure without a preview completes preview +
+  measure instead of exiting with "run preview again".
+- **Fixed the crash that froze the window after a measured frame.** In the frame
+  row builder the clip share was assigned to the same name as the margins dict,
+  so the first frame with a `clip_fraction` (every frame after a Measure) raised
+  in `populate_frames`; the rows never refreshed and the status stayed on the
+  last progress readout. A worked example: `clip 7.0% → x0.65` now shows.
+- **The scanner indicator names the unit**: `LS-4000 ED connected - film loaded`
+  (the model is read from sysfs, so it names whichever Nikon is on the bus);
+  `no scanner found` when none.
+- **The dev track's temp plan folder is its own** (`perf4000-dev-<hash>_preview`),
+  so a working-tree run can no longer overwrite the installed track's plan for a
+  strip that is loaded.
+
 ## 0.4.14 - 2026-12-31
 
 - **Bad numeric options are refused before the scanner is driven.** A fake-scanner

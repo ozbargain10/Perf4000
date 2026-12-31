@@ -2059,19 +2059,33 @@ values leave the control as it is."""
 
     # ------------------------------------------------- scanner state dot
     @staticmethod
-    def _device_present():
-        """Cheap check that the LS-4000 is on the bus. Reads sysfs only -
-        it never opens the scanner (opening it takes the single initiator
-        slot away from whatever else is using it)."""
+    def _device_model():
+        """The model of the Nikon scanner on the bus, or None when absent.
+
+        Reads sysfs only - it never opens the scanner (opening it takes the
+        single initiator slot away from whatever else is using it).
+        """
         import glob
         for f in glob.glob("/sys/class/scsi_generic/*/device/vendor"):
             try:
                 with open(f) as fh:
-                    if "nikon" in fh.read().strip().lower():
-                        return True
+                    if "nikon" not in fh.read().strip().lower():
+                        continue
+            except OSError:
+                continue
+            model = ""
+            try:
+                with open(f.replace("vendor", "model")) as fh:
+                    model = fh.read().strip()
             except OSError:
                 pass
-        return False
+            return model or "Nikon scanner"
+        return None
+
+    @staticmethod
+    def _device_present():
+        """Cheap check that a Nikon scanner is on the bus (sysfs only)."""
+        return NKFilmWindow._device_model() is not None
 
     def _set_scanner_dot(self, state, text):
         colours = {"ready": "#2ecc71", "busy": "#f1c40f", "offline": "#e74c3c"}
@@ -2128,12 +2142,13 @@ values leave the control as it is."""
             what = prog.describe(p) if p else "working"
             self._set_scanner_dot("busy", what)
             return
-        if not self._device_present():
-            self._set_scanner_dot("offline", "scanner offline")
+        model = self._device_model()
+        if model is None:
+            self._set_scanner_dot("offline", "no scanner found")
             return
         media = self._scanner_media
         detail = " - film loaded" if media is True else (" - no film" if media is False else "")
-        self._set_scanner_dot("ready", "scanner ready" + detail)
+        self._set_scanner_dot("ready", f"{model} connected" + detail)
         now = time.time()
         if not self._scanner_probe_running and (now - self._scanner_probe_at) > 30:
             self._scanner_probe_at = now
@@ -2395,7 +2410,10 @@ values leave the control as it is."""
                 self.busy = False
                 self.set_status("idle")
                 if done:
-                    done(*result)
+                    try:
+                        done(*result)
+                    except Exception as exc:  # noqa: BLE001
+                        self.log(f"finish: {exc}")
                 self._restore_view()
                 self._update_sensitivity()
                 return False
@@ -2497,7 +2515,10 @@ values leave the control as it is."""
         if self.plan_path:
             out = Path(self.plan_path).parent
         else:
-            out = Path(tempfile.gettempdir()) / "perf4000_preview"
+            # the dev track gets its own folder: a working-tree run must never
+            # overwrite the installed track's plan for the loaded strip
+            out = env.runtime_path(
+                "PREVIEW_DIR", Path(tempfile.gettempdir()) / "perf4000_preview")
         out.mkdir(parents=True, exist_ok=True)
         return out
 
@@ -2701,12 +2722,12 @@ values leave the control as it is."""
                     text += f"   suggest {e['suggest_mm']:+.2f}"
                 cf = e.get("clip_fraction")
                 if cf is not None:
-                    m = exposure.clip_max(cf)
+                    share = exposure.clip_max(cf)
                     fac = exposure.factor_for(cf)
                     if fac < 1.0:
-                        text += f"   clip {m * 100:.1f}% \u2192 x{fac:g}"
-                    elif m > 0.005:
-                        text += f"   clip {m * 100:.1f}%"
+                        text += f"   clip {share * 100:.1f}% \u2192 x{fac:g}"
+                    elif share > 0.005:
+                        text += f"   clip {share * 100:.1f}%"
             lbl = Gtk.Label(label=text)
             lbl.set_halign(Gtk.Align.START)
             lbl.set_ellipsize(Pango.EllipsizeMode.END)
@@ -2933,7 +2954,10 @@ values leave the control as it is."""
                 self.set_status("measure failed")
                 return
             if plan_path.exists():
-                self._show_plan_dir(out)
+                try:
+                    self._show_plan_dir(out)
+                except Exception as exc:  # noqa: BLE001
+                    self.log(f"plan reload: {exc}")
             self.set_status("measured")
 
         self._async(api.measure, plan_path, dpi, None, done=done, live=True)

@@ -2,6 +2,7 @@
 
 Run:  venv/bin/python tests/test_core.py
 """
+import base64
 import json
 import os
 import shutil
@@ -3793,6 +3794,101 @@ def test_measure_fast_and_odd_strip_sizes_on_the_fake():
         else:
             os.environ["PERF4000_FAKE_FRAMES"] = old
         session.nkscan = real
+
+
+def test_measure_with_a_stale_plan_cache_discovers_the_strip_again():
+    """Measure on a plan whose cache belongs to another strip must preview and
+    measure, not exit 2 with 'run preview again'."""
+    import io
+    import tempfile
+    from contextlib import redirect_stdout, redirect_stderr
+    from perf4000 import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    try:
+        d = Path(tempfile.mkdtemp())
+        with redirect_stdout(io.StringIO()):
+            assert cli.main(["preview", "--out", str(d)]) == 0
+        plan_path = d / "plan.json"
+        plan = json.loads(plan_path.read_text())
+        plan["cache"] = base64.b64encode(b"not a strip cache").decode()
+        plan_path.write_text(json.dumps(plan))
+        buf = io.StringIO()
+        with redirect_stdout(buf), redirect_stderr(buf):
+            rc = cli.main(["measure", "--plan", str(plan_path), "--fast"])
+        assert rc == 0, buf.getvalue()
+        assert "rediscovering the strip" in buf.getvalue(), buf.getvalue()
+        after = json.loads(plan_path.read_text())
+        assert after.get("measured_at"), "measured_at not written"
+        assert after["frames"][0].get("margins") is not None
+    finally:
+        session.nkscan = real
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_gui_frame_rows_show_the_clip_reading_after_measure():
+    """A frame with a clip_fraction must render its row (the row code used to
+    overwrite the margins dict with the clip share and crash the reload)."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from gi.repository import Gtk
+    from perf4000 import gui
+    win = gui.NKFilmWindow()
+    try:
+        win.plan = {"frames": [
+            {"index": 1, "rect": [0, 0, 100, 10], "offset_mm": 0.0,
+             "margins": {"measured": True, "lead_mm": 1.63, "trail_mm": 0.81,
+                         "note": "measured at 250 dpi"},
+             "suggest_mm": 0.41, "clip_fraction": {"red": 0.06, "green": 0.07,
+                                                   "blue": 0.03, "max": 0.07}},
+            {"index": 2, "rect": [100, 0, 200, 10], "offset_mm": 0.0,
+             "margins": {"measured": True, "lead_mm": 1.0, "trail_mm": 0.5,
+                         "note": ""},
+             "suggest_mm": 0.2, "clip_fraction": {"red": 0.0, "green": 0.01,
+                                                  "blue": 0.0, "max": 0.01}},
+        ]}
+        win.populate_frames()
+        rows = win.frame_list.get_children()
+        assert len(rows) == 2
+        texts = []
+        for row in rows:
+            box = row.get_child()
+            texts.append("\n".join(w.get_text() for w in box.get_children()
+                                   if isinstance(w, Gtk.Label)))
+        assert "clip 7.0% \u2192 x0.65" in texts[0], texts[0]
+        assert "clip 1.0% \u2192 x0.8" in texts[1], texts[1]
+    finally:
+        win.destroy()
+
+
+def test_device_indicator_names_the_connected_scanner():
+    """The status dot says which Nikon is on the bus, not just 'ready'."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from perf4000 import gui
+    win = gui.NKFilmWindow()
+    try:
+        real = gui.NKFilmWindow.__dict__["_device_model"]
+        gui.NKFilmWindow._device_model = staticmethod(lambda: "LS-4000 ED")
+        try:
+            win.busy = False
+            win._scanner_media = True
+            win._update_scanner_indicator(None)
+            text = win.scanner_label.get_text()
+            assert "LS-4000 ED connected - film loaded" in text, text
+            win._scanner_media = None
+            win._update_scanner_indicator(None)
+            assert "LS-4000 ED connected" in win.scanner_label.get_text()
+            gui.NKFilmWindow._device_model = staticmethod(lambda: None)
+            win._update_scanner_indicator(None)
+            assert "no scanner found" in win.scanner_label.get_text()
+        finally:
+            gui.NKFilmWindow._device_model = real
+    finally:
+        win.destroy()
 
 
 if __name__ == "__main__":
