@@ -519,12 +519,15 @@ vuescan_frame_align.py   VueScan offset helper (no scanner access)
 
 ## Digital ROC (approximate)
 
-Nikon's Digital ROC was reverse engineered to the last stage (see `../roc-re/`), but
-its tone curve is built from a per-scan statistics image that only Nikon Scan's own
-host can produce, so it cannot be reproduced exactly here. `perf4000/roc.py` is a
-labelled **approximation**: per-channel 4096-bin histogram percentiles (0.2 % /
-50 % / 99.8 %) blended by level 0-10, in the style of the nkcolor project. It
-restores the colour balance of a faded frame; it is not Nikon's curve.
+Nikon's Digital ROC was reverse engineered to the last stage (see `../roc-re/`),
+and since 2027-01-01 the statistics reference its level stage consumes is known
+to be built by the plugin itself (DRAGCore opcode 6), so a real port is possible.
+What is missing for it is a Python transcription of the level stage
+(FUN_10016230) and the leakage estimator (FUN_100192f0). Until that is done
+`perf4000/roc.py` stays a labelled **approximation**: per-channel 4096-bin
+histogram percentiles (0.2 % / 50 % / 99.8 %) blended by level 0-10, in the
+style of the nkcolor project. It restores the colour balance of a faded frame;
+it is not Nikon's curve.
 
 ## Upstream and licence
 

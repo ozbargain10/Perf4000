@@ -1,12 +1,12 @@
-"""APPROXIMATE Digital ROC for perf4000 - portable, no Nikon statistics reference.
+"""APPROXIMATE Digital ROC for perf4000 - placeholder until the real chain is ported.
 
-Nikon Scan's real ROC stage is not portable: its level LUT is built from a
-"normalize statistics" image that Nikon Scan's own host produces inside
-NikonScan4.ds (a Strato data source at CFrescoMaidImage+0x2ac, 16-bit, built
-from a data notification; see roc-re/ROC.md).  The DLL chain itself is fully
-recovered (inlut -> unmix -> level LUT, verified on live data to 0.013 of a
-16-bit count) but the reference image that drives the normalisation cannot be
-obtained from the scanner or from nkscan.
+The real ROC stage is portable: DRAGNKL1.dll builds its statistics image itself
+(DRAGCore opcode 6: inlut, 4x/8x downsample, 6-pixel edge fix, 5x5 median ->
+unmix FUN_10016e20) and FUN_10016230 turns that reference into the level LUT
+(roc-re/ROC.md, CONFIRMED 2027-01-01).  What is still missing for a port is a
+Python transcription of the level-stage family (FUN_10016230 and its helpers)
+and of FUN_100192f0; the measurement chain in dllmeasure.py (records, stat,
+noise table, inlut) is already there and bit-exact.
 
 So this module is an APPROXIMATION in the style of nkcolor's portable ROC
 (wtouchstone/nkcolor, src/nkcolor/nikon/roc.py, MIT): whole-image per-channel
