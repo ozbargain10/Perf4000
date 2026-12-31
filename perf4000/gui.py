@@ -1254,6 +1254,11 @@ class NKFilmWindow(Gtk.Window):
         self.btn_preview = Gtk.Button(label="Preview strip")
         self.btn_load = Gtk.Button(label="Load plan")
         self.btn_load.set_tooltip_text("Open a plan.json written by an earlier preview")
+        self.btn_process = Gtk.Button(label="Process TIFF...")
+        self.btn_process.set_tooltip_text(
+            "Apply the Cleanup and ROC settings to saved TIFFs, with no scanner: "
+            "dust removal from the <stem>_IR.tif beside the frame, then GEM, then ROC. "
+            "Writes <stem>_proc.tif beside each file.")
         self.btn_measure = Gtk.Button(label="Measure")
         self.btn_measure.set_tooltip_text(
             "Low-dpi pass over the strip: real margins and per-frame offsets")
@@ -1285,9 +1290,9 @@ class NKFilmWindow(Gtk.Window):
             "in the scanner is discarded, the frames already scanned are still "
             "saved")
         self.btn_stop_now.set_sensitive(False)
-        for b in (self.btn_status, self.btn_preview, self.btn_load, self.btn_measure,
-                  self.btn_scan, self.btn_auto, self.btn_stop, self.btn_stop_now,
-                  self.btn_eject, self.btn_recover):
+        for b in (self.btn_status, self.btn_preview, self.btn_load, self.btn_process,
+                  self.btn_measure, self.btn_scan, self.btn_auto, self.btn_stop,
+                  self.btn_stop_now, self.btn_eject, self.btn_recover):
             bar.pack_start(b, False, False, 0)
         self.scanner_label = Gtk.Label()
         self.scanner_label.set_halign(Gtk.Align.END)
@@ -1524,7 +1529,7 @@ class NKFilmWindow(Gtk.Window):
         self.gem_combo.set_tooltip_text(PLAIN_TIPS["GEM"])
         g_clean.attach(self.gem_combo, 1, row, 2, 1)
         row += 1
-        g_clean.attach(Gtk.Label(label="ROC (approx)"), 0, row, 1, 1)
+        g_clean.attach(Gtk.Label(label="ROC"), 0, row, 1, 1)
         self.roc_combo = Gtk.ComboBoxText()
         for val, label in (("0", "off"), ("1", "1 - lightest"), ("3", "3"),
                            ("5", "5 - Nikon default"), ("7", "7"),
@@ -1720,6 +1725,7 @@ class NKFilmWindow(Gtk.Window):
         self.btn_status.connect("clicked", self.on_status)
         self.btn_preview.connect("clicked", self.on_preview)
         self.btn_load.connect("clicked", self.on_load)
+        self.btn_process.connect("clicked", self.on_process)
         self.btn_measure.connect("clicked", self.on_measure)
         self.btn_scan.connect("clicked", self.on_scan)
         self.btn_auto.connect("clicked", self.on_auto)
@@ -2719,8 +2725,8 @@ values leave the control as it is."""
         "dust_combo", "hwice_check", "gem_combo", "roc_combo", "wb_combo",
         "stock_entry", "overwrite_check",
     )
-    ACTION_ATTRS = ("btn_status", "btn_preview", "btn_load", "btn_measure",
-                    "btn_scan", "btn_auto")
+    ACTION_ATTRS = ("btn_status", "btn_preview", "btn_load", "btn_process",
+                    "btn_measure", "btn_scan", "btn_auto")
     # the settings column stops at its natural width (about 330 px, roughly
     # 70% of what a maximised window gave it before); every extra pixel of a
     # wider window goes to the preview pane, never to the controls
@@ -3227,6 +3233,80 @@ values leave the control as it is."""
         self.set_status(f"{len(self.plan['frames'])} frames loaded")
         self.log(f"plan {self.plan_path}")
 
+    # ------------------------------------------------ offline TIFF processing
+    def on_process(self, *_):
+        """Apply the Cleanup / ROC settings to saved TIFFs, no scanner involved.
+
+        Dust removal needs the <stem>_IR.tif beside the RGB (the same sibling the
+        scanner writes); without it that step is skipped.  The result goes to
+        <stem>_proc.tif beside the source, with a <stem>_proc.json sidecar.
+        """
+        gem_level = float(self.gem_combo.get_active_id() or 0.0)
+        roc_level = int(self.roc_combo.get_active_id() or 0)
+        dust = bool(self.dust_check.get_active()) and not self.hwice_check.get_active()
+        if not (dust or gem_level or roc_level):
+            self.log("Process TIFF: nothing to do - tick Dust removal or pick a GEM / ROC level")
+            self.set_status("nothing to do")
+            return
+        dlg = Gtk.FileChooserDialog(title="Process saved TIFFs", transient_for=self,
+                                    action=Gtk.FileChooserAction.OPEN)
+        dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Process", Gtk.ResponseType.OK)
+        dlg.set_select_multiple(True)
+        flt = Gtk.FileFilter()
+        flt.set_name("TIFF images")
+        for pat in ("*.tif", "*.tiff", "*.TIF", "*.TIFF"):
+            flt.add_pattern(pat)
+        dlg.add_filter(flt)
+        try:
+            start = Path(self._scan_root())
+        except Exception:  # noqa: BLE001
+            start = None
+        if not start or not start.exists():
+            start = Path.home() / "Pictures"
+        dlg.set_current_folder(str(start if start.exists() else Path.home()))
+        if dlg.run() != Gtk.ResponseType.OK:
+            dlg.destroy()
+            return
+        files = [Path(f) for f in dlg.get_filenames()]
+        dlg.destroy()
+        self._process_tiffs(files, dust, gem_level, roc_level)
+
+    def _process_tiffs(self, files, dust, gem_level, roc_level):
+        from . import offline
+
+        ice_frac = float(self.dust_combo.get_active_id() or 0.40)
+        self.log(f"processing {len(files)} TIFF(s): dust {'on' if dust else 'off'}, "
+                 f"GEM {gem_level:g}, ROC {roc_level}")
+
+        def job(_=None):
+            lines, rc = [], 0
+            for f in files:
+                try:
+                    info = offline.process_file(f, dust=dust, ice_frac=ice_frac,
+                                                gem_level=gem_level, roc_level=roc_level,
+                                                overwrite=True)
+                except Exception as exc:  # noqa: BLE001 - one bad file must not stop the rest
+                    lines.append(f"{f.name}: {exc}")
+                    rc = 1
+                    continue
+                done = []
+                if info["dust"]:
+                    done.append(f"dust {info['dust']['masked_fraction'] * 100:.3f}%")
+                if info["gem"]:
+                    done.append(f"GEM {info['gem']['level']:g}")
+                if info["roc"]:
+                    done.append(f"ROC {info['roc']['level']}")
+                lines.append(f"{f.name}: {', '.join(done) if done else 'no change'} "
+                             f"-> {Path(info['out']).name}")
+            return rc, "\n".join(lines)
+
+        def done(rc, text):
+            self.log(text)
+            self.set_status("TIFF processed" if rc == 0 else "TIFF processing failed")
+
+        self._async(job, None, done=done)
+
     # ------------------------------------------------------- strip geometry
     def _mm_per_col(self):
         """Millimetres of film per thumbnail column, from the plan's strip span."""
@@ -3466,7 +3546,7 @@ values leave the control as it is."""
         if adv.get("gem"):
             lines.append(row("GEM", f"{adv['gem']:g}"))
         if adv.get("roc"):
-            lines.append(row("ROC", f"{adv['roc']} (approx)"))
+            lines.append(row("ROC", f"{adv['roc']}"))
         lines.append(row("Frames", frames or "all"))
         lines.append(row("Output", f"{out_dpi} dpi, {compress} compression"))
         return "\n".join(lines)

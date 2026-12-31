@@ -1481,6 +1481,47 @@ def cmd_roc(args):
     return 0
 
 
+# ------------------------------------------------------------------ process
+
+def cmd_process(args):
+    """Apply dust / GEM / ROC to saved TIFFs, no scanner involved."""
+    from . import offline
+
+    if not args.gem and not args.roc and not args.dust:
+        print("nothing to do: pass --dust, --gem LEVEL and/or --roc LEVEL",
+              file=sys.stderr)
+        return 2
+    rc = 0
+    for name in args.tiffs:
+        path = Path(name)
+        try:
+            info = offline.process_file(
+                path, out=(Path(args.out) if args.out and len(args.tiffs) == 1 else None),
+                out_dir=(Path(args.out_dir) if args.out_dir else None),
+                ir=(Path(args.ir) if args.ir else None),
+                dust=args.dust, ice_frac=args.ice_frac, leakage=args.leakage,
+                gem_level=args.gem, roc_level=args.roc,
+                negative=(False if args.positive else None),
+                overwrite=args.overwrite, log=print)
+        except Exception as exc:  # noqa: BLE001 - one bad file must not stop the rest
+            print(f"{path.name}: {exc}", file=sys.stderr)
+            rc = 2
+            continue
+        done = []
+        if info["dust"]:
+            d = info["dust"]
+            done.append(f"dust {d['masked_fraction'] * 100:.3f}%")
+        if info["gem"]:
+            done.append(f"GEM {info['gem']['level']:g}")
+        if info["roc"]:
+            done.append(f"ROC {info['roc']['level']}")
+        print(f"{path.name}: " + (", ".join(done) if done else "no change")
+              + f"  ({'negative' if info['negative'] else 'positive'}, "
+              f"{info['dpi']:g} dpi)")
+        print(f"wrote {info['out']}")
+    return rc
+
+
 # ------------------------------------------------------------------ roll
 
 def cmd_roll(args):
@@ -1824,6 +1865,35 @@ def build_parser():
     p.add_argument("--out", default=None)
     p.add_argument("--dpi", type=int, default=4000)
     p.set_defaults(func=cmd_roc)
+
+    p = sub.add_parser("process",
+                        help="apply dust / GEM / ROC to saved TIFFs (no scanner)")
+    p.add_argument("tiffs", nargs="+", metavar="TIFF")
+    p.add_argument("--dust", action="store_true", default=True,
+                   help="dust removal from the <stem>_IR.tif beside the frame "
+                        "(default on; skipped when there is no IR plane)")
+    p.add_argument("--no-dust", dest="dust", action="store_false",
+                   help="leave the dust alone")
+    p.add_argument("--ice-frac", type=float, default=None,
+                   help="dust threshold fraction (default 0.40)")
+    p.add_argument("--leakage", type=float, default=None,
+                   help="IR dye crosstalk; default is calibrated from the frame")
+    p.add_argument("--gem", type=float, default=0.0,
+                   help="Digital GEM level 0..4 (0 = off)")
+    p.add_argument("--roc", type=int, default=0,
+                   help="Digital ROC slider 0..10 (0 = off)")
+    p.add_argument("--positive", action="store_true",
+                   help="treat the file as a positive (default: from its "
+                        "sidecar, negative when it does not say)")
+    p.add_argument("--ir", default=None,
+                   help="IR plane for dust removal (default: <stem>_IR.tif)")
+    p.add_argument("--out", default=None,
+                   help="output path (one file) - default <stem>_proc.tif")
+    p.add_argument("--out-dir", default=None,
+                   help="write the results into this folder instead of beside the source")
+    p.add_argument("--overwrite", action="store_true",
+                   help="replace an existing output file")
+    p.set_defaults(func=cmd_process)
 
     p = sub.add_parser("roll", help="roll manifests")
     p.add_argument("whichto", choices=("list", "show", "remeasure", "adopt"))

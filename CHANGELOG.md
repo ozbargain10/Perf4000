@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.22 - 2027-01-01
+
+- **Process saved TIFFs without the scanner.**  `perf4000 process FILE [FILE...]`
+  (and a **Process TIFF...** button in the GUI toolbar, using the Cleanup and
+  ROC settings) runs dust removal from the `<stem>_IR.tif` sibling, then GEM,
+  then ROC on an existing TIFF - perf4000's own or another program's - and
+  writes `<stem>_proc.tif` with a `<stem>_proc.json` sidecar.  New
+  `perf4000/offline.py`; `--no-dust`, `--ice-frac`, `--leakage`, `--ir`,
+  `--positive`, `--out`, `--out-dir`, `--overwrite`.  The ROC dropdown and the
+  scan summary no longer say "(approx)".
+
 ## 0.4.21 - 2027-01-01
 
 - **ROC now runs in Nikon Scan's domain: positive, gamma 2.2.**  The chain was

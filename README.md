@@ -285,6 +285,7 @@ is loaded, so a preset cannot resurrect dust on a negpy run.
 | `ice --rgb RGB.tif --ir IR.tif [--out OUT.tif]` | dust removal from the IR plane → `<stem>_ICE.tif` |
 | `gem --rgb RGB.tif [--level 0..4] [--out OUT.tif]` | Digital-GEM grain reduction on a saved frame, per channel → `<stem>_GEM.tif`; see `GEM.md` |
 | `roc --rgb RGB.tif [--level 0..10] [--positive] [--out OUT.tif]` | Digital ROC colour restoration on a saved frame → `<stem>_ROC.tif`; see below |
+| `process TIFF [TIFF ...] [--dust\|--no-dust] [--gem 0..4] [--roc 0..10] [--out-dir DIR]` | dust removal (from the `<stem>_IR.tif` beside the frame), GEM and ROC on one or more saved TIFFs, **no scanner involved** → `<stem>_proc.tif` + `<stem>_proc.json`; see "Processing saved TIFFs" |
 | `roll list\|show\|remeasure\|adopt [roll]` | roll manifests: strips, frame numbers, file paths |
 | `eject` | eject the loaded strip |
 | `recover` | eject the film, take it back in and stage it - clears a media error (nonstandard film) without restarting |
@@ -504,6 +505,7 @@ perf4000/  (with a tiny nkfilm/ shim that aliases it)
   ice.py        our IR dust removal (mask + inpaint), calibration
   gem.py        Digital-GEM-style grain reduction (see GEM.md)
   roc.py        Digital ROC (DRAGNKL1 chain port; roc_models.py)
+  offline.py    Process TIFF: dust / GEM / ROC on a saved frame, no scanner
   dllmeasure.py the DLL's own noise table / VST inlut models (not shipped, see GEM.md)
   outputs.py    TIFF/DNG writers, targets, compression map, XMP, sidecar, atomic write
   qc.py         stopped-transport smear and focus detail checks, SHA-256 digests
@@ -516,6 +518,31 @@ perf4000/  (with a tiny nkfilm/ shim that aliases it)
 tests/test_core.py   the suite (see Tests)
 vuescan_frame_align.py   VueScan offset helper (no scanner access)
 ```
+
+## Processing saved TIFFs
+
+Dust removal, GEM and ROC are array operations; the scanner is not needed for
+any of them.  `perf4000 process` (and the **Process TIFF...** button in the GUI)
+applies the same three steps to a TIFF that already exists - one written by
+perf4000, or by another scanner program - in the pipeline's own order:
+
+```
+perf4000 process roll01_s1_f01.tif --gem 2 --roc 5
+```
+
+- **Dust removal** reads the `<stem>_IR.tif` beside the RGB (the sibling the
+  scan writes); without it that step is skipped with a note.  `--ir FILE` names
+  one elsewhere; `--no-dust` leaves the dust alone; `--ice-frac` sets the
+  threshold (default 0.40).
+- **GEM** `--gem 0..4` and **ROC** `--roc 0..10` as for a scan.  The sidecar's
+  `film` decides negative or positive for ROC; `--positive` overrides.
+- Output is `<stem>_proc.tif` beside the source (or `--out FILE` / `--out-dir
+  DIR`), 16-bit with the source's own dpi, plus a `<stem>_proc.json` sidecar
+  recording the source name, the steps, their settings and the SHA-256.
+  An existing output is not replaced without `--overwrite`.
+- In the GUI the button uses what the Cleanup and ROC controls show (Dust
+  removal tick, dust level, GEM, ROC); a file chooser selects one or more TIFFs
+  and the results land beside them.
 
 ## Digital ROC
 

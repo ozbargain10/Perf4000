@@ -3,6 +3,8 @@
 Run:  venv/bin/python tests/test_core.py
 """
 import base64
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -3596,7 +3598,7 @@ def test_confirm_summary_is_one_setting_per_line_and_escapes_markup():
         joined2 = win._summary_markup("r", 1, "negpy", "4000", 2, adv2, "1-2", 4000, "jxl")
         for present in ("Clip guard: <b>on</b>", "Passes: <b>2</b>",
                         "HDR: <b>\u00b11 EV</b>", "GEM: <b>1</b>",
-                        "ROC: <b>5 (approx)</b>", "Frames: <b>1-2</b>"):
+                        "ROC: <b>5</b>", "Frames: <b>1-2</b>"):
             assert present in joined2, present
     finally:
         win.destroy()
@@ -4122,6 +4124,124 @@ def test_remeasure_keeps_a_hand_set_offset_and_says_so():
         assert gui.kept_offsets_note("measured without keeping anything") is None
     finally:
         session.nkscan = real
+
+
+def test_offline_process_tiff_does_dust_gem_roc_without_a_scanner():
+    """perf4000 process: a saved TIFF is dust-cleaned from its _IR sibling, GEM'd
+    and ROC'd with no scanner, writing <stem>_proc.tif and a sidecar."""
+    from perf4000 import offline
+
+    d = Path(tempfile.mkdtemp(prefix="p4-offline-"))
+    rng = np.random.default_rng(7)
+    rgb = rng.integers(8000, 40000, size=(192, 256, 3)).astype(np.uint16)
+    # a dark dust speck in the IR plane so dust removal has something to mask
+    ir = np.full((192, 256), 60000, dtype=np.uint16)
+    ir[40:44, 60:64] = 1000
+    import tifffile
+    tifffile.imwrite(d / "frame.tif", rgb, photometric="rgb")
+    tifffile.imwrite(d / "frame_IR.tif", ir)
+    (d / "frame.json").write_text(json.dumps({"film": "negative"}))
+
+    assert offline.ir_sibling(d / "frame.tif") == d / "frame_IR.tif"
+    assert offline.is_negative(d / "frame.tif") is True
+    (d / "slide.tif").write_bytes(b"")           # no sidecar: default negative
+    assert offline.is_negative(d / "slide.tif") is True
+    (d / "pos.json").write_text(json.dumps({"film": "slide"}))
+    (d / "pos.tif").write_bytes(b"")
+    assert offline.is_negative(d / "pos.tif") is False
+
+    info = offline.process_file(d / "frame.tif", dust=True, gem_level=1.0, roc_level=5)
+    assert Path(info["out"]) == d / "frame_proc.tif"
+    assert info["dust"]["masked_pixels"] > 0
+    assert info["gem"]["level"] == 1.0
+    assert info["roc"]["level"] == 5
+    assert info["negative"] is True and info["dpi"] == 4000.0
+    out = tifffile.imread(str(d / "frame_proc.tif"))
+    assert out.shape == rgb.shape and out.dtype == np.uint16
+    side = json.loads((d / "frame_proc.json").read_text())
+    assert side["source"] == "frame.tif" and side["roc"] == {"level": 5}
+    assert side["sha256"] == info["sha256"]
+
+    # refuses to clobber without overwrite
+    raised = False
+    try:
+        offline.process_file(d / "frame.tif", dust=True, gem_level=0, roc_level=0)
+    except FileExistsError:
+        raised = True
+    assert raised
+
+    # with no dust and no levels, the frame is unchanged
+    info2 = offline.process_file(d / "frame.tif", dust=False, gem_level=0, roc_level=0,
+                                 out=d / "copy.tif")
+    assert np.array_equal(tifffile.imread(info2["out"])[:, :, :3], rgb)
+    assert info2["dust"] is None and info2["gem"] is None and info2["roc"] is None
+
+    # an IR plane of another size is refused
+    tifffile.imwrite(d / "bad_IR.tif", np.zeros((10, 10), dtype=np.uint16))
+    tifffile.imwrite(d / "bad.tif", rgb, photometric="rgb")
+    raised = False
+    try:
+        offline.process_file(d / "bad.tif", dust=True)
+    except ValueError as exc:
+        raised = "does not match" in str(exc)
+    assert raised
+
+
+def test_cli_process_reports_and_rejects_nothing_to_do():
+    """perf4000 process: prints what was done and returns 2 with no step chosen."""
+    from perf4000 import cli
+
+    d = Path(tempfile.mkdtemp(prefix="p4-offline-cli-"))
+    rng = np.random.default_rng(8)
+    rgb = rng.integers(8000, 40000, size=(64, 64, 3)).astype(np.uint16)
+    import tifffile
+    tifffile.imwrite(d / "a.tif", rgb, photometric="rgb")
+    tifffile.imwrite(d / "b.tif", rgb, photometric="rgb")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+        rc = cli.main(["process", str(d / "a.tif"), "--no-dust", "--gem", "1"])
+    assert rc == 0 and "GEM 1" in buf.getvalue() and "a_proc.tif" in buf.getvalue()
+    assert (d / "a_proc.tif").exists() and not (d / "b_proc.tif").exists()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        rc = cli.main(["process", str(d / "a.tif"), "--no-dust"])
+    assert rc == 2 and "nothing to do" in err.getvalue()
+    # a missing file is an error for that file, not a crash
+    err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        rc = cli.main(["process", str(d / "nope.tif"), "--gem", "1"])
+    assert rc == 2 and "does not exist" in err.getvalue()
+
+
+def test_gui_process_button_runs_the_offline_chain():
+    """The Process TIFF... button is wired and _process_tiffs writes the result."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from gi.repository import Gtk
+    from perf4000 import gui
+
+    assert "btn_process" in gui.NKFilmWindow.ACTION_ATTRS
+    d = Path(tempfile.mkdtemp(prefix="p4-offline-gui-"))
+    rng = np.random.default_rng(9)
+    rgb = rng.integers(8000, 40000, size=(128, 128, 3)).astype(np.uint16)
+    import tifffile
+    tifffile.imwrite(d / "g.tif", rgb, photometric="rgb")
+    win = gui.NKFilmWindow()
+    try:
+        assert win.btn_process.get_label() == "Process TIFF..."
+        win._process_tiffs([d / "g.tif"], dust=False, gem_level=1, roc_level=0)
+        import time
+        for _ in range(600):
+            Gtk.main_iteration_do(False)
+            if (d / "g_proc.tif").exists() and not win.busy:
+                break
+            time.sleep(0.05)
+        assert (d / "g_proc.tif").exists(), "no output written"
+        assert (d / "g_proc.json").exists()
+        assert not win.busy
+    finally:
+        win.destroy()
 
 
 if __name__ == "__main__":
