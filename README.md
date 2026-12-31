@@ -6,7 +6,7 @@ status: live – the Nikon LS-4000 scanner app (perf4000-gui, formerly nkfilm-gu
 
 *(formerly nkfilm — as of 0.4.3 the package, commands, config folder and deb are all `perf4000`; the old `nkfilm` command and `import nkfilm` still work as aliases)*
 
-Drive a Nikon Coolscan ED over FireWire, find the frames on a strip, scan them to
+Drive a Nikon Coolscan over FireWire, find the frames on a strip, scan them to
 16-bit TIFF (or DNG), and hand the frames to a negative converter (NegPy, Negative Lab Pro).
 
 ![Perf4000 GUI](docs/screenshot.png)
