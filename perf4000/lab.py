@@ -47,7 +47,7 @@ DUST_LEVELS = (("0.25", "gentle (0.25)"), ("0.32", "light (0.32)"),
 FLIP_CHOICES = (("none", "none"), ("h", "mirror left-right"),
                 ("v", "mirror top-bottom"))
 COMPRESS_CHOICES = (("none", "none (largest file)"), ("deflate", "deflate"),
-                    ("jxl", "JPEG XL lossless (smallest)"))
+                    ("jxl", "JPEG XL lossless"))
 
 
 def flip_array(arr, flip="none"):
@@ -214,7 +214,7 @@ class LabWindow(Gtk.Window):
         self.compress_combo = Gtk.ComboBoxText()
         for val, label in COMPRESS_CHOICES:
             self.compress_combo.append(val, label)
-        self.compress_combo.set_active_id("deflate")
+        self.compress_combo.set_active_id("jxl")
         self.compress_combo.set_tooltip_text(
             "Compression of the saved TIFF.  All three are lossless; only the "
             "file size differs.")

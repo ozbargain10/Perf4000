@@ -2996,6 +2996,8 @@ def test_lab_window_opens_a_tiff_and_applies_settings():
         assert win.rotate_combo.get_active_id() == "0"
         # the default output name is a NEW file, never the opened one
         assert win.default_output_name() == "f1_lab.tif"
+        # default compression is JPEG XL, as on a scan
+        assert win.compress_combo.get_active_id() == "jxl"
         assert "f1_lab.tif" in win.info.get_text()
         # Save: the full frame, settings applied, rotation applied, sidecar written
         win.roc_combo.set_active_id("5")
@@ -3016,6 +3018,7 @@ def test_lab_window_opens_a_tiff_and_applies_settings():
         meta = json.loads(side.read_text())
         assert meta["roc"] == {"level": 5} and meta["rotate"] == 90
         assert meta["flip"] == "h" and meta["ir_baked"] is False
+        assert meta["compress"] == "jxl"
         assert meta["source"] == "f1.tif"
         # an existing name is not overwritten without confirmation
         assert win.save_to(out) is False

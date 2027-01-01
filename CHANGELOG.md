@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.26 - 2027-01-01 14:17 AEDT
+- Lab Mode: default TIFF compression is JPEG XL lossless, as elsewhere in the app.
+
 ## 0.4.25 - 2027-01-01 14:11 AEDT
 - **Frames field** goes back to `all` when a strip completes (a `1-3` chosen for one
   strip no longer carries over to the next).

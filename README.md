@@ -364,7 +364,7 @@ settings as you change them. Nothing here touches the scanner.
 | **Dust level** | the IR threshold: 0.25 gentle .. 0.50 (takes grain) |
 | **Rotate** | 0/90/180/270 - applied to the picture on screen and to the saved file |
 | **Flip** | none, mirror left-right, mirror top-bottom - saved with the frame |
-| **TIFF compress** | none / deflate (default) / JPEG XL lossless - file size only, all lossless |
+| **TIFF compress** | JPEG XL lossless (default, as on a scan) / deflate / none - file size only, all lossless |
 | **View IR plane** | shows the infrared plane instead of the picture - what the dust detector sees |
 | **Show as positive** | on for a negative (the frame is inverted for viewing only) |
 | **Also write the IR plane** | with Save, export the IR plane too as `<saved name>_IR.tif` |
