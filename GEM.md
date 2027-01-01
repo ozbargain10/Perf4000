@@ -1401,6 +1401,11 @@ record on the autofocus-drifted family, not an acceptance test.
   port windows the block with the DLL's W^2-scale shape at nearly full height
   (ratio port/W up to 2.01), which changes the spectral leakage between
   bands.  Not yet tested on its own.
+  **Tested 19:15 AEDT: not the cause.**  Port GEM 4 on a 1000x1000 crop of
+  g0 (green, crop 1400,1600, median of 200x200 blocks, band ratios vs g0):
+  with the Hann window 0.328 / 0.107 / 0.064, with the DLL's W 0.298 /
+  0.104 / 0.063; Nikon g4 is 0.443 / 0.175 / 0.164.  The window moves the
+  numbers by <10 % - the gap is unchanged.
 
 - Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
   real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
