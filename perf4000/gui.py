@@ -335,11 +335,17 @@ PLAIN_TIPS = {
               "Empty or all means every frame; otherwise one (3), a list (1,4), "
               "a range (1-3) or any mix (1, 3-4, 6). Spaces are fine.\n"
               "A number the strip does not have is refused. The rest are left alone.",
-    "WB": "White balance.\n"
-          "default - each colour is metered per frame, taking out the orange "
-          "cast on negatives\n"
-          "lock - one shared exposure across channels; unlock - forces them "
-          "apart",
+    "WB": "How the three colours are metered (this is scanner gain, not a "
+          "colour correction).\n"
+          "default - what the film type wants: negatives meter each colour "
+          "separately, so the film base comes up at one common level (that is "
+          "what removes an orange base); slides share one exposure\n"
+          "lock - one shared exposure for all three colours, so whatever the "
+          "base or a haze carries stays in the scan (more range, cast kept)\n"
+          "unlock - forces the colours apart.\n"
+          "A cast that is not the base - a blue haze on a clear-base film like "
+          "Aerocolor - is best levelled in the editor (NegPy's WB picker), on "
+          "the positive, not here.",
     "Film stock": "The film make and type. Only a label: written into the note "
                   "beside the image and into the file's own details. It does "
                   "not change how the scan is made.",

@@ -193,8 +193,13 @@ Preview strip, Measure, Full auto, Scan strip**.
   plan. A fresh Preview, or the Preview step of Full auto, of the **same** strip
   (same fingerprint) keeps any offset you dragged, typed or Measure set; only Measure
   (for untouched frames) and the Reset buttons change them.
-- **WB**: `default` (what the film type wants: separate colour metering on negatives),
-  `lock` (channels on one exposure) or `unlock` (forced apart).
+- **WB**: how the three colours are metered at capture, not a colour correction.
+  `default` is what the film type wants: **negatives** meter each colour separately, so
+  the film base lands at one common level (what removes an orange-masked base);
+  **slides** share one exposure. `lock` puts all three on one exposure, keeping the base
+  or a haze in the scan (more range, cast kept); `unlock` forces them apart. A cast that
+  is not the base at all - a blue haze on a clear-base film such as Aerocolor - is
+  levelled later, in the editor (NegPy's WB picker), on the positive.
 - **Presets**: five slots at the top of the right-hand column; a slot is a name plus the
   settings showing when Save was pressed (not the offsets and not the folder).
 - **Roll field and Scan folder**: the Roll box completes from every roll name a scan or

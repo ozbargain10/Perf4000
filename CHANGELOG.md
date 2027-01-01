@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.31 - 2027-01-01 16:50 AEDT
+
+- WB tooltip and README wording corrected: it describes scanner metering (per-channel metering puts an orange-masked base at one level), not a colour correction, and points a haze cast on a clear-base film at the editor.
+
 ## 0.4.30 - 2027-01-01 16:50 AEDT
 
 - added: **Debug mode**, a tick box next to Lab Mode in the top bar (on by
