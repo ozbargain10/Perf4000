@@ -2918,8 +2918,12 @@ def test_gui_sidebar_scales_and_panels_collapse():
         assert "\u25b8" in win.offsets_toggle.get_label()
         win.offsets_toggle.set_active(True)
         assert offsets_body.get_visible() and not log_body.get_visible()
+        # opening the frame shows its content, not an empty box: the children
+        # must have been shown by collapsible_frame before no_show_all went on
+        assert any(c.get_visible() for c in offsets_body.get_children())
         win.log_toggle.set_active(True)
         assert offsets_body.get_visible() and log_body.get_visible()
+        assert win.log_view.get_visible()
         win.offsets_toggle.set_active(False)
         win.log_toggle.set_active(False)
         assert not offsets_body.get_visible() and not log_body.get_visible()

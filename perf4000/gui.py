@@ -543,9 +543,12 @@ def collapsible_frame(title, content, tip=None, expanded=True):
     btn = Gtk.ToggleButton()
     btn.set_relief(Gtk.ReliefStyle.NONE)
     btn.set_active(bool(expanded))
-    # the window's show_all() must not force the hidden content back on
-    content.set_no_show_all(True)
+    # show the children first: a widget with no_show_all set is skipped by
+    # gtk_widget_show_all() INCLUDING its children, so show them before the
+    # flag goes on.  After that the window's show_all() must not force the
+    # hidden content back on, and sync() alone decides whether it is shown.
     content.show_all()
+    content.set_no_show_all(True)
 
     def sync(*_):
         on = btn.get_active()

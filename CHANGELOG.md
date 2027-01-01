@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.29 - 2027-01-01 16:28 AEDT
+
+- fixed: **Per-frame control and Log frames would not open** (collapsed by
+  default since 0.4.23, the click showed an empty box).  `collapsible_frame`
+  put `set_no_show_all(True)` on the content before `show_all()`; GTK skips a
+  no-show-all widget *and its whole subtree* in `gtk_widget_show_all`, so the
+  spin boxes and the log text view were never shown and nothing could be typed.
+  Children are now shown first, then the flag is set.  While the panel was
+  blank no offset could be set, which is why scans ran at offset 0.00 mm.
+- test: the fold test now asserts the frame rows inside the opened panel and
+  the log text view are visible.
+
 ## 0.4.28 - 2027-01-01 15:01 AEDT
 - Live preview no longer squashes the picture: the canvas used ceil(cols/900) for columns and ceil(rows/700) for rows (7 and 6 at 4000 dpi), so 5959x3946 became 852x658 (aspect 1.295) instead of 852x564 (1.511). One integer factor now serves both axes.
 - set_live() now sets the widget's size request to the new picture (was stale after a previous-frame view or the first tick), and the 1.0x fit uses the viewport page size rather than the scrolled window allocation, so a rotated or live picture is no longer drawn ~10 px taller than the pane and cut at the bottom.
