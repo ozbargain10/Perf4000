@@ -746,6 +746,8 @@ class PreviewArea(Gtk.DrawingArea):
                (self.get_allocated_height() - ph * s) / 2.0
 
     def _box_at(self, x, y):
+        if self.pixbuf is None:
+            return None
         s = self._scale()
         x0, y0 = self._origin()
         for i, b in enumerate(self.boxes):

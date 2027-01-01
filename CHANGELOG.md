@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.27 - 2027-01-01 14:20 AEDT
+- Mouse motion over an empty preview pane no longer raises AttributeError in _box_at (pixbuf is None before the first preview).
+
 ## 0.4.26 - 2027-01-01 14:17 AEDT
 - Lab Mode: default TIFF compression is JPEG XL lossless, as elsewhere in the app.
 
