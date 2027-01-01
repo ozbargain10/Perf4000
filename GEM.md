@@ -1483,6 +1483,33 @@ record on the autofocus-drifted family, not an acceptance test.
     on the same 16-bit input - which is the right order to explain the
     magnitude gap between our pre-coring |z| and the DLL's core dump.
 
+- **The measurement mask is chosen by mode and DPI (found 2027-01-01 21:50 AEDT, FUN_1000dca0).**
+  The DLL picks its 17x17 validity mask from four static tables: mode 6/7 at
+  dpi >= 4000 uses 0x1005f420 (33 zero slots, 256 valid bins); mode 6/7 below
+  uses 0x1005eb10 (70 zeros); mode 8 below uses 0x1005fd30 (89 zeros).  The
+  `MASK_ZEROS` list hard-coded in perf4000/dllmeasure.py is the 89-zero
+  mode-8 low-dpi table, so the mode-6 4000 dpi runs of the VM used the wrong
+  mask (200 bins instead of 256).  With 0x1005f420 on raw_16b.tif the port's
+  ctx becomes nmax 23297.8 (DLL 24373.06) and the flagged ch0 level min 6052.00
+  (DLL 6052.46).  The 200-bin mask is right only for the earlier ROC-era runs.
+- **The ctx ranges are over valid records only (established from the p119 wine
+  dump, where the record array is the DLL's own).**  lmax = max level over the
+  records with level != 0, across all channels (54937.164 = ctx+0x38);
+  lmin = min nonzero level (819.4839 = ctx+0x3c); nmax = max noise
+  (24423.748 = ctx+0x40); ctx+0x44 = (pmax + lmax)/2 and ctx+0x48 =
+  (pmin + lmin)/2 with pmax 65535 / pmin 0.  dllmeasure.records() takes the
+  min/max over ALL blocks (including the invalid ones, whose level is 0/1284),
+  which is why its 0x44/0x48 came out 65535/642 instead of 65007/5950.
+- **Still open after both fixes (21:57 AEDT):** with the mode-6 hi mask and
+  flagged-only ranges the port's stat has ~8400 nonzero cells against the
+  DLL's 785 and the correlation is ~0 (both orientations).  The binning
+  itself is exact (p119: 0 of 196608 cells differ), so the remaining gap is
+  in the record VALUES the DLL had for this frame - i.e. the DLL was measuring
+  slightly different data (its pixel min 5848 against the frame's 6052) or at
+  a different stage of the pipeline.  The next step is to dump the DLL's own
+  record array in the VM (FUN_1001a600's output, as p119_records_measure.bin
+  did under wine) and compare it block by block.
+
 - Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
   real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
   block magnitudes 0.2-1.0, but diverges at magnitude 3.2 (0.059-0.118).  g0's

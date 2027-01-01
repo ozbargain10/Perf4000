@@ -60,14 +60,39 @@ MASK_ZEROS = [0, 1, 8, 15, 16, 17, 25, 33, 74, 75, 76, 77, 78, 90, 91, 92, 93, 9
               288]
 
 
-def valid_mask() -> np.ndarray:
-    """(289,) bool: the bins the record's noise sum keeps."""
+#: The other two mode-6 mask tables (FUN_1000dca0): dpi < 4000 uses 0x1005eb10
+#: (70 zeros, 219 bins); dpi >= 4000 uses 0x1005f420 (33 zeros, 256 bins).
+MASK_ZEROS_6_LO = [0, 1, 2, 8, 14, 15, 16, 17, 18, 25, 32, 33, 34, 50, 58, 59, 60,
+                   74, 75, 76, 77, 78, 90, 91, 92, 93, 94, 95, 96, 106, 107, 108,
+                   109, 110, 111, 112, 113, 114, 122, 123, 124, 125, 126, 127, 128,
+                   129, 130, 131, 132, 136, 137, 142, 143, 144, 145, 146, 151, 152,
+                   160, 161, 162, 178, 255, 263, 271, 272, 273, 280, 287, 288]
+MASK_ZEROS_6_HI = [0, 1, 8, 15, 16, 17, 25, 33, 110, 126, 127, 128, 136, 137, 142,
+                   143, 144, 145, 146, 151, 152, 160, 161, 162, 178, 255, 263, 271,
+                   272, 273, 280, 287, 288]
+
+
+def valid_mask(mode: int = 8, dpi: int = 0) -> np.ndarray:
+    """(289,) bool: the bins the record's noise sum keeps.
+
+    FUN_1000dca0 picks the table by mode and dpi: mode 6/7 at dpi >= 4000
+    uses 0x1005f420 (33 zeros, 256 bins), mode 6/7 below 4000 uses
+    0x1005eb10 (70 zeros); mode 8 (and anything else) falls back to the
+    89-zero 0x1005fd30 table that MASK_ZEROS holds.  The LS-4000 runs at
+    4000 dpi are mode 6, so the default here is wrong for them - pass
+    mode=6, dpi=4000.
+    """
+    if mode in (6, 7):
+        z = MASK_ZEROS_6_HI if dpi >= 4000 else MASK_ZEROS_6_LO
+    else:
+        z = MASK_ZEROS
     m = np.ones(289, dtype=bool)
-    m[MASK_ZEROS] = False
+    m[z] = False
     return m
 
 
-def records(rgb: np.ndarray, block_step: int = 2) -> dict:
+def records(rgb: np.ndarray, block_step: int = 2,
+            mask_mode: int = 8, dpi: int = 0) -> dict:
     """FUN_1001a600 over the frame's 16x16 blocks.
 
     ``rgb`` is HxWx3, uint16 (an 8-bit frame is scaled by 257 first so the
@@ -87,7 +112,7 @@ def records(rgb: np.ndarray, block_step: int = 2) -> dict:
     bxs = np.arange(0, nbx, block_step)
     bys = np.arange(0, nby, block_step)
     n = len(bxs) * len(bys)
-    valid = valid_mask()
+    valid = valid_mask(mask_mode, dpi)
     flag = np.zeros((n, 3), dtype=bool)
     level = np.zeros((n, 3), dtype=np.float64)
     noise = np.zeros((n, 3), dtype=np.float64)
@@ -155,9 +180,17 @@ def records(rgb: np.ndarray, block_step: int = 2) -> dict:
             pmax = max(pmax, float(b.max()))
             pmin = min(pmin, float(b.min()))
             k += 1
+    # FUN_1001a170 / 1001a1d0 range over the records the DLL actually wrote,
+    # i.e. the flagged ones (p119: lmax 54937.164 = ctx+0x38, lmin 819.4839 =
+    # ctx+0x3c, nmax 24423.748 = ctx+0x40).  pmax/pmin stay over all pixels.
+    if flag.any():
+        lmax = float(level[flag].max())
+        lmin = float(level[flag].min())
+        nmax = float(noise[flag].max())
+    else:
+        lmax = lmin = nmax = 0.0
     ctx = {"pmax": pmax, "pmin": pmin,
-           "lmax": float(level.max()), "lmin": float(level.min()),
-           "nmax": float(noise.max())}
+           "lmax": lmax, "lmin": lmin, "nmax": nmax}
     # FUN_1001a170/1001a1d0 (max of level and noise) and the two means of
     # FUN_1001a210 -> ctx+0x44 / ctx+0x48.
     ctx[0x44] = 0.5 * (ctx["pmax"] + ctx["lmax"])
