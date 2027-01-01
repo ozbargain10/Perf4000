@@ -1394,6 +1394,13 @@ record on the autofocus-drifted family, not an acceptance test.
   So the coring formula is right but **the spectrum that reaches it is not the
   DLL's** - magnitude scale (density units) and high-frequency content differ.
   First direct evidence that the GEM 4 residual is on the input side.
+  **And the window is not the DLL's.**  The note above records the DLL's
+  analysis-side window as W(i,j) = sqrt(0.125 (1+cos pi x_i)(1+cos pi x_j)),
+  x = (i-7.5)/8, sum(W^2) = 32, peak 0.7003; the port's `_window()` is the
+  separable symmetric Hann hanning(18)[1:-1], peak 0.983, sum 80.46.  So the
+  port windows the block with the DLL's W^2-scale shape at nearly full height
+  (ratio port/W up to 2.01), which changes the spectral leakage between
+  bands.  Not yet tested on its own.
 
 - Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
   real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
