@@ -1718,7 +1718,7 @@ and same 30 s `_probe_media` timer as ./filmgui; it loads a plan into
 - After the checks the GUI and both helper processes were stopped: no nkfilm
   or GUI process is left running.
 
-### Digital ROC: closed as APPROXIMATE - the Nikon reference is not obtainable (2026-12-29 17:00 AEDT)
+### Digital ROC: the reference comes from the DLL itself - resolved 2027-01-01 00:25
 
 The ROC ("Digital ROC") stage of DRAGNKL1 is fully specified and verified on live
 data (roc-re/ROC.md: inlut -> unmix -> level LUT, 0.013 of a 16-bit count over
@@ -1743,12 +1743,15 @@ data do not match anything nkscan can read:
   and 8Dh (setup, per colour) already; it never reads 80h (histogram).  None of
   the three carries a 354 x 556 image - the only raster data type is 00h Image.
 
-So ROC is ported as nkfilm/roc.py, an APPROXIMATE implementation in the style
-of nkcolor's portable ROC (wtouchstone/nkcolor src/nkcolor/nikon/roc.py, MIT):
-per-channel 4096-bin histogram percentiles (0.2 %, 50 %, 99.8 %) mapped towards
-the medians of the three channels and blended by the ROC level 0..10.  It gives
-the look of Digital ROC (grey-point and median restoration), it is NOT the
-Nikon curve, and the level LUT is not the DLL's.  Callers must keep the label.
+**Resolved 2027-01-01 00:25** (roc-re/ROC.md, "opcode 6 vs the reference:
+CONFIRMED"): the reference is not made by the host.  DRAGCore **opcode 6**
+inside `DRAGNKL1.dll` builds the statistics buffer from the scan rows (inlut,
+4x/8x downsample, 6-px edge fix, 5x5 median) and `FUN_10016e20` unmixes it
+into the 3 x 556 x 352 VST image `FUN_10016230` consumes - so a port needs no
+Nikon Scan.  Digital ROC is now the full chain ported stage for stage into
+Perf4000 (`perf4000/roc.py` + `perf4000/roc_models.py`); the earlier
+approximate implementation is gone.  The paragraphs above are kept as the
+record of what was believed on 2026-12-29.
 
 ## 10. Reproducing this
 
