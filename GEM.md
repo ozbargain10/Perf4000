@@ -1387,13 +1387,23 @@ record on the autofocus-drifted family, not an acceptance test.
   ~0.2 with a spike of 8.68 at f_h = +-1; mean |z| over rows 0..8 is
   0.321 / 0.068 / 0.145 (ch0/1/2).  The port's own pre-coring spectrum (VST
   densities of g4b_16b.tif, blocks 494 x 745): scanning the whole frame for
-  the best Pearson match on |z| gives a block at (r=14, c=18) with rho = 0.934,
-  but the magnitudes differ by 27x / 51x / 110x (port 0.0120 / 0.0013 /
-  0.0013) and the shape differs: the port's row 8 is concentrated at DC
-  (0.43 at +-1, 0.09 at +-2) and its Nyquist row is not zero (5e-4).
-  So the coring formula is right but **the spectrum that reaches it is not the
-  DLL's** - magnitude scale (density units) and high-frequency content differ.
-  First direct evidence that the GEM 4 residual is on the input side.
+  a whole-frame search for the best match on |z| was inconclusive: with the
+  centred 16x16 layout the best Pearson rho over all 368k blocks is only
+  0.66-0.73 (ch0/1/2), so no block can be pinned by shape alone.
+  **Corrected 2026-01-01 19:30 AEDT:** the "27x / 51x / 110x softer" claim from
+  the first pass came from an unproven block match (rho 0.934 on a different
+  layout) and is withdrawn.
+  What does hold: the 2000th coring call, if calls map 1:1 to blocks in
+  row-major order, is block (r=2, c=510) - in the saturated top band of the
+  frame (rows 0-10, value 65535).  That block's port spectrum is a pure
+  two-line pattern: |z| 4.25 at f_h = +-1 (row 8), 1.93 at (+-1, row 7),
+  near-zero everywhere else, DC 9.38.  The DLL's block has the same +-1
+  spikes (8.68 / 2.93) but with a floor of ~0.15 spread over all 153 bins
+  (row 1: 0.27 0.11 0.20 0.42 ...).  So the DLL transform leaves high-
+  frequency content where our VST LUT on a saturated block leaves none -
+  a spectral-shape difference, not a scale factor.
+  So the coring formula is right but what reaches it may not be the same
+  spectrum - not yet proven either way.
   **And the window is not the DLL's.**  The note above records the DLL's
   analysis-side window as W(i,j) = sqrt(0.125 (1+cos pi x_i)(1+cos pi x_j)),
   x = (i-7.5)/8, sum(W^2) = 32, peak 0.7003; the port's `_window()` is the
