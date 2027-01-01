@@ -23,6 +23,7 @@ frame offsets, log, and the settings column.*
 | [Commands](#commands) | every command, one line each |
 | [Reference](docs/REFERENCE.md) | scan options, clipping/HDR, compression, targets, safety, files |
 | [Processing saved TIFFs](#processing-saved-tiffs) | dust, GEM and ROC on a TIFF without the scanner |
+| [Lab Mode](#lab-mode) | the window for adjusting a pre-scanned TIFF live: GEM, ROC, dust, IR, rotation |
 | [Digital ROC](#digital-roc) | the ported DRAGNKL1 chain |
 | [Upstream and licence](#upstream-and-licence) | nkscan, NegPy, the licence |
 | [Tests](#tests) | the suite and the simulator |
@@ -344,6 +345,34 @@ perf4000 process roll01_s1_f01.tif --gem 2 --roc 5
 - In the GUI the button uses what the Cleanup and ROC controls show (Dust
   removal tick, dust level, GEM, ROC); a file chooser selects one or more TIFFs
   and the results land beside them.
+
+## Lab Mode
+
+**Lab Mode** in the menu bar opens a TIFF that is already on disk - from this
+app or anywhere else - in a window of its own, and shows the effect of the
+settings as you change them. Nothing here touches the scanner.
+
+| control | what it does |
+|---|---|
+| **GEM** / **ROC** | as on a scan: 0-4 and 0-10, off at 0 |
+| **Dust removal (IR plane)** | clean from the `<stem>_IR.tif` beside the file (greyed when there is none) |
+| **Dust level** | the IR threshold: 0.25 gentle .. 0.50 (takes grain) |
+| **Rotate** | 0/90/180/270 - applied to the picture on screen and to the saved file |
+| **View IR plane** | shows the infrared plane instead of the picture - what the dust detector sees |
+| **Show as positive** | on for a negative (the frame is inverted for viewing only) |
+
+- Each change re-runs dust -> GEM -> ROC on a **native-resolution crop**
+  (a centred 1100 x 800 px window, so grain and dust are at their real size)
+  in a background thread and redraws the picture; the status line names what
+  was applied and the dust percentage.
+- **Save TIFF...** applies the settings to the **whole frame**, rotates it, and
+  writes a 16-bit TIFF wherever you choose (default `<stem>_lab.tif` beside the
+  source) with a `<stem>_lab.json` sidecar: source, dpi, steps, rotation,
+  SHA-256. The file you opened is never modified.
+- **Save IR...** writes the IR plane as its own 16-bit TIFF.
+- **Reset** puts every control back to off/0.
+- The main window keeps working while the Lab window is open: **Lab Mode ->
+  Show Lab window** raises it again.
 
 ## Digital ROC
 

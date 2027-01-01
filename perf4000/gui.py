@@ -1147,6 +1147,7 @@ class NKFilmWindow(Gtk.Window):
         self._scanner_probe_at = 0.0
         self._scanner_probe_running = False
         self.live_reader = liveframe.Reader()
+        self.lab_win = None              # the Lab Mode window, once opened
         self._live_arr = None           # the last live canvas shown
         self._live_caption = ""
         self._build()
@@ -1250,6 +1251,24 @@ class NKFilmWindow(Gtk.Window):
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         outer.set_border_width(8)
         self.add(outer)
+
+        # menu bar: Lab Mode works on pre-scanned TIFFs, scanner not involved
+        menubar = Gtk.MenuBar()
+        lab_item = Gtk.MenuItem(label="Lab Mode")
+        lab_menu = Gtk.Menu()
+        self.lab_open_item = Gtk.MenuItem(label="Open pre-scanned TIFF...")
+        self.lab_open_item.set_tooltip_text(
+            "Open a TIFF that is already on disk and adjust GEM, ROC, dust "
+            "removal and rotation live, without the scanner")
+        self.lab_open_item.connect("activate", self.on_lab_open)
+        lab_menu.append(self.lab_open_item)
+        self.lab_show_item = Gtk.MenuItem(label="Show Lab window")
+        self.lab_show_item.connect("activate", self.on_lab_show)
+        self.lab_show_item.set_sensitive(False)
+        lab_menu.append(self.lab_show_item)
+        lab_item.set_submenu(lab_menu)
+        menubar.append(lab_item)
+        outer.pack_start(menubar, False, False, 0)
 
         # toolbar
         bar = Gtk.Box(spacing=6)
@@ -3239,6 +3258,51 @@ values leave the control as it is."""
         self.log(f"plan {self.plan_path}")
 
     # ------------------------------------------------ offline TIFF processing
+    def on_lab_open(self, *_):
+        """Lab Mode: pick a pre-scanned TIFF and open it in the Lab window."""
+        dlg = Gtk.FileChooserDialog(title="Open a pre-scanned TIFF (Lab Mode)",
+                                    transient_for=self,
+                                    action=Gtk.FileChooserAction.OPEN)
+        dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Open", Gtk.ResponseType.OK)
+        flt = Gtk.FileFilter()
+        flt.set_name("TIFF images")
+        for pat in ("*.tif", "*.tiff", "*.TIF", "*.TIFF"):
+            flt.add_pattern(pat)
+        dlg.add_filter(flt)
+        try:
+            start = Path(self._scan_root())
+        except Exception:  # noqa: BLE001
+            start = None
+        if not start or not start.exists():
+            start = Path.home() / "Pictures"
+        dlg.set_current_folder(str(start if start.exists() else Path.home()))
+        if dlg.run() != Gtk.ResponseType.OK:
+            dlg.destroy()
+            return
+        path = Path(dlg.get_filename())
+        dlg.destroy()
+        self.open_in_lab(path)
+
+    def on_lab_show(self, *_):
+        if self.lab_win is not None:
+            self.lab_win.present()
+
+    def open_in_lab(self, path):
+        """Open `path` in the Lab window, creating it on first use."""
+        from . import lab
+
+        if self.lab_win is None:
+            self.lab_win = lab.LabWindow(parent=self)
+            self.lab_win.connect("destroy", self._on_lab_destroy)
+            self.lab_show_item.set_sensitive(True)
+        self.lab_win.present()
+        return self.lab_win.open_file(Path(path))
+
+    def _on_lab_destroy(self, *_):
+        self.lab_win = None
+        self.lab_show_item.set_sensitive(False)
+
     def on_process(self, *_):
         """Apply the Cleanup / ROC settings to saved TIFFs, no scanner involved.
 

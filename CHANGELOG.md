@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.24 - 2027-01-01 13:50 AEDT
+- **Lab Mode** in the menu bar: open a pre-scanned TIFF and adjust GEM, ROC,
+  dust removal (from the IR sibling), rotation and IR-plane view live on a
+  native-resolution crop; Save applies them to the full frame (16-bit TIFF +
+  sidecar), Save IR exports the IR plane.
+
 ## 0.4.23 - 2027-01-01 13:15 AEDT
 - Per-frame control and Log frames start collapsed (click the title to open); the
   frame content no longer reappears when the window is shown.

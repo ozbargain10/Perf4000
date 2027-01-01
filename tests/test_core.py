@@ -2927,6 +2927,91 @@ def test_gui_sidebar_scales_and_panels_collapse():
         os.environ["XDG_CONFIG_HOME"] = old_xdg
 
 
+
+def test_lab_window_opens_a_tiff_and_applies_settings():
+    """Lab Mode: load a TIFF + its IR sibling, render the crop, change GEM/ROC/dust."""
+    import time
+    from perf4000 import lab
+
+    r0, r1, c0, c1 = lab.crop_box(600, 800)
+    assert (r1 - r0, c1 - c0) == (600, 800)
+    r0, r1, c0, c1 = lab.crop_box(3946, 5959)
+    assert (r1 - r0, c1 - c0) == (lab.CROP_H, lab.CROP_W)
+    # the display transform inverts for a negative and rotates by quarter turns
+    import numpy as np
+    flat = np.full((40, 60, 3), 1000, dtype=np.uint16)
+    inv = lab.to_display(flat, positive=True, rotate=0)
+    assert inv.shape == (40, 60, 3)
+    rot = lab.to_display(flat, positive=False, rotate=90)
+    assert rot.shape == (60, 40, 3)
+
+    if not os.environ.get("DISPLAY"):
+        print("   (widget half skipped: no display and no Xvfb)")
+        return
+
+    import tifffile
+    from gi.repository import Gtk
+    tmp = Path(tempfile.mkdtemp(prefix="lab-test-"))
+    rng = np.random.default_rng(1)
+    rgb = rng.integers(2000, 60000, size=(300, 400, 3), dtype=np.uint16)
+    ir = rng.integers(2000, 60000, size=(300, 400), dtype=np.uint16)
+    src = tmp / "f1.tif"
+    tifffile.imwrite(str(src), rgb, photometric="rgb", resolution=(4000, 4000))
+    tifffile.imwrite(str(tmp / "f1_IR.tif"), ir, resolution=(4000, 4000))
+
+    win = lab.LabWindow()
+    try:
+        win.show_all()
+        assert win.open_file(src) is True
+        assert "400 x 300 px" in win.info.get_text()
+        assert "IR plane" in win.info.get_text()
+
+        def pump(seconds):
+            end = time.time() + seconds
+            while time.time() < end:
+                while Gtk.events_pending():
+                    Gtk.main_iteration_do(False)
+                time.sleep(0.02)
+
+        pump(4)
+        assert win.picture.get_pixbuf() is not None
+        assert win.status.get_text() == "none"
+        win.gem_combo.set_active_id("2")
+        win.roc_combo.set_active_id("5")
+        win.dust_check.set_active(True)
+        pump(8)
+        assert "GEM 2" in win.status.get_text() and "ROC 5" in win.status.get_text()
+        assert "dust" in win.status.get_text()
+        win.view_ir_check.set_active(True)
+        pump(2)
+        assert win.status.get_text() == "IR plane"
+        win.rotate_combo.set_active_id("90")
+        pump(2)
+        assert win.picture.get_pixbuf().get_width() == 300
+        win.on_reset()
+        pump(4)
+        assert win.gem_combo.get_active_id() == "0"
+        assert win.roc_combo.get_active_id() == "0"
+        assert not win.dust_check.get_active()
+        assert win.rotate_combo.get_active_id() == "0"
+        # Save: the full frame, settings applied, rotation applied, sidecar written
+        win.roc_combo.set_active_id("5")
+        win.rotate_combo.set_active_id("90")
+        out = tmp / "f1_lab.tif"
+        win.save_to(out)
+        pump(10)
+        assert out.exists(), win.status.get_text()
+        back = tifffile.imread(str(out))
+        assert back.shape == (400, 300, 3), back.shape
+        side = tmp / "f1_lab.json"
+        assert side.exists()
+        meta = json.loads(side.read_text())
+        assert meta["roc"] == {"level": 5} and meta["rotate"] == 90
+        assert meta["source"] == "f1.tif"
+    finally:
+        win.destroy()
+
+
 def test_activity_label_hidden_without_a_record_and_notify_argv():
     """The header label is hidden when nothing runs; the notify-send line uses
     the real frame count and is skipped when nothing was saved."""
