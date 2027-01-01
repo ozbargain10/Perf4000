@@ -1381,6 +1381,20 @@ record on the autofocus-drifted family, not an acceptance test.
   0.0167 overall).  So the coring and its strength at GEM 4 are exact against
   the DLL; the finest-band residual is in the stages outside the coring.
 
+  **What the DLL feeds the coring (same dump, 18:55 AEDT).**  core_in11.bin is
+  3 x 17 x 17 complex64 on the centred grid.  Structure: **rows 0 and 16 are
+  exactly zero** (the vertical Nyquist), DC is zero; row 8 (f_v = 0) is flat
+  ~0.2 with a spike of 8.68 at f_h = +-1; mean |z| over rows 0..8 is
+  0.321 / 0.068 / 0.145 (ch0/1/2).  The port's own pre-coring spectrum (VST
+  densities of g4b_16b.tif, blocks 494 x 745): scanning the whole frame for
+  the best Pearson match on |z| gives a block at (r=14, c=18) with rho = 0.934,
+  but the magnitudes differ by 27x / 51x / 110x (port 0.0120 / 0.0013 /
+  0.0013) and the shape differs: the port's row 8 is concentrated at DC
+  (0.43 at +-1, 0.09 at +-2) and its Nyquist row is not zero (5e-4).
+  So the coring formula is right but **the spectrum that reaches it is not the
+  DLL's** - magnitude scale (density units) and high-frequency content differ.
+  First direct evidence that the GEM 4 residual is on the input side.
+
 - Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
   real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
   block magnitudes 0.2-1.0, but diverges at magnitude 3.2 (0.059-0.118).  g0's
