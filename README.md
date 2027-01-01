@@ -23,7 +23,7 @@ frame offsets, log, and the settings column.*
 | [Commands](#commands) | every command, one line each |
 | [Reference](docs/REFERENCE.md) | scan options, clipping/HDR, compression, targets, safety, files |
 | [Processing saved TIFFs](#processing-saved-tiffs) | dust, GEM and ROC on a TIFF without the scanner |
-| [Lab Mode](#lab-mode) | the window for adjusting a pre-scanned TIFF live: GEM, ROC, dust, IR, rotation |
+| [Lab Mode](#lab-mode) | the window for adjusting a pre-scanned TIFF live: GEM, ROC, dust, IR, rotation, flip |
 | [Digital ROC](#digital-roc) | the ported DRAGNKL1 chain |
 | [Upstream and licence](#upstream-and-licence) | nkscan, NegPy, the licence |
 | [Tests](#tests) | the suite and the simulator |
@@ -187,7 +187,12 @@ Preview strip, Measure, Full auto, Scan strip**.
   fixed multiplier for that frame only. See **Per-frame control** below.
 - **Frames field** beside Compress: blank (or `all`) for every frame, `3` for one,
   `1,4` for a list, `1-3,5` for ranges; a frame the strip does not have is refused
-  before anything moves.
+  before anything moves. After a strip completes it goes back to `all` on its own, so
+  a `1-3` chosen for one strip never carries over to the next.
+- **Offsets survive**: a frame's offset and per-frame exposure live in the strip's
+  plan. A fresh Preview, or the Preview step of Full auto, of the **same** strip
+  (same fingerprint) keeps any offset you dragged, typed or Measure set; only Measure
+  (for untouched frames) and the Reset buttons change them.
 - **WB**: `default` (what the film type wants: separate colour metering on negatives),
   `lock` (channels on one exposure) or `unlock` (forced apart).
 - **Presets**: five slots at the top of the right-hand column; a slot is a name plus the
@@ -358,18 +363,27 @@ settings as you change them. Nothing here touches the scanner.
 | **Dust removal (IR plane)** | clean from the `<stem>_IR.tif` beside the file (greyed when there is none) |
 | **Dust level** | the IR threshold: 0.25 gentle .. 0.50 (takes grain) |
 | **Rotate** | 0/90/180/270 - applied to the picture on screen and to the saved file |
+| **Flip** | none, mirror left-right, mirror top-bottom - saved with the frame |
+| **TIFF compress** | none / deflate (default) / JPEG XL lossless - file size only, all lossless |
 | **View IR plane** | shows the infrared plane instead of the picture - what the dust detector sees |
 | **Show as positive** | on for a negative (the frame is inverted for viewing only) |
+| **Also write the IR plane** | with Save, export the IR plane too as `<saved name>_IR.tif` |
 
 - Each change re-runs dust -> GEM -> ROC on a **native-resolution crop**
   (a centred 1100 x 800 px window, so grain and dust are at their real size)
   in a background thread and redraws the picture; the status line names what
   was applied and the dust percentage.
-- **Save TIFF...** applies the settings to the **whole frame**, rotates it, and
-  writes a 16-bit TIFF wherever you choose (default `<stem>_lab.tif` beside the
-  source) with a `<stem>_lab.json` sidecar: source, dpi, steps, rotation,
-  SHA-256. The file you opened is never modified.
-- **Save IR...** writes the IR plane as its own 16-bit TIFF.
+- **Save new TIFF...** always writes a **new** 16-bit TIFF: default
+  `<stem>_lab.tif` beside the source. GEM, ROC, dust, flip and rotation are
+  **baked into the pixels of that new file**. The file you opened is never
+  modified. Picking a name that already exists - or the opened file itself -
+  asks for confirmation first (Cancel defaults). A `<stem>_lab.json` sidecar
+  records source, dpi, steps, rotation, flip, compression and SHA-256.
+- **Export IR plane...** writes the IR plane as its own 16-bit TIFF. The IR
+  plane is always a separate file: it is only **read** (for dust removal) and
+  never written into the RGB TIFF.
+- The **What Save writes** frame in the window states the same rules, and the
+  info line names the default output file for the open source.
 - **Reset** puts every control back to off/0.
 - The main window keeps working while the Lab window is open: **Lab Mode ->
   Show Lab window** raises it again.

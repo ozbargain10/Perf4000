@@ -3836,6 +3836,12 @@ values leave the control as it is."""
                 pass
         where = f"{roll or '-'} strip {strip_no if strip_no is not None else 'auto'}"
         self.log(f"SCAN COMPLETE  ·  {where}  ·  {n} frames")
+        # a custom Frames choice (e.g. "1-3") belongs to the strip just scanned:
+        # the next strip starts from all frames again
+        cur = self.frames_entry.get_text().strip()
+        if cur and cur.lower() != "all":
+            self.frames_entry.set_text("")
+            self.log(f"Frames: back to all (was {cur})")
         # per-frame summaries from the sidecars beside the saved frames
         try:
             self._frame_summaries.update(self._summaries_from_files(rgb))

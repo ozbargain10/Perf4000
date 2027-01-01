@@ -344,13 +344,40 @@ def _discover_and_write_plan(s, out_dir, film, fmt, bright=None, blank_std=None,
             arr = np.stack([panels[k] for k in list(panels)], axis=-1)
         outputs.save_tiff16(out_dir / "preview_thumbnail.tif", arr)
 
+    fp = _strip_fingerprint(discovery)
+    # a strip that is still the one the old plan describes keeps the offsets
+    # and per-frame exposures the user set there: a fresh discovery (preview,
+    # or the preview step of full auto) must not wipe them
+    plan_path = out_dir / "plan.json"
+    if plan_path.exists():
+        try:
+            old_plan = json.loads(plan_path.read_text())
+        except (OSError, ValueError):
+            old_plan = None
+        if old_plan and old_plan.get("fingerprint") == fp:
+            old_by_idx = {int(e.get("index", 0)): e
+                          for e in old_plan.get("frames") or []}
+            kept = 0
+            for e in report:
+                old_e = old_by_idx.get(int(e["index"]))
+                if not old_e:
+                    continue
+                if old_e.get("offset_source") in ("drag", "manual", "measure"):
+                    e["offset_mm"] = old_e.get("offset_mm", 0.0)
+                    e["offset_source"] = old_e.get("offset_source")
+                    kept += 1
+                if old_e.get("exposure_override") is not None:
+                    e["exposure_override"] = old_e["exposure_override"]
+            if kept:
+                print(f"kept {kept} frame offset(s) from the previous plan "
+                      f"for this strip")
     plan = {
         "film": film,
         "format": fmt,
         "scanner": {"vendor": s.capabilities.vendor,
                     "product": s.capabilities.product},
         "frames": report,
-        "fingerprint": _strip_fingerprint(discovery),
+        "fingerprint": fp,
         "cache": base64.b64encode(discovery.cache).decode(),
     }
     if discovery.column_addresses:
@@ -358,7 +385,6 @@ def _discover_and_write_plan(s, out_dir, film, fmt, bright=None, blank_std=None,
                                len(discovery.row_addresses or [])]
         plan["strip"] = [int(discovery.column_addresses[0]),
                          int(discovery.column_addresses[-1])]
-    plan_path = out_dir / "plan.json"
     plan_path.write_text(json.dumps(plan, indent=2))
     print(f"plan   {plan_path}")
     return discovery, plan, plan_path

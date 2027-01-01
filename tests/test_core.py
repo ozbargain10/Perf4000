@@ -2994,20 +2994,43 @@ def test_lab_window_opens_a_tiff_and_applies_settings():
         assert win.roc_combo.get_active_id() == "0"
         assert not win.dust_check.get_active()
         assert win.rotate_combo.get_active_id() == "0"
+        # the default output name is a NEW file, never the opened one
+        assert win.default_output_name() == "f1_lab.tif"
+        assert "f1_lab.tif" in win.info.get_text()
         # Save: the full frame, settings applied, rotation applied, sidecar written
         win.roc_combo.set_active_id("5")
         win.rotate_combo.set_active_id("90")
+        win.flip_combo.set_active_id("h")
+        src_bytes = src.read_bytes()
         out = tmp / "f1_lab.tif"
-        win.save_to(out)
+        assert win.save_to(out) is True
         pump(10)
         assert out.exists(), win.status.get_text()
+        assert "saved new" in win.status.get_text()
+        assert "not changed" in win.status.get_text()
+        assert src.read_bytes() == src_bytes, "the opened file was modified"
         back = tifffile.imread(str(out))
         assert back.shape == (400, 300, 3), back.shape
         side = tmp / "f1_lab.json"
         assert side.exists()
         meta = json.loads(side.read_text())
         assert meta["roc"] == {"level": 5} and meta["rotate"] == 90
+        assert meta["flip"] == "h" and meta["ir_baked"] is False
         assert meta["source"] == "f1.tif"
+        # an existing name is not overwritten without confirmation
+        assert win.save_to(out) is False
+        assert "already exists" in win.status.get_text()
+        assert win.save_to(out, overwrite=True) is True
+        pump(10)
+        assert "overwrote" in win.status.get_text()
+        # ticking "also write the IR plane" writes the IR as its own file
+        win.save_ir_check.set_active(True)
+        out2 = tmp / "f1_lab2.tif"
+        assert win.save_to(out2) is True
+        pump(10)
+        assert (tmp / "f1_lab2_IR.tif").exists()
+        ir_back = tifffile.imread(str(tmp / "f1_lab2_IR.tif"))
+        assert ir_back.shape == (300, 400)
     finally:
         win.destroy()
 
@@ -4330,6 +4353,74 @@ def test_gui_process_button_runs_the_offline_chain():
     finally:
         win.destroy()
 
+
+
+def test_preview_keeps_hand_set_offsets_for_the_same_strip():
+    """A fresh preview (or the preview step of full auto) of the same strip
+    keeps the offsets and per-frame exposures the user set; a different strip
+    starts from zero."""
+    import io
+    import tempfile
+    from contextlib import redirect_stdout, redirect_stderr
+    from perf4000 import cli, fake, session
+    real = session.nkscan
+    session.nkscan = fake
+    fake.reset()
+    try:
+        d = Path(tempfile.mkdtemp())
+        with redirect_stdout(io.StringIO()):
+            assert cli.main(["preview", "--out", str(d)]) == 0
+        pp = d / "plan.json"
+        plan = json.loads(pp.read_text())
+        assert len(plan["frames"]) >= 2
+        plan["frames"][0]["offset_mm"] = 0.55
+        plan["frames"][0]["offset_source"] = "manual"
+        plan["frames"][1]["offset_mm"] = -0.30
+        plan["frames"][1]["offset_source"] = "drag"
+        plan["frames"][1]["exposure_override"] = 0.5
+        pp.write_text(json.dumps(plan))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            assert cli.main(["preview", "--out", str(d)]) == 0
+        again = json.loads(pp.read_text())
+        assert again["frames"][0]["offset_mm"] == 0.55
+        assert again["frames"][0]["offset_source"] == "manual"
+        assert again["frames"][1]["offset_mm"] == -0.30
+        assert again["frames"][1]["offset_source"] == "drag"
+        assert again["frames"][1]["exposure_override"] == 0.5
+        assert "kept 2 frame offset" in out.getvalue(), out.getvalue()
+        # a different strip: the old offsets no longer apply
+        again["fingerprint"] = "0000deadbeef"
+        pp.write_text(json.dumps(again))
+        with redirect_stdout(io.StringIO()):
+            assert cli.main(["preview", "--out", str(d)]) == 0
+        other = json.loads(pp.read_text())
+        assert other["frames"][0]["offset_mm"] == 0.0
+        assert other["frames"][0]["offset_source"] is None
+        assert other["frames"][1].get("exposure_override") is None
+    finally:
+        session.nkscan = real
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_scan_finished_resets_a_custom_frames_field():
+    """After a strip, a custom Frames choice (e.g. 1-3) goes back to all."""
+    from perf4000 import gui
+    if not os.environ.get("DISPLAY"):
+        print("   (widget half skipped: no display and no Xvfb)")
+        return
+    win = gui.NKFilmWindow()
+    try:
+        win.frames_entry.set_text("1-3")
+        win._show_done_popup = lambda *a, **k: None
+        win._scan_finished("", "roll01", 2, offer_eject=False)
+        assert win.frames_entry.get_text() == ""
+        # "all" typed explicitly is the same as the default: nothing to do
+        win.frames_entry.set_text("all")
+        win._scan_finished("", "roll01", 2, offer_eject=False)
+        assert win.frames_entry.get_text() == "all"
+    finally:
+        win.destroy()
 
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]

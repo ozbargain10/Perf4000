@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.25 - 2027-01-01 14:11 AEDT
+- **Frames field** goes back to `all` when a strip completes (a `1-3` chosen for one
+  strip no longer carries over to the next).
+- **Offsets survive a re-preview**: a Preview (or the Preview step of Full auto) of
+  the same strip keeps every frame's offset and per-frame exposure from the plan; a
+  different strip (new fingerprint) starts from zero.
+- **Lab Mode**: Save now always writes a NEW TIFF (`<stem>_lab.tif` by default) and
+  asks before overwriting an existing file or the opened source; new Flip, TIFF
+  compress (none/deflate/JXL) and "also write the IR plane" options; a "What Save
+  writes" frame spells out that GEM/ROC/dust/flip/rotate are baked into the new file
+  and the IR plane is always separate.
+
 ## 0.4.24 - 2027-01-01 13:50 AEDT
 - **Lab Mode** in the menu bar: open a pre-scanned TIFF and adjust GEM, ROC,
   dust removal (from the IR sibling), rotation and IR-plane view live on a
