@@ -1509,6 +1509,15 @@ record on the autofocus-drifted family, not an acceptance test.
   a different stage of the pipeline.  The next step is to dump the DLL's own
   record array in the VM (FUN_1001a600's output, as p119_records_measure.bin
   did under wine) and compare it block by block.
+  Tried all four mask candidates (mode 8 low, mode 6 high, mode 6 low) at both
+  block_step 2 and 1 on raw_16b and g4b: best correlation with dbg23_stat.bin
+  is 0.014 and every variant has 5.4k-14.2k nonzero cells against the DLL's
+  785 (22:02 AEDT).  Transposing or flipping the stat grid does not help
+  (0.045 at best).  So the mask question is settled and does not explain it.
+  Also: gem-re/vmserve/g4_16b.tif was a saved HTTP multipart body (leading
+  "----" boundary, 150 bytes of headers, 44 bytes of trailer) from the first
+  upload - trimmed to the bare TIFF on 2027-01-01 22:18 AEDT; raw_16b and
+  g4b_16b were already clean.
 
 - Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
   real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
