@@ -1426,7 +1426,20 @@ record on the autofocus-drifted family, not an acceptance test.
   0.104 / 0.063; Nikon g4 is 0.443 / 0.175 / 0.164.  The window moves the
   numbers by <10 % - the gap is unchanged.
 
-  **The DLL's own input LUT, dumped at last (2027-01-01 20:07 AEDT,
+  **Bit-depth dependence of the port's VST (2027-01-01 20:50 AEDT).**  Port
+GEM 4 on the 14-bit `raw_16b.tif` over-filters by ~10x against Nikon's
+GEM 4 on the 14-bit pair (band ratios 0.018 / 0.138 / 0.015 coarse band vs
+Nikon 0.16 / 0.27 / 0.20, per-crop aligned).  Controlled test on the same
+pixels: `raw>>8` as uint8 gives 0.385 / 0.049 (coarse / fine) where the same
+8-bit data x257 as uint16 gives 0.183 / 0.019 - identical sigma_density
+(0.0378 / 0.0532 / 0.0642) but a different measured `floor` (0.327 vs
+0.247).  The cause is `_vst_lut`: LUT[v] integrates 1/(sigma_d*v*ln10)^2 over
+integer value units, so 8-bit and 16-bit samples of the same brightness are
+not the same point on the curve.  The port therefore cannot be judged
+against the DLL on 16-bit frames until the LUT is normalised to a
+bit-depth-independent axis (or built the DLL's way from the noise table).
+
+**The DLL's own input LUT, dumped at last (2027-01-01 20:07 AEDT,
   `attachdbg23` on FUN_100183a0).**  `gem-re/vmserve/dbg23_inlut.bin`
   (3 x 65536 f32, ctx+0x2940) and `dbg23_noise.bin` (3 x 256 f32, the noise
   table at base+0x327860) from the GEM 4 / 14-bit scan of g4b_16b.  The table
