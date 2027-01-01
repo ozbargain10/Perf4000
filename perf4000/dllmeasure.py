@@ -75,19 +75,17 @@ MASK_ZEROS_6_HI = [0, 1, 8, 15, 16, 17, 25, 33, 110, 126, 127, 128, 136, 137, 14
 def valid_mask(mode: int = 8, dpi: int = 0) -> np.ndarray:
     """(289,) bool: the bins the record's noise sum keeps.
 
-    FUN_1000dca0 picks the table by mode and dpi: mode 6/7 at dpi >= 4000
-    uses 0x1005f420 (33 zeros, 256 bins), mode 6/7 below 4000 uses
-    0x1005eb10 (70 zeros); mode 8 (and anything else) falls back to the
-    89-zero 0x1005fd30 table that MASK_ZEROS holds.  The LS-4000 runs at
-    4000 dpi are mode 6, so the default here is wrong for them - pass
-    mode=6, dpi=4000.
+    Always the 89-zero 0x1005fd30 table (MASK_ZEROS).  FUN_1000dca0 does
+    read two other tables for mode 6/7 (0x1005f420 at dpi >= 4000,
+    0x1005eb10 below), but the p119 record dump (a mode-6 run) matches the
+    0x1005fd30 table EXACTLY - noise ratio 1.000000, std 0.000000 for all
+    three channels - and neither mode-6 table comes close (noise 10-16%
+    low with 0x1005f420, 6-10% low with 0x1005eb10).  So the mode-6
+    tables are kept above only for reference: do not select them without
+    a new dump that actually shows the DLL using one.
     """
-    if mode in (6, 7):
-        z = MASK_ZEROS_6_HI if dpi >= 4000 else MASK_ZEROS_6_LO
-    else:
-        z = MASK_ZEROS
     m = np.ones(289, dtype=bool)
-    m[z] = False
+    m[MASK_ZEROS] = False
     return m
 
 
@@ -181,16 +179,13 @@ def records(rgb: np.ndarray, block_step: int = 2,
             pmin = min(pmin, float(b.min()))
             k += 1
     # FUN_1001a170 / 1001a1d0 range over the records the DLL actually wrote,
-    # i.e. the flagged ones (p119: lmax 54937.164 = ctx+0x38, lmin 819.4839 =
-    # ctx+0x3c, nmax 24423.748 = ctx+0x40).  pmax/pmin stay over all pixels.
-    if flag.any():
-        lmax = float(level[flag].max())
-        lmin = float(level[flag].min())
-        nmax = float(noise[flag].max())
-    else:
-        lmax = lmin = nmax = 0.0
+    # i.e. every block of the pass, NOT only the flagged ones: the p119 dump
+    # has lmax 54937.164 = ctx+0x38, lmin 819.4839 = ctx+0x3c, nmax 24423.748
+    # = ctx+0x40 over all written records, and the flagged-only lmin would be
+    # 1264.68.  pmax/pmin stay over all pixels.
     ctx = {"pmax": pmax, "pmin": pmin,
-           "lmax": lmax, "lmin": lmin, "nmax": nmax}
+           "lmax": float(level.max()), "lmin": float(level.min()),
+           "nmax": float(noise.max())}
     # FUN_1001a170/1001a1d0 (max of level and noise) and the two means of
     # FUN_1001a210 -> ctx+0x44 / ctx+0x48.
     ctx[0x44] = 0.5 * (ctx["pmax"] + ctx["lmax"])

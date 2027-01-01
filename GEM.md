@@ -1483,42 +1483,41 @@ record on the autofocus-drifted family, not an acceptance test.
     on the same 16-bit input - which is the right order to explain the
     magnitude gap between our pre-coring |z| and the DLL's core dump.
 
-- **The measurement mask is chosen by mode and DPI (found 2027-01-01 21:50 AEDT, FUN_1000dca0).**
-  The DLL picks its 17x17 validity mask from four static tables: mode 6/7 at
-  dpi >= 4000 uses 0x1005f420 (33 zero slots, 256 valid bins); mode 6/7 below
-  uses 0x1005eb10 (70 zeros); mode 8 below uses 0x1005fd30 (89 zeros).  The
-  `MASK_ZEROS` list hard-coded in perf4000/dllmeasure.py is the 89-zero
-  mode-8 low-dpi table, so the mode-6 4000 dpi runs of the VM used the wrong
-  mask (200 bins instead of 256).  With 0x1005f420 on raw_16b.tif the port's
-  ctx becomes nmax 23297.8 (DLL 24373.06) and the flagged ch0 level min 6052.00
-  (DLL 6052.46).  The 200-bin mask is right only for the earlier ROC-era runs.
-- **The ctx ranges are over valid records only (established from the p119 wine
-  dump, where the record array is the DLL's own).**  lmax = max level over the
-  records with level != 0, across all channels (54937.164 = ctx+0x38);
-  lmin = min nonzero level (819.4839 = ctx+0x3c); nmax = max noise
-  (24423.748 = ctx+0x40); ctx+0x44 = (pmax + lmax)/2 and ctx+0x48 =
-  (pmin + lmin)/2 with pmax 65535 / pmin 0.  dllmeasure.records() takes the
-  min/max over ALL blocks (including the invalid ones, whose level is 0/1284),
-  which is why its 0x44/0x48 came out 65535/642 instead of 65007/5950.
-- **Still open after both fixes (21:57 AEDT):** with the mode-6 hi mask and
-  flagged-only ranges the port's stat has ~8400 nonzero cells against the
-  DLL's 785 and the correlation is ~0 (both orientations).  The binning
-  itself is exact (p119: 0 of 196608 cells differ), so the remaining gap is
-  in the record VALUES the DLL had for this frame - i.e. the DLL was measuring
-  slightly different data (its pixel min 5848 against the frame's 6052) or at
-  a different stage of the pipeline.  The next step is to dump the DLL's own
-  record array in the VM (FUN_1001a600's output, as p119_records_measure.bin
-  did under wine) and compare it block by block.
-  Tried all four mask candidates (mode 8 low, mode 6 high, mode 6 low) at both
-  block_step 2 and 1 on raw_16b and g4b: best correlation with dbg23_stat.bin
-  is 0.014 and every variant has 5.4k-14.2k nonzero cells against the DLL's
-  785 (22:02 AEDT).  Transposing or flipping the stat grid does not help
-  (0.045 at best).  So the mask question is settled and does not explain it.
-  Also: gem-re/vmserve/g4_16b.tif was a saved HTTP multipart body (leading
-  "----" boundary, 150 bytes of headers, 44 bytes of trailer) from the first
-  upload - trimmed to the bare TIFF on 2027-01-01 22:18 AEDT; raw_16b and
-  g4b_16b were already clean.
-
+- **The measurement mask is always the 89-zero table (0x1005fd30, MASK_ZEROS).**
+  The mode/DPI dispatch read out of FUN_1000dca0 (mode 6/7 at dpi >= 4000
+  0x1005f420, below 0x1005eb10, else 0x1005fd30) looked plausible but the
+  DLL's own p119 record dump - a mode-6 run at 4000 dpi - matches the
+  89-zero table EXACTLY and neither mode-6 table comes close: with
+  MASK_ZEROS the noise ratio dll/port is 1.000000 with std 0.000000 on all
+  three channels, with 0x1005f420 the port is 10-16% low, with 0x1005eb10
+  6-10% low.  So `valid_mask()` is back to the one table; the mode-6
+  tables stay in the module only for reference.
+- **`dllmeasure.records()` reproduces the DLL's record array exactly**
+  (p119 wine dump, `p119_records_measure.bin`, 38,766 records = 12,922
+  blocks x 3 channels x 24 B: int32 flag @0, f32 level @4, f32 noise @8,
+  f32 weight @20; block-major over the 91 x 142 grid; the written blocks
+  are the even-even grid plus the single trailing corner block (141,90)).
+  Over the 3266 even-even blocks: flag agreement 3266/3266 in every
+  channel, level mean |d| 0.0006 (max 0.0020, float rounding), and with
+  MASK_ZEROS noise and weight agree to 1e-7.  Input must be the frame as
+  the DLL gets it - `src_rocC_x257.bin` is interleaved HxWx3 uint16.
+- **Context ranges are over the records written, not the flagged ones.**
+  lmax = max level (54937.164 = ctx+0x38), lmin = min level (819.4839 =
+  ctx+0x3c), nmax = max noise (24423.748 = ctx+0x40) over every block of
+  the pass; the flagged-only lmin would be 1264.68.  ctx+0x44 = (pmax +
+  lmax)/2 = 60236.08, ctx+0x48 = (pmin + lmin)/2 = 409.742, pmax 65535,
+  pmin 0.  The port reproduces all of them to float rounding.
+- **The stat matches too** (port records -> `stat()` against the DLL's
+  `p119_n2d_measure.bin`, 3 x 256 x 256 f32): correlation 0.99996-0.99997
+  per channel, mean |d| 0-1e-6.  The residual is one cell per channel (max
+  0.03-0.05, sums 111.77 vs 111.74): the DLL's trailing corner block
+  (141,90) which the port's `block_step=2` grid does not include.
+- The earlier stat mismatch against `dbg23_stat.bin` (785 nonzero cells of
+  the DLL's against 7445) is NOT a port bug: the DLL measures the frame it
+  is given inside the scan, and the saved TIFF is a later, tone-curved
+  image (port ctx nmax 7143 against the DLL's 24373), so the two inputs
+  differ.  Compare on a frame the DLL has also seen - p119 - and the port
+  matches.
 - Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
   real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
   block magnitudes 0.2-1.0, but diverges at magnitude 3.2 (0.059-0.118).  g0's
