@@ -1426,6 +1426,30 @@ record on the autofocus-drifted family, not an acceptance test.
   0.104 / 0.063; Nikon g4 is 0.443 / 0.175 / 0.164.  The window moves the
   numbers by <10 % - the gap is unchanged.
 
+  **The DLL's own input LUT, dumped at last (2027-01-01 20:07 AEDT,
+  `attachdbg23` on FUN_100183a0).**  `gem-re/vmserve/dbg23_inlut.bin`
+  (3 x 65536 f32, ctx+0x2940) and `dbg23_noise.bin` (3 x 256 f32, the noise
+  table at base+0x327860) from the GEM 4 / 14-bit scan of g4b_16b.  The table
+  is the noise(v) open question, now measured - per-channel and not flat: ch0
+  159..178..51, ch1 22..121..120, ch2 8..149..148 over the 256 entries.
+  - Shape: the DLL's inlut is the integral of 1/(256 * noise8(x)) over the
+    16-bit x axis - i.e. the generalised VST built from that noise table.
+    dll / (cumsum 1/noise / 256) is 1.4663 (p5 1.4634, p95 1.4741) on ch0,
+    1.3304 (1.039-1.463) ch1, 1.4821 (1.347-1.751) ch2: the per-channel
+    constant is a scale, and the shape agrees to 0.7 % on ch0 and 10-30 % on
+    ch1/ch2 (most of the spread at the low-x plateau where the noise entry is
+    clamped flat).
+  - Scale: the DLL's inlut is ~16x the port's clip-band VST LUT
+    (`_vst_lut`): at x = 1..4080 the ratio dll/port is a constant 15.937
+    = 255/16, then 13.8 at 16384, 11.5 at 32768, 9.1 at 65535 - the DLL's
+    curve keeps rising where ours bends.  dll[65535] = 2.627 / 4.202 / 5.013;
+    the DLL itself normalises by that max (ctx+0x58 = 49150/LUT[65535] =
+    18709 / 11696 / 9804, i.e. 0.75 of full scale).
+  - So the spectra side of that question is answered: the DLL's densities are
+    the noise-table integral, not the clip-band fit, and they sit ~16x higher
+    on the same 16-bit input - which is the right order to explain the
+    magnitude gap between our pre-coring |z| and the DLL's core dump.
+
 - Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
   real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
   block magnitudes 0.2-1.0, but diverges at magnitude 3.2 (0.059-0.118).  g0's
