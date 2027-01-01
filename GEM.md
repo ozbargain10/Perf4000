@@ -1233,7 +1233,7 @@ shortfall in the fine band at every level.
 The shipped port was run on the full anchored `g0` frame at levels 1-4 and
 compared with the same-session Nikon scans `h1` / `h2` / `h3` / `g4`
 (`reduce_rgb(g0, L)` at strengths 0.60 / 0.40 / 0.20 / 0.05).  The evidence
-pack is `~/AIWorkspace/nkfilm-gem-comparison/` (`comparison.md`: tests,
+pack is `~/AIWorkspace/PROJECTS/Coolscan/nkfilm-gem-comparison/` (`comparison.md`: tests,
 table, file list; `port_L1..L4.tif`; 1x and 4x side-by-side strips, a
 four-level contact sheet, high-pass grain sheets and aligned difference
 sheets).
