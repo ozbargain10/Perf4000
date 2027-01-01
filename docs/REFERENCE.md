@@ -84,8 +84,9 @@ has recorded nothing - no exposure, tone curve or merge brings it back.
 With `--live` - on `scan`, `auto`, `preview` and `measure` (the window always
 passes it) - the CLI hands nkscan's `live` callback a small RGB8 canvas that
 fills from left to right as the decoder unscrambles the frame or the strip:
-`perf4000/liveframe.py` averages each band down to about 900 px wide and writes it
-into a file under `/dev/shm`; the strip pane maps that file on its 500 ms tick and
+`perf4000/liveframe.py` averages each band down by one integer factor for both axes
+(7 at 4000 dpi: 5959x3946 -> 852x564, so the canvas keeps the frame's shape) and
+writes it into a file under `/dev/shm`; the strip pane maps that file on its 500 ms tick and
 paints the columns that have arrived. What is shown is the raw scan: the sensor's
 own numbers, before deband, dust removal, GEM, ROC or the negative conversion, so a
 negative looks orange and reversed.

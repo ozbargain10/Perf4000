@@ -3493,6 +3493,13 @@ def test_live_canvas_at_the_real_frame_geometry():
         arr, filled = liveframe.Reader(path=path).read(max_age=3600)
         assert filled == arr.shape[1], (filled, arr.shape)
         assert (arr > 0).all(), arr.min()
+        # the canvas keeps the frame's proportions: one averaging factor for
+        # both axes (ceil(5959/900)=7 for the columns, ceil(3946/700)=6 for the
+        # rows gave 852x658 = 1.295 against the frame's 1.510, a live picture
+        # squashed 14 % when the pane showed the real size)
+        rows_frac = arr.shape[0] / rows
+        cols_frac = arr.shape[1] / cols
+        assert abs(rows_frac - cols_frac) < 1e-3, (arr.shape, rows, cols)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

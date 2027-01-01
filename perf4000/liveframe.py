@@ -158,10 +158,17 @@ class Sink:
         self._publish()
 
     def _begin(self, rows, cols):
-        """Size the canvas for a pass of (rows, cols) and open the file."""
+        """Size the canvas for a pass of (rows, cols) and open the file.
+
+        One factor for both axes: columns and rows are averaged down by the
+        SAME integer k, so the canvas keeps the frame's proportions.  Using
+        ceil(cols/w) for the columns and ceil(rows/h) for the rows gave two
+        different factors (7 and 6 at 4000 dpi) and a live picture squashed
+        about 14 % against the frame it was previewing.
+        """
         self._shape = (rows, cols)
-        self._kx = _per_pixel(cols, self.max_width)
-        self._ky = _per_pixel(rows, self.max_height)
+        k = max(_per_pixel(cols, self.max_width), _per_pixel(rows, self.max_height))
+        self._kx = self._ky = k
         self._disp_w = -(-cols // self._kx)
         self._disp_h = -(-rows // self._ky)
         self._open()

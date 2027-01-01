@@ -709,12 +709,13 @@ class PreviewArea(Gtk.DrawingArea):
             return 1.0
         pw, ph = self.pixbuf.get_width(), self.pixbuf.get_height()
         w, h = 760.0, 190.0
-        sw = getattr(self, "sw", None)
-        if sw is not None:
-            aw, ah = sw.get_allocated_width(), sw.get_allocated_height()
-            if aw > 60 and ah > 60:
-                # leave room for the scrollbars' border so no bar shows at 1.0x
-                w, h = aw - 4.0, ah - 4.0
+        # the VIEWPORT, not the scrolled window: with scrollbars showing, the
+        # window's allocation includes the bars, and fitting to it drew the
+        # picture 10-15 px taller than the pane, cut off at the bottom
+        _vx, _vy, vw, vh = self._viewport()
+        if vw > 60 and vh > 60:
+            # leave room for the scrollbars' border so no bar shows at 1.0x
+            w, h = vw - 4.0, vh - 4.0
         return min(w / pw, h / ph)
 
     def _viewport(self):
@@ -844,9 +845,13 @@ class PreviewArea(Gtk.DrawingArea):
 
         Unlike set_preview the view is left alone: the canvas is the same size
         every tick, so the zoom and pan the user set stay put while it fills.
+        The widget's size request still follows the picture: the first live
+        tick (or one after a differently sized previous-frame view) would
+        otherwise keep the old request while the fit is computed from the pane.
         """
         self.src = img
         self.pixbuf = _pil_to_pixbuf(self._display(img))
+        self._resize()
         self.boxes = []
         self.busy_text = None
         self.caption = caption

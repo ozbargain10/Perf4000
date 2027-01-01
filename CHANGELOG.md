@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.28 - 2027-01-01 15:01 AEDT
+- Live preview no longer squashes the picture: the canvas used ceil(cols/900) for columns and ceil(rows/700) for rows (7 and 6 at 4000 dpi), so 5959x3946 became 852x658 (aspect 1.295) instead of 852x564 (1.511). One integer factor now serves both axes.
+- set_live() now sets the widget's size request to the new picture (was stale after a previous-frame view or the first tick), and the 1.0x fit uses the viewport page size rather than the scrolled window allocation, so a rotated or live picture is no longer drawn ~10 px taller than the pane and cut at the bottom.
+
 ## 0.4.27 - 2027-01-01 14:20 AEDT
 - Mouse motion over an empty preview pane no longer raises AttributeError in _box_at (pixbuf is None before the first preview).
 
