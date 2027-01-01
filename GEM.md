@@ -1458,6 +1458,27 @@ record on the autofocus-drifted family, not an acceptance test.
   `dllmeasure.stat` on the same frame has correlation ~0 with the dumped
   `dbg23_stat.bin` (port 7445 nonzero cells vs DLL 785) - `records`/`stat`
   diverges from the DLL and is the next thing to chase.
+  **Corrected 23:15-23:35 AEDT: `records`/`stat` do NOT diverge** - see the
+  p119 block below.  The mismatch was an input mismatch: the DLL measured the
+  frame inside the scan, while `g4b_16b.tif` is the tone-curved file.
+
+  **The noise-table VST, ported and measured end to end (23:35 AEDT).**
+  `dllmeasure.frame_inlut(raw, f92)` with f92 = (1.05818, 1.05818, 1.18400)
+  (f9 = n_int*(1/499)*sqrt(0.4*ctx[0x2c]), n_int 225/225/238, ctx 0x2c 13.0118
+  from `gem-re/up/nt_gate_f9.py`) reproduces the DLL's p119 inlut
+  (`p119_invst_rebuilt.bin`) to max|diff| 5.3e-4 / 1.4e-4 / 9.0e-4 (rel 1.4e-3,
+  pure f32 drift) - the chain is exact and has no free parameter once n_int is
+  known (n_int itself, FUN_10018010, is still unported).  Running `gem.reduce_rgb`
+  at level 4 on raw_16b.tif with `VST_NOISE_TABLE=True` and that f92 gives band
+  ratios 0.697/0.412/0.197 (crop 600,600), 0.824/0.502/0.281 (1400,1600),
+  0.787/0.534/0.279 (2200,2400) - far ABOVE Nikon's 0.163/0.073/0.045,
+  0.272/0.088/0.057, 0.196/0.087/0.054, where the clip-band LUT sat far below
+  (0.018/0.005/0.003, ...).  So the two LUTs bracket the answer and neither is
+  the DLL's own for THIS frame: frame_inlut(raw_16b) builds its noise table from
+  the saved TIFF (nmax 7143) while the DLL's stat for that scan read nmax 24373
+  and pmin 5950 - the frame the DLL measured is not the file.  The remaining
+  unknown is that frame (the pre-curve data), not the model: dump it at
+  FUN_10017140 entry in the VM and compare against raw_16b.
 
 **The DLL's own input LUT, dumped at last (2027-01-01 20:07 AEDT,
   `attachdbg23` on FUN_100183a0).**  `gem-re/vmserve/dbg23_inlut.bin`
