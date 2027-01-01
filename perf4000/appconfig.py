@@ -26,6 +26,7 @@ def _default_root() -> str:
 
 DEFAULTS = {
     "scan_root": _default_root(),
+    "debug": True,          # the Debug tick box: verbose trace, on until turned off
 }
 
 
@@ -51,6 +52,8 @@ def load(path=None) -> dict:
     ls = raw.get("last_session")
     if isinstance(ls, dict) and ls:
         data["last_session"] = ls
+    if isinstance(raw.get("debug"), bool):
+        data["debug"] = raw["debug"]
     return data
 
 
@@ -63,6 +66,8 @@ def save(data: dict, path=None) -> Path:
         clean["scan_root"] = data["scan_root"]
     if isinstance(data, dict) and isinstance(data.get("last_session"), dict):
         clean["last_session"] = data["last_session"]
+    if isinstance(data, dict) and isinstance(data.get("debug"), bool):
+        clean["debug"] = data["debug"]
     text = json.dumps(clean, indent=2, ensure_ascii=False) + "\n"
     fd, tmp = tempfile.mkstemp(prefix=".config-", suffix=".json", dir=str(p.parent))
     try:

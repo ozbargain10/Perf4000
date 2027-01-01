@@ -222,6 +222,33 @@ has closed. It rotates at 512 KB keeping one `.1` backup, and log files older
 than 7 days are deleted at startup and once a day. The Log frame's tooltip
 shows the path.
 
+### Debug mode
+
+The **Debug** tick box next to Lab Mode in the top bar is **on by default**. While
+it is on the window writes a JSON line per event to
+`~/.local/state/perf4000/debug.jsonl` (`XDG_STATE_HOME`): every pointer press
+(widget name, label, position, button), every Log line, a state snapshot on
+demand, and every backend command with its ok/error. Records older than **48
+hours** are dropped - on start and at most every ten minutes while writing.
+Turn it off to stop the trace; the choice is remembered.
+
+The window can also be driven from a shell while debug is on (it polls the
+command folder four times a second):
+
+```
+perf4000 debug tail --lines 60          # the trace as JSON lines
+perf4000 debug send '{"cmd":"status"}'  # a state snapshot into the trace
+perf4000 debug send '{"cmd":"click","name":"btn_preview"}'
+perf4000 debug send '{"cmd":"set","name":"dpi_combo","value":"2000"}'
+perf4000 debug send '{"cmd":"set_offset","frame":1,"value":0.5}'
+perf4000 debug send '{"cmd":"preview"}' # or measure, scan, auto
+perf4000 debug clear                    # wipe the file
+```
+
+`click` takes a widget attribute name (`btn_preview`, `offset_spins[1]`) or a
+button's label (`"widget":"Preview strip"`); every command is answered with a
+`cmd` record saying ok or the error.
+
 ### A scanner media error (nonstandard film)
 
 `nkscan.MediaError` (SA-21/SA-30, a nonstandard film or a mis-seated strip) is
@@ -307,6 +334,7 @@ can override per frame.
 | `recover` | eject the film, take it back in and stage it - clears a media error (nonstandard film) without restarting |
 | `calibrate` | re-measure the shading correction, as Nikon Scan's Calibrate button does; needs an empty unit (no film, no holder) and takes up to ~2 minutes. Run it if scans show bands after the unit has been on a long time |
 | `gui [plan.json]` | the GTK 3 app, optionally opening a plan |
+| `debug tail\|send\|clear\|path` | the GUI debug trace: read it back, or send the running window a command (see "Debug mode") |
 
 ## Reference
 

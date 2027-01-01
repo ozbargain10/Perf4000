@@ -238,6 +238,8 @@ perf4000/  (with a tiny nkfilm/ shim that aliases it)
   safety.py     stop file (/tmp/perf4000-stop), service reminders
   progress.py   live progress for the GUI and `perf4000 progress`
   logfile.py    the rotating log file (~/.local/state/perf4000/perf4000.log)
+  debuglog.py   the debug trace (~/.local/state/perf4000/debug.jsonl, 48 h)
+                and the command folder the window polls debug_cmd/
   fake.py       a simulated scanner for tests (PERF4000_FAKE=1)
 tests/test_core.py   the suite (see Tests)
 vuescan_frame_align.py   VueScan offset helper (no scanner access)

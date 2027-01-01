@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.30 - 2027-01-01 16:50 AEDT
+
+- added: **Debug mode**, a tick box next to Lab Mode in the top bar (on by
+  default).  While it is on the window writes one JSON line per event to
+  `~/.local/state/perf4000/debug.jsonl`: every pointer press (widget name,
+  label, position, button), every Log line, a state snapshot on demand, and
+  every backend command with ok/error.  Records older than 48 hours are
+  dropped (on start, and at most every ten minutes while writing).
+- added: **driving the window from a backend**: `perf4000 debug send
+  '{"cmd":"click","name":"btn_preview"}'` (also `status`, `set`,
+  `set_offset`, `preview`, `measure`, `scan`, `auto`), `perf4000 debug tail`
+  and `perf4000 debug clear`.  The window polls the command folder four times
+  a second while debug is on.
+- fixed: **a dragged frame box did nothing** after a preview or a plan load.
+  `_show_plan_dir` drew the boxes itself and never called `_refresh_boxes`,
+  so the pane never got its mm-per-column scale and every drag was silently
+  dropped (`preview.mm_per_col` None); offsets, the plan and the next
+  measure/scan all stayed at +0.00 mm.  It now calls `_refresh_boxes()`.
+- fixed: **live canvas blanked between bands while measuring**: the reader's
+  age guard was 2 s and a 1000 dpi measure feeds a band only every few
+  seconds, so the pane fell back to the "measuring ..." text.  15 s now; the
+  window only polls while a run is actually in progress.
+
 ## 0.4.29 - 2027-01-01 16:28 AEDT
 
 - fixed: **Per-frame control and Log frames would not open** (collapsed by

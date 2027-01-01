@@ -2859,6 +2859,152 @@ def test_saved_frame_count_handles_spaces_in_the_roll_name():
     assert gui.saved_frame_count("frames saved: 0\n") == 0
 
 
+def test_gui_dragging_a_box_after_a_preview_sets_the_offset():
+    """A loaded plan hands the strip pane its mm-per-column scale, so a dragged
+    box writes offset_mm (source "drag") into plan.json.
+
+    0.4.29 loaded the plan with set_preview(thumb_cols) and never called
+    _refresh_boxes, so preview.mm_per_col stayed None and every drag was
+    silently dropped: the spins, the plan and the next measure/scan all saw
+    +0.00 mm.
+    """
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from perf4000 import gui
+    old_xdg = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="nkfilm-xdg-")
+    d = Path(tempfile.mkdtemp(prefix="nkfilm-plan-"))
+    try:
+        plan = {"fingerprint": "abc", "strip": [0, 5959], "thumb_size": [372, 246],
+                "film": "negative", "frames": [
+                    {"index": 1, "thumb_cols": [10, 380], "thumb_rows": [0, 246],
+                     "offset_mm": 0.0, "offset_source": None}]}
+        (d / "plan.json").write_text(json.dumps(plan))
+        win = gui.NKFilmWindow()
+        win._show_plan_dir(d)
+        # the pane has been handed the scale and the callback
+        assert win.preview.mm_per_col and win.preview.mm_per_col > 0
+        assert win.preview.on_moved is not None
+        # drag the box 100 px right and release
+        win.preview._drag = (0, 200, list(win.preview.boxes[0]["cols"]))
+
+        class Ev:
+            x = 300
+            x_root = 300
+            y_root = 100
+        expect = min(10.0, round((100.0 / win.preview._scale()) * win.preview.mm_per_col, 2))
+        win.preview._on_release(None, Ev())
+        after = json.loads((d / "plan.json").read_text())
+        assert after["frames"][0]["offset_source"] == "drag"
+        assert after["frames"][0]["offset_mm"] == expect, (after, expect)
+        assert after["frames"][0]["offset_mm"] > 0.5, after
+        # the spin shows the value the plan now holds
+        assert win.offset_spins[1].get_value() == after["frames"][0]["offset_mm"]
+        win.destroy()
+    finally:
+        if old_xdg is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = old_xdg
+        shutil.rmtree(d, ignore_errors=True)
+
+def test_debuglog_records_prune_and_commands():
+    """The debug trace: JSON lines, a 48-hour prune, and the command queue."""
+    import tempfile as _tf
+    from perf4000 import debuglog
+    d = Path(_tf.mkdtemp(prefix="nkfilm-dbg-"))
+    try:
+        log = d / "debug.jsonl"
+        import time as _time
+        now = _time.time()
+        # a 49-hour-old record goes on the next prune, a fresh one stays
+        log.write_text('{"t": %f, "kind": "click", "name": "old"}\n'
+                       '{"t": %f, "kind": "click", "name": "fresh"}\n'
+                       % (now - 49 * 3600, now - 60))
+        dropped = debuglog.prune(path=log, now=now)
+        assert dropped == 1, dropped
+        left = debuglog.read(path=log)
+        assert len(left) == 1 and left[0]["name"] == "fresh"
+        debuglog.write("click", path=log, name="btn_preview", x=10.5, y=20.0)
+        debuglog.write("log", path=log, text="hello")
+        recs = debuglog.read(path=log, since=now - 3600)[-2:]
+        assert [r["kind"] for r in recs] == ["click", "log"]
+        assert recs[0]["name"] == "btn_preview" and recs[0]["x"] == 10.5
+        assert recs[1]["text"] == "hello"
+        assert recs[0]["at"].startswith("20") and "." in recs[0]["at"]
+        # a command queue: send two, take them oldest first, folder empties
+        cmddir = d / "cmd"
+        debuglog.send({"cmd": "status"}, path=cmddir)
+        debuglog.send({"cmd": "click", "name": "btn_scan"}, path=cmddir)
+        got = debuglog.take_commands(path=cmddir)
+        assert [c["cmd"] for c in got] == ["status", "click"]
+        assert got[1]["name"] == "btn_scan"
+        assert debuglog.take_commands(path=cmddir) == []
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_gui_debug_mode_defaults_on_logs_clicks_and_runs_commands():
+    """The Debug tick box: on by default, logs every click to debug.jsonl,
+    and a backend command finds a widget and activates it."""
+    if not os.environ.get("DISPLAY"):
+        print("   (skipped: no display and no Xvfb)")
+        return
+    from perf4000 import gui, debuglog, appconfig
+    old_xdg = os.environ.get("XDG_CONFIG_HOME")
+    old_state = os.environ.get("XDG_STATE_HOME")
+    d = tempfile.mkdtemp(prefix="nkfilm-dbgui-")
+    os.environ["XDG_CONFIG_HOME"] = os.path.join(d, "config")
+    os.environ["XDG_STATE_HOME"] = os.path.join(d, "state")
+    try:
+        assert appconfig.load().get("debug") is True
+        win = gui.NKFilmWindow()
+        assert win.debug_check.get_active() is True
+        assert win.debug_active is True
+        log = debuglog.log_path()
+        # a click anywhere hooked lands in the trace, with the widget's name
+        class Ev:
+            x = 12.0
+            y = 34.0
+            x_root = 12.0
+            y_root = 34.0
+            button = 1
+        win._on_debug_click(win.btn_preview, Ev())
+        recs = debuglog.read(path=log)
+        clicks = [r for r in recs if r.get("kind") == "click"]
+        assert clicks and clicks[-1]["name"] == "btn_preview", recs[-3:]
+        assert clicks[-1]["x"] == 12.0 and clicks[-1]["button"] == 1
+        assert "label" in clicks[-1] and "Preview" in clicks[-1]["label"]
+        # a backend command: set a combo, and a snapshot goes to the trace
+        assert win._run_debug_command({"cmd": "set", "name": "dpi_combo", "value": "2000"})
+        assert win.dpi_combo.get_active_text() == "2000"
+        assert win._run_debug_command({"cmd": "status"})
+        states = [r for r in debuglog.read(path=log) if r.get("kind") == "state"]
+        assert states and states[-1]["dpi"] == "2000"
+        # an unknown widget fails cleanly and is recorded as ok=false
+        assert win._run_debug_command({"cmd": "click", "name": "nope"}) is False
+        cmds = [r for r in debuglog.read(path=log) if r.get("kind") == "cmd"]
+        assert cmds[-1]["ok"] is False and "nope" in cmds[-1]["error"]
+        # turning debug off stops the records; the choice is saved
+        win.debug_check.set_active(False)
+        assert win.debug_active is False
+        assert appconfig.load().get("debug") is False
+        n = len(debuglog.read(path=log))
+        win.log("a line with debug off")
+        assert len(debuglog.read(path=log)) == n
+        win.destroy()
+    finally:
+        if old_xdg is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = old_xdg
+        if old_state is None:
+            os.environ.pop("XDG_STATE_HOME", None)
+        else:
+            os.environ["XDG_STATE_HOME"] = old_state
+        shutil.rmtree(d, ignore_errors=True)
+
 def test_gui_sidebar_scales_and_panels_collapse():
     """The settings column grows with the window; Frame offset and Log fold away.
 

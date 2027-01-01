@@ -224,13 +224,19 @@ class Reader:
     def __init__(self, path=None):
         self.path = Path(path) if path else DEFAULT_PATH
 
-    def read(self, max_age=2.0):
+    def read(self, max_age=15.0):
         """(canvas, columns filled) or None.
 
         The canvas is the whole display area as a copy, zeros where the scan
         has not reached yet, so a pane can show it at a fixed geometry while it
         fills.  A canvas nobody has fed for `max_age` seconds is stale: the
         pass that wrote it is over, whatever the file still holds.
+
+        The window only polls this while the progress record says a scan,
+        preview or measure is running, so the age limit is a guard against a
+        dead writer, not a flicker timer: the writer feeds a band every few
+        seconds at 1000 dpi, and a 2 s limit blanked the pane back to its
+        "measuring ..." text between bands.
         """
         try:
             f = open(self.path, "rb")

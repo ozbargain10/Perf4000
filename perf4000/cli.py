@@ -1619,6 +1619,43 @@ def cmd_gui(args):
     return gui.main(["perf4000-gui"] + ([args.plan] if getattr(args, "plan", None) else []))
 
 
+def cmd_debug(args):
+    """Read the GUI's debug trace, or send the running window a command."""
+    from . import debuglog
+    what = args.what
+    if what == "path":
+        print(debuglog.log_path())
+        print(debuglog.cmd_dir())
+        return 0
+    if what == "clear":
+        p = debuglog.log_path()
+        try:
+            p.unlink()
+        except OSError:
+            pass
+        print(f"cleared {p}")
+        return 0
+    if what == "tail":
+        since = time.time() - args.hours * 3600 if args.hours else None
+        recs = debuglog.tail(args.lines, since=since)
+        for r in recs:
+            print(json.dumps(r, ensure_ascii=False))
+        return 0
+    if what == "send":
+        try:
+            cmd = json.loads(args.command)
+        except ValueError as exc:
+            print(f"debug send: the command is not JSON: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(cmd, dict):
+            print("debug send: the command must be a JSON object", file=sys.stderr)
+            return 2
+        path = debuglog.send(cmd)
+        print(f"queued {path.name}: {json.dumps(cmd)}")
+        return 0
+    return 2
+
+
 # ------------------------------------------------------------------ parser
 
 def build_parser():
@@ -1933,6 +1970,15 @@ def build_parser():
     p = sub.add_parser("gui", help="GTK desktop application")
     p.add_argument("plan", nargs="?", default=None, help="a plan.json to open at start")
     p.set_defaults(func=cmd_gui)
+
+    p = sub.add_parser("debug", help="the GUI debug trace: tail it, or send the window a command")
+    p.add_argument("what", choices=("tail", "send", "clear", "path"))
+    p.add_argument("command", nargs="?", default=None,
+                   help='JSON for send, e.g. \'{"cmd":"click","name":"btn_preview"}\'')
+    p.add_argument("--lines", type=int, default=40)
+    p.add_argument("--hours", type=float, default=None,
+                   help="only records from the last N hours (default: the whole 48 h file)")
+    p.set_defaults(func=cmd_debug)
 
     return ap
 

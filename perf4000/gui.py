@@ -28,7 +28,7 @@ try:  # Gtk 4 typelib is not installed on M90q; the app targets 3.0
 except (ValueError, ImportError) as exc:  # pragma: no cover
     raise SystemExit(f"GTK 3 is required: {exc}")
 
-from . import api, cli, env, exposure, liveframe, measure, outputs, presets
+from . import api, cli, debuglog, env, exposure, liveframe, measure, outputs, presets
 
 APP_ID = "au.homelab.perf4000"
 
@@ -1158,6 +1158,8 @@ class NKFilmWindow(Gtk.Window):
         self._scanner_probe_running = False
         self.live_reader = liveframe.Reader()
         self.lab_win = None              # the Lab Mode window, once opened
+        self.debug_active = True        # Debug tick box: verbose trace
+        self._debug_cmd_source = None   # GLib id of the command poll
         self._live_arr = None           # the last live canvas shown
         self._live_caption = ""
         self._build()
@@ -1170,6 +1172,16 @@ class NKFilmWindow(Gtk.Window):
         logfile.prune()
         self._prune_source = GLib.timeout_add_seconds(24 * 60 * 60, self._tick_prune_log)
         self.log(f"log file: {logfile.LOG_PATH}")
+        # debug mode: the tick box's current state, and its wiring
+        self.debug_active = bool(self.debug_check.get_active())
+        if self.debug_active:
+            try:
+                debuglog.prune()
+            except Exception:  # noqa: BLE001
+                pass
+            self._install_click_logger(self)
+            self._start_debug_commands()
+            self._debug_action("action", name="debug_on")
 
     def _tick_prune_log(self):
         from . import logfile
@@ -1278,6 +1290,19 @@ class NKFilmWindow(Gtk.Window):
         lab_menu.append(self.lab_show_item)
         lab_item.set_submenu(lab_menu)
         menubar.append(lab_item)
+        # Debug tick box: verbose trace of every click, and backend commands
+        self.debug_check = Gtk.CheckMenuItem(label="Debug")
+        self.debug_check.set_tooltip_text(
+            "Debug mode: log every click and action to "
+            f"{debuglog.log_path()} (kept 48 hours), and accept commands "
+            "from 'perf4000 debug send'")
+        try:
+            from . import appconfig
+            self.debug_check.set_active(bool(appconfig.load().get("debug", True)))
+        except Exception:  # noqa: BLE001
+            self.debug_check.set_active(True)
+        self.debug_check.connect("toggled", self._on_debug_toggled)
+        menubar.append(self.debug_check)
         outer.pack_start(menubar, False, False, 0)
 
         # toolbar
@@ -2492,6 +2517,252 @@ values leave the control as it is."""
         # the pane is memory only: every line also goes to the log file
         from . import logfile
         logfile.write(text)
+        self._debug_action("log", text=text.rstrip("\n"))
+
+    # ------------------------------------------------------------- debug mode
+    def _debug_action(self, kind, **fields):
+        """One debug record, when the Debug tick box is on."""
+        if not getattr(self, "debug_active", False):
+            return
+        try:
+            debuglog.write(kind, **fields)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _on_debug_toggled(self, check):
+        self.debug_active = bool(check.get_active())
+        try:
+            from . import appconfig
+            data = appconfig.load()
+            data["debug"] = self.debug_active
+            appconfig.save(data)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"debug setting not saved: {exc}")
+        if self.debug_active:
+            try:
+                debuglog.prune()
+            except Exception:  # noqa: BLE001
+                pass
+            self._install_click_logger(self)
+            self._start_debug_commands()
+            self.log(f"debug mode on: {debuglog.log_path()} (48 h), commands in "
+                     f"{debuglog.cmd_dir()}")
+            self._debug_action("action", name="debug_on")
+        else:
+            self.log("debug mode off")
+            if getattr(self, "_debug_cmd_source", None):
+                GLib.source_remove(self._debug_cmd_source)
+                self._debug_cmd_source = None
+
+    def _debug_name_of(self, widget):
+        """The attribute the window keeps this widget in, if any (e.g. btn_scan)."""
+        try:
+            for k, v in vars(self).items():
+                if v is widget:
+                    return k
+            for k, v in vars(self).items():
+                if isinstance(v, dict):
+                    for kk, vv in v.items():
+                        if vv is widget:
+                            return f"{k}[{kk}]"
+                if isinstance(v, (list, tuple)):
+                    for i, vv in enumerate(v):
+                        if vv is widget:
+                            return f"{k}[{i}]"
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def _on_debug_click(self, widget, ev):
+        """Every pointer press anywhere in the window lands here (Debug on)."""
+        if not self.debug_active:
+            return False
+        fields = {
+            "widget": type(widget).__name__ if widget is not None else None,
+            "name": self._debug_name_of(widget) if widget is not None else None,
+            "x": round(float(ev.x), 1) if hasattr(ev, "x") else None,
+            "y": round(float(ev.y), 1) if hasattr(ev, "y") else None,
+            "x_root": round(float(ev.x_root), 1) if hasattr(ev, "x_root") else None,
+            "y_root": round(float(ev.y_root), 1) if hasattr(ev, "y_root") else None,
+            "button": int(ev.button) if hasattr(ev, "button") else None,
+        }
+        try:
+            if hasattr(widget, "get_label") and widget.get_label() is not None:
+                fields["label"] = str(widget.get_label())
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            tip = widget.get_tooltip_text() if widget is not None else None
+            if tip:
+                fields["tip"] = tip[:80]
+        except Exception:  # noqa: BLE001
+            pass
+        self._debug_action("click", **fields)
+        return False      # never swallow the click
+
+    def _install_click_logger(self, root):
+        """Hook button-press-event on every widget under `root`, once each."""
+        try:
+            stack = [root]
+            while stack:
+                w = stack.pop()
+                if isinstance(w, Gtk.Container):
+                    stack.extend(w.get_children())
+                if getattr(w, "_dbg_click_hooked", False):
+                    continue
+                if w is root:
+                    continue
+                w._dbg_click_hooked = True
+                try:
+                    w.connect_after("button-press-event", self._on_debug_click)
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+
+    # ------- driving the window from a backend (perf4000 debug send ...)
+    def _start_debug_commands(self):
+        if self._debug_cmd_source:
+            return
+        self._debug_cmd_source = GLib.timeout_add(250, self._poll_debug_commands)
+
+    def _poll_debug_commands(self):
+        if not self.debug_active:
+            self._debug_cmd_source = None
+            return False
+        try:
+            for cmd in debuglog.take_commands():
+                self._run_debug_command(cmd)
+        except Exception as exc:  # noqa: BLE001
+            self._debug_action("cmd", ok=False, error=str(exc))
+        return True
+
+    def _debug_find_widget(self, cmd):
+        """A widget by attribute name (btn_scan, offset_spins[1]) or by label."""
+        name = cmd.get("name")
+        if name:
+            m = re.match(r"^(\w+)\[(.+)\]$", str(name))
+            if m:
+                cont = getattr(self, m.group(1), None)
+                if isinstance(cont, dict):
+                    return cont.get(m.group(2))
+                if isinstance(cont, (list, tuple)):
+                    try:
+                        return cont[int(m.group(2))]
+                    except (ValueError, IndexError):
+                        return None
+            w = getattr(self, str(name), None)
+            if isinstance(w, Gtk.Widget):
+                return w
+        label = cmd.get("widget")
+        if label:
+            stack = [self]
+            while stack:
+                w = stack.pop(0)
+                if isinstance(w, Gtk.Container):
+                    stack.extend(w.get_children())
+                try:
+                    if isinstance(w, (Gtk.Button, Gtk.CheckButton)) and \
+                            (w.get_label() or "").strip() == str(label).strip():
+                        return w
+                except Exception:  # noqa: BLE001
+                    pass
+        return None
+
+    def _debug_snapshot(self):
+        """What the window is showing right now, as one record."""
+        plan = getattr(self, "plan", None) or {}
+        frames = []
+        for e in plan.get("frames", []):
+            frames.append({"index": e.get("index"), "offset_mm": e.get("offset_mm"),
+                           "offset_source": e.get("offset_source"),
+                           "exposure": e.get("exposure_override"),
+                           "blank": e.get("blank")})
+        snap = {
+            "status": getattr(self, "_status_text", None),
+            "busy": bool(getattr(self, "busy", False)),
+            "plan": str(self.plan_path) if getattr(self, "plan_path", None) else None,
+            "fingerprint": plan.get("fingerprint"),
+            "frames": frames,
+            "target": self.target_combo.get_active_text(),
+            "dpi": self.dpi_combo.get_active_text(),
+            "samples": int(self.samples_spin.get_value()),
+            "frames_text": self.frames_entry.get_text(),
+            "exposure": round(float(self.exposure_spin.get_value()), 3),
+            "roc": self.roc_combo.get_active_id(),
+            "gem": self.gem_combo.get_active_id(),
+        }
+        try:
+            snap["roll"] = self.roll_entry.get_text()
+        except Exception:  # noqa: BLE001
+            pass
+        self._debug_action("state", **snap)
+        return snap
+
+    def _run_debug_command(self, cmd):
+        """One backend command: run it, log ok/error, never raise."""
+        name = str(cmd.get("cmd") or "")
+        try:
+            if name == "status":
+                self._debug_snapshot()
+                self._debug_action("cmd", ok=True, cmd=name)
+                return True
+            if name == "preview":
+                self.on_preview()
+            elif name == "measure":
+                self.on_measure()
+            elif name == "scan":
+                self.on_scan()
+            elif name == "auto":
+                self.on_full_auto()
+            elif name == "click":
+                w = self._debug_find_widget(cmd)
+                if w is None:
+                    raise LookupError(f"no widget {cmd.get('name') or cmd.get('widget')}")
+                if isinstance(w, (Gtk.Button, Gtk.CheckButton)):
+                    if isinstance(w, Gtk.CheckButton):
+                        w.set_active(not w.get_active())
+                    else:
+                        w.clicked()
+                else:
+                    w.emit("button-press-event", None)
+            elif name == "set":
+                w = self._debug_find_widget(cmd)
+                if w is None:
+                    raise LookupError(f"no widget {cmd.get('name')}")
+                value = cmd.get("value")
+                if isinstance(w, Gtk.ComboBoxText):
+                    model = w.get_model()
+                    hit = None
+                    for i, row in enumerate(model):
+                        if str(row[0]) == str(value):
+                            hit = i
+                            break
+                    if hit is None:
+                        raise LookupError(f"{cmd.get('name')} has no entry {value!r}")
+                    w.set_active(hit)
+                elif isinstance(w, Gtk.SpinButton):
+                    w.set_value(float(value))
+                elif isinstance(w, Gtk.Entry):
+                    w.set_text(str(value))
+                elif isinstance(w, Gtk.CheckButton):
+                    w.set_active(bool(value))
+                else:
+                    raise TypeError(f"{cmd.get('name')} cannot be set")
+            elif name == "set_offset":
+                idx = cmd.get("frame")
+                spin = self.offset_spins.get(idx)
+                if spin is None:
+                    raise LookupError(f"no frame {idx} in the offset panel")
+                spin.set_value(float(cmd.get("value", 0.0)))
+            else:
+                raise ValueError(f"unknown command {name!r}")
+            self._debug_action("cmd", ok=True, cmd=name, **{k: v for k, v in cmd.items() if k != "cmd"})
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self._debug_action("cmd", ok=False, cmd=name, error=str(exc))
+            self.log(f"debug command {name!r} failed: {exc}")
+            return False
 
     def on_stop_after_frame(self, *_):
         """Let the frame being scanned finish, then stop (same as a SIGTERM)."""
@@ -2673,13 +2944,11 @@ values leave the control as it is."""
                 img = _load_thumbnail(thumb)
             except Exception as exc:  # noqa: BLE001
                 self.log(f"thumbnail: {exc}")
-        boxes = []
-        for e in self.plan["frames"]:
-            if "thumb_cols" in e:
-                boxes.append({"cols": e["thumb_cols"], "rows": e["thumb_rows"],
-                              "blank": e.get("blank", False),
-                              "clip": exposure.clip_level(e.get("clip_fraction"))})
-        self.preview.set_preview(img, boxes)
+        self.preview.set_preview(img, [])
+        # draw the boxes where the capture will actually land, and give the
+        # drag gesture its millimetres-per-column scale (both live in
+        # _refresh_boxes; without it a drag silently did nothing)
+        self._refresh_boxes()
 
     def on_preview(self, *_):
         # Write the preview (its plan and thumbnail) into the directory of the
@@ -2994,6 +3263,8 @@ values leave the control as it is."""
         self._update_frames_summary()
         # the reset button follows what the plan has
         self._update_sensitivity()
+        if getattr(self, "debug_active", False):
+            self._install_click_logger(self)
 
     def _frames_editable(self):
         """Per-frame widgets are editable only while the scanner is idle and
