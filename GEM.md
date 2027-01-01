@@ -389,13 +389,9 @@ the missing term.
 
 ## 7. The input transform (`FUN_100167c0`, ctx+0x2940)
 
-(correction 2026-12-29 14:17 AEDT: the trapezoid builder is FUN_100183a0, not
-FUN_100184c0 - 184c0 fills the 289-float/ch table at ctx+0x9c. See
-roc-re/ROC.md 14:15-14:35.)
-
 Every 16-bit sample is replaced by `LUT[channel][value]` before the block is
 gathered for the FFT. The LUT is a 65536-entry float table per channel and it
-is a variance-stabilising transform: `FUN_100183a0` fills it as a trapezoid
+is a variance-stabilising transform: `FUN_100184c0` fills it as a trapezoid
 sum of the reciprocal square of the per-level noise,
 
 ```
@@ -412,7 +408,7 @@ s = round(T[ch][k]) * (1/499) * sqrt(0.4 * ctx+0x2c)
 ```
 
 (0.4 at 0x10069260, 1/499 at 0x10059c84, and the square root left on the x87
-stack at `FUN_100183a0`'s entry). 0.4 and 1/499 are the same two constants as
+stack at `FUN_100184c0`'s entry). 0.4 and 1/499 are the same two constants as
 in the histogram bin formula in section 4, so `noise(v) * s` is the grain
 magnitude in the histogram's units and `f(v) = 1 / magnitude^2`.
 
@@ -1266,8 +1262,14 @@ record on the autofocus-drifted family, not an acceptance test.
 
 ### Not done
 
-- The ROC-side modes (`SetROCAdjustment` stores to 0x1032ae44 and nothing in
-  the DLL reads it - ROC is not implemented here).
+- **ROC (DRAGNKL1.dll post-processing) is done** - see
+  [ROC-RE](https://github.com/ozbargain10/ROC-RE).  The reference image the level
+  stage builds from is produced inside the DLL itself (DRAGCore opcode 6, then the
+  `FUN_10016e20` unmix), so it is portable; the chain is ported in Perf4000
+  (`perf4000/roc.py` + `perf4000/roc_models.py`).
+- The ROC-side modes: `SetROCAdjustment` stores to 0x1032ae44, which the
+  opcode 0x0b unmix reads (section 10a).  The rest of Digital ROC is in
+  [ROC-RE](https://github.com/ozbargain10/ROC-RE) and Perf4000.
 - The `FUN_1001d090` packed-FFT permutation is documented (section 3) but the
   port uses a standard real FFT on the 16x16 block; the two agree in results
   but the layouts differ.
@@ -1278,17 +1280,6 @@ record on the autofocus-drifted family, not an acceptance test.
   500-bin histogram quantile (section 6), so its weight would lift the low
   band by up to 1.75x where the DLL's is a sub-17 % correction; the weight is
   left at 0 until that table is ported.
-  **Decided 2026-12-29 16:20 AEDT: LEFT at WEIGHT_RATIO = 0.0 (no value is
-  justified).**  Reasons, from the measurements already in this file: (a) the
-  DLL's own weight, with its own ctx+0x9c noise table (3x17x17, span
-  0.658..1.172) and ratio 0.997, gives w <= 1.168 - a sub-17 % lift of the low
-  band and nothing above; (b) fed that table the port's ladder is unchanged to
-  three decimals (L1 0.562 0.479 0.447 0.420 0.413); (c) the port's own
-  u = round(sqrt(PSD)) is the wrong quantity (1..4875, not the DLL's 500-bin
-  histogram quantile), so any nonzero WEIGHT_RATIO would be a fit, not the
-  host value, and could move the low band by up to 1.75x.  The stage stays a
-  no-op until FUN_100184c0's histogram quantile plus the host's ctx+0x10/0x12
-  are both ported.
 - The per-block strength map (`sblk`, from `_strength_lookup`) is built and
   never read in the `vst` path - the coring takes only `p3`, `n` and the
   radial tables - and its lookup was mis-paired (post-LUT density against
@@ -1377,19 +1368,24 @@ record on the autofocus-drifted family, not an acceptance test.
   produce a band that stops improving between two levels, so the missing
   piece is level-dependent and after the coring.  Still open.
 
+  **Live GEM 4 capture, 14-bit, ROC neutral (2027-01-01 18:45 AEDT).**  A fresh
+  Nikon Scan scan at GEM 4 with ROC neutral and Bit Depth 14
+  (`gem-re/vmserve/g4b_16b.tif`, 5959x3946 uint16, mean 48701/25177/24120) with
+  `attachdbg11` on DRAGNKL1+0x136a0: every coring call receives
+  `a4 = 0x3d4ccccd` = **0.05** - the strength the port uses for level 4 - and
+  the in/out pair at hit 2000 (block |F| ch0 mean 0.32 max 8.68, ch1 0.068 /
+  1.10, ch2 0.145 / 2.82; p3 0.287) reproduces
+  `dll_gem_coring(..., 6, 0.05)` to mean|diff| 0.0001 / 0.0000 / 0.0000 (max
+  0.002).  Saved as `testdata/live_gem4_14bit_{in,out}.bin`;
+  `tests/test_gem_live_reference` now checks level 4 at 14-bit (PASS, worst
+  0.0167 overall).  So the coring and its strength at GEM 4 are exact against
+  the DLL; the finest-band residual is in the stages outside the coring.
+
 - Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
   real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
   block magnitudes 0.2-1.0, but diverges at magnitude 3.2 (0.059-0.118).  g0's
   block magnitudes run p95 1.01, max 1.75, so this is out of range for the
   frames measured here; a brighter or coarser-grain frame could reach it.
-  **Decided 2026-12-29 16:20 AEDT: LEFT as a documented limit, no change.**
-  The coring is the DLL transcription and is exact over the whole range the
-  measured frames reach (p95 1.01, max 1.75 on g0; f1 is darker still); the
-  divergence at 3.2 is a property of the DLL's own float arithmetic at large
-  magnitudes (the 17->16 Hermitian mapping was already cleared of it on 27
-  Dec), not a knob, so there is no justified value to set - only a guard to
-  keep in mind if a brighter frame ever arrives.  Re-test probe103 if the
-  input range ever widens.
 
 - The held-out-frame test (a second frame through Nikon Scan, GEM 0 and GEM 3)
   is closed on the Nikon Scan side, and not because of the strip.  The SA-21 carrier can be moved from the
@@ -1549,221 +1545,50 @@ record on the autofocus-drifted family, not an acceptance test.
   deviation from 1 is 0.28 flat vs 0.21 shipped, so the flat version is
   slightly worse on g0 and is NOT shipped - the clip band stays.
 
-### The noise-table VST LUT: the f9 scale, and why it still does not ship
+## 10a. The stage beside the coring: the ROC unmix in opcode 0x0b (2026-12-29)
 
-The DLL's real input transform is not a fitted sigma clip: FUN_1001a600
-measures a per-block record (flag, level, noise, weight) on 16x16 blocks
-(every second block), FUN_100199e0 bins them into a 3 x 256 x 256
-level-by-deviation stat, FUN_10017140 turns that into a 3 x 256 noise table,
-FUN_100176b0 interpolates it and FUN_100183a0 integrates
-`f(v) = 1/(noise(v) * f9^2)` into the 65536-entry inlut.  All five stages are
-ported: `nkfilm/dllmeasure.py` (records / stat / noise_table / noise_at /
-inlut / frame_inlut).
-
-Verified against the live dumps of the 14:52-15:00 run before it was used on
-g0/f1 (roc-re/analysis/28_full_chain.py, dll_measure.py):
-- record: 40 sampled blocks of `p119_p118_blocks.bin` vs
-  `p119_records_measure.bin`, noise and weight ratio 1.0000, max rel err 0.000
-  with the 200-bin validity mask (table 0x1005fd30; the mode-6 dpi<4000 branch
-  of FUN_1000dca0 names 0x1005eb10 / 176 bins, which does NOT match - the live
-  measure pass used the 200-bin table);
-- stat: 0 of 196608 cells differ; noise table: 0 of 768; inlut: max |d| 1.4e-6
-  on values to 6.3 (float accumulation order).
-
-#### The f9 scale (FUN_100183a0 asm 0x100183b6..0x10018408, transcribed)
+`DRAGCore` opcode 0x0b (the "Apply ROC then Build and Apply Localcolor and Hist
+leveling LUTs" stage) is the row-level stage that runs immediately before the
+coring stage in the full program.  Per block it is:
 
 ```
-for ch:
-    f9   = n_int * (1/499) * sqrt(0.4 * ctx[0x2c])   ; 1/499 = f32 0x10059c84
-                                                       ; 0.4   = f32 0x10069260
-    f9^2 = f32(f9 * f9)                              ; kept in a stack slot
-    per v: f = noise(v) * f9^2 ; f = 1/f (1.0 where f == 0) ; trapz in f32
+FUN_10013f40   gather 16x16, three planes of 256 uint16 from the 16-bit input
+FUN_10016830   fade-correction colour-leakage unmix (the ROC step), VST domain
+FUN_100156a0   per-channel level LUT at ctx+0x659c/0x65a0/0x65a4 (ctx+0x2950.. ramp)
+FUN_10015ec0   only for modes 6, 7, 8, 0xc, 0xd, 0xe
+FUN_10018780   scatter back to the output rows
 ```
 
-`n_int = (int)table[ch][0] & 0xffff`, where `table` is the 3 x 289 float
-array at **0x100bf520** (one 17x17 entry per channel, DC at index 144).
-`ctx[0x2c]` is the block-magnitude maximum.
+(the coring dispatch `FUN_10013dd0` is opcode 0x0c, not 0x0b; the two are
+neighbours in the program and share the ctx block.)
 
-**FUN_1001a210(records, strength_or_null, ctx, first, weighted)** (asm
-0x1001a210): `if (first) ctx[0x2c] = 0.0f`; then the max over all channels and
-all 289 bins of the 20-byte record's +0xc float - `records[ch*289 + b]` at
-stride 20 bytes - into `ctx[0x2c]`.  In the weighted branch only channels
-with `strength[ch] > 0` contribute, each value divided by `strength[ch]`
-(`(1.0f/strength[ch]) * value`), the same reading as the "Track Max 3x3 Freq
-vs Mag" note in section 4.  It is a plain running maximum; nothing is
-quantised here.
+The unmix is the one place `SetROCAdjustment` is read:
 
-**FUN_10018010(counts, rect, in_labels, out_labels)** (asm 0x10018010..0x10018393)
-is what fills 0x100bf520, and it is NOT a histogram of counts.  It works on a
-label raster of 289 columns x 500 rows per channel (0x23474 = 500*289 bytes,
-row stride 0x121 = 289; the three label bytes are 0x01 = 0x1006921c,
-0x04 = 0x10069220, 0x08 = 0x10069222):
+```
+y    = LUT[ch][sample]                     per-channel VST LUT at ctx+0x2940/44/48
+k_i  = ctx[0x64+i] * roc                   ctx+0x64..0x78 from FUN_100192f0 (op-5 measure)
+                                           roc = float at 0x1032ae44 = SetROCAdjustment's arg
+outR = (yR - k4*yB - k0*yG) / sqrt(1 - k0^2 - k4^2)
+outG = (yG - k3*yR - k2*yB) / sqrt(1 - k2^2 - k3^2)
+outB = (yB - k5*yG - k1*yR) / sqrt(1 - k1^2 - k5^2)
+```
 
-- phase A (0x100180b6..0x100181ca): per channel and per column it reads the
-  input labels (row range from rect+0x908..0x90c), computes a mean row from
-  the run lengths and sums it accumulates, and writes label 0x04 on one row
-  per column, clamped to 1..0x120 (288) and offset by 500*ch.
-- phase B (0x100181d0..0x100182cd): per column it walks up from that row
-  counting the distance to the next 0x04 and the next 0x01 (500-step limit),
-  blends the two distances with the column fraction (1/288 = f32 0x10059c80,
-  +0.5, truncating conversion 0x10006fb8), and writes label 0x08 at
-  `row = 500*ch + that` (which is why 288 is the clamp: it stays inside the
-  500-row block).
-- readout (0x10018317..0x1001838a): `table[ch][col] = (float)r` for the LAST
-  row r in 0..499 (0x1f4) whose label is 0x08, else the slot keeps its old
-  value.  `table` is 0x100bf520, written nowhere else.
+Measured under Wine with `harness/probe107.c` on a gem0 crop (x 252..1721,
+y 350..2625, 8-bit x16): the fit is exact (residual 0) and linear in roc, and
+roc = 0 is the identity (out == LUT[in], max |diff| = 0).  The unmix is a few
+per cent of sample value over the slider's range and subtractive, so it is not
+what produces the large red lift of the gem0 -> gx0 pair - that is the LUT
+step next to it, which is not yet driven.  Full numbers, the coefficient
+formula and the gem0 stats are in `roc-re/ROC.md`, "The ROC algorithm,
+measured under Wine".
 
-So `n_int` is table[ch][0]: the row index (0..499) the ridge search lands on
-in column 0 - not "count of unwritten slots per bin".  Column 0 is corner bin
-(0,0) of the 17x17 grid (highest frequency), so f9 is in the units of the
-magnitude histogram row: because FUN_10019bf0 bins magnitudes as
-`b = floor(sqrt(mag/grain)/(sqrt(0.4*ctx2c)/499) + 0.5)`, f9 works out as
-`sqrt(mag0 / grain_strength)` - the measured magnitude of the corner bin
-relative to the block's grain strength.
-
-#### What is validated, and what is not
-
-- the formula: solved from the live inluts of the two 14:52-15:00 scans, exact
-  at `n_int = 225 / 225 / 238` (p119, ctx2c 13.0118) and `259 / 288 / 286`
-  (dbg23, ctx2c 17.740) - neighbours are off by 0.03 in the LUT, these give 0
-  (roc-re/ROC.md, section 5 of the 15:xx live23 note).  With them
-  `f9 = 1.03 / 1.03 / 1.09` and `1.38 / 1.54 / 1.53`, i.e. f9^2 1.06 / 1.06 /
-  1.19 and 1.90 / 2.37 / 2.34.  `dllmeasure.f9()` / `f92()` reproduce those
-  numbers from the formula.
-- the table: the only dump of 0x100bf520 is
-  `gem-re/wine32/drive_c/drag/tab_bf520.bin` (3 x 289, values 266..355, from
-  the probe83 Wine run of 27 Dec 00:16 - no log of its input survives), and no
-  live scan dump carries it.  There is nothing to compare cell for cell, and
-  no port of FUN_10017820 (the ridge that builds the labels) to compare
-  against: the chain that produces n_int from pixels is
-  block 17x17 |FFT| (FUN_10012980/square) -> FUN_1001a2f0 (records) ->
-  FUN_10019bf0 (500 x 289 histogram) -> FUN_10019e50 (per-channel max
-  normalise) -> FUN_10017820 (labels) -> FUN_10018010 (table).  FUN_10017820
-  is a 289-column version of the FUN_10017140 water-fill (0.05/0.05*1.2
-  window, +-10 % 0.9/1.1 comparisons at 0x10059c60/0x10059c58), about 480
-  lines of decompiled goto soup; it is NOT ported.
-
-#### The gates at every admissible f9
-
-f9^2 is bounded by the formula itself: n_int is a row index clamped to 499, so
-`f9^2 <= 0.4 * ctx[0x2c]` (5.20 at ctx2c 13.01, 7.10 at ctx2c 17.74).  The two
-acceptance tables (same crops and references as before: g0 GEM-3 port/Nikon
-band-ratio ladder, gate 0.75..1.63; f1 median block |F| against the DLL
-reference 0.608 / 0.421 / 0.206), `gem-re/up/nt_gate_f9.py`:
-
-| f9^2 (R/G/B) | f1 \|F\| ratio R/G/B | g0 ladder R | G | B |
-|---|---:|---|---|---|
-| 1.06 / 1.06 / 1.19 (p119 live) | 6.88 / 12.87 / 22.17 | 1.46..3.64 | 1.45..3.86 | 1.40..3.54 |
-| 1.90 / 2.37 / 2.34 (dbg23 live) | 3.84 / 5.76 / 11.27 | 0.95..2.11 | 1.04..2.00 | 0.93..2.03 |
-| 5.20 (ceiling, p119 n=499) | 1.40 / 2.62 / 5.07 | 0.50..1.09 | 0.61..1.21 | 0.62..1.07 |
-| 7.10 (ceiling, dbg23 n=499) | 1.03 / 1.92 / 3.72 | 0.39..0.96 | 0.47..1.05 | 0.46..0.90 |
-
-Every row fails the ladder gate: at the live-measured f9^2 the LUT is still
-3.6-3.9x too steep on g0 and 3.8-22x on f1; at the hard ceiling the ladder has
-dropped BELOW 0.75 in all three channels while f1 |F| is still 1.0-5.1x the
-reference.  The f9^2 that would put g0 inside 0.75..1.63 is around 2.6-3.5,
-and at that value f1 |F| is still ~1.5-4x the reference (|F| goes as 1/f9^2).
-There is no admissible f9 that passes both gates, so the missing n_int could
-not change the decision.
-
-Per the acceptance rule (ship only if g0 stays inside 0.75-1.63 and f1 |F|
-moves toward the DLL reference) the noise-table path is NOT shipped: the clip
-band stays and VST_NOISE_TABLE is off.  The FUN_10017820 ridge is left
-unported - porting it would only produce a different number inside a path
-that fails at every value.
-
-### The HDR colour cast was a real bug in the fusion, and it is fixed (2026-12-29 16:25 AEDT)
-
-Reported symptom: hdr_2.tif against base_2.tif in nkfilm-f1-comparison, mean B
-47.6 vs 57.3, G 59.3 vs 63.8, a green/yellow cast in the sky.
-
-Diagnosis (host only, the two TIFFs):
-- the difference is NOT confined to the clipped highlights: on the pixels that
-  are unclipped in base_2 the fused frame differs by R +91 (+0.4 %), G -1177
-  (-7.2 %), B -1991 (-13.5 %).  It is a whole-frame, tone-dependent cast:
-  binned by green value, G drops 38 % at G 4-8 k and 32 % at G 8-12 k, B drops
-  45 % / 44 % / 26 % over G 4-16 k, and B drops 23 % at the top (G 60 k+),
-  while R moves less than 4 % everywhere.
-- cause: nkfilm/hdr.py fuse() built the weight per pixel PER CHANNEL
-  (`w = _weight(a)` on the HxWx3 frame) and accumulated `acc += w * v`, but
-  the denominator only added the red channel's weight
-  (`wsum += w[..., 0]`, a HxW array) and then divided all three channels by
-  it.  Green and blue were therefore divided by the weight of a different
-  channel's value - a cast that grows wherever the channels differ, which is
-  every coloured area and most of all the sky.
-- proof on synthetic data: three exactly linear exposures (0.5x, 1x, 2x) of a
-  random RGB frame fuse to the input under the fix (max abs diff 0); under the
-  old code the same test raised G and B by 24 % (16933/17074/17011 in ->
-  16933/21165/21138 out).
-- fix: wsum is now the same shape as the frame and accumulates w per channel
-  (nkfilm/hdr.py fuse(), commit with this note).  Regression test added:
-  tests/test_core.py test_hdr_fuse_linear_passes_are_identity_per_channel.
-  50 tests pass.
-- the hdr_2.tif / hdr_ice_g1_2.tif files in nkfilm-f1-comparison were written
-  by the old fuse() and are stale; they need a re-scan (--hdr 1.0) to be
-  regenerated.  Not re-scanned here (scanner not on this task).
-
-### GUI status probe vs a running scan: verified live (2026-12-29 16:25-16:30 AEDT)
-
-Host only, scanner on firewire_ohci (/dev/sg0, film loaded), X display :20.
-Driver: `tests/item4_gui_lock_live.py` (real NKFilmWindow, same 500 ms tick
-and same 30 s `_probe_media` timer as ./filmgui; it loads a plan into
-/tmp/item4plan, runs the GUI's own Preview, then its own Scan for frame 2 at
-4000 dpi).
-
-- Preview: 6 frames found, plan rewritten in /tmp/item4plan.
-- Scan: start 16:25:55, "scanning frame 2 rect (6202,0,12161,3946)", SCAN
-  COMPLETE 16:28:18 = **143 s**, well past the 30 s probe window.
-- Probe activity in the log: last probe before the scan 16:25:28, and the
-  next one only at 16:28:19, after the scan completed.  During the 143 s scan
-  the due probe (16:25:58, 3 s in) did not start at all - the tick's busy
-  check and session.is_busy() both hold.
-- Output: `~/Pictures/item4lock/item4lock_s1_f02.json` -> complete **True**,
-  cols **5959**, rows 3946, dpi 4000 (89616238 B .tif, 38362027 B _IR.tif).
-  No abort, the frame is the full 5959-block pass.
-- The other half: with a second process holding the scanner lock
-  (flock on /tmp/nkfilm-scanner.lock), `session.is_busy()` is True and the
-  GUI's `_probe_media()` made **0** api.status calls and left
-  `_scanner_probe_running` False (`/tmp/probe_skip_check.py`, output quoted in
-  the chat; same behaviour as the unit test
-  test_probe_media_skips_when_lock_held).
-- After the checks the GUI and both helper processes were stopped: no nkfilm
-  or GUI process is left running.
-
-### Digital ROC: the reference comes from the DLL itself - resolved 2027-01-01 00:25
-
-The ROC ("Digital ROC") stage of DRAGNKL1 is fully specified and verified on live
-data (roc-re/ROC.md: inlut -> unmix -> level LUT, 0.013 of a 16-bit count over
-229 block pairs), but the level LUT is built from a "normalize statistics"
-image that Nikon Scan's host produces itself: in NikonScan4.ds, CDRAGProcessCommand
-(FUN_1001a480, vtable slot 7 of CDRAGProcessCommand) hands DRAGSetStatisticsImageInfo
-the IStratoDataSource at CFrescoMaidImage+0x2ac.  That object is created inside
-CFrescoMaidImage's Strato data-notification handler (FUN_10053190, vtable slot
-75 of CFrescoMaidImage / CFrescoPreviewMaidImage) by the IStratoManager factory
-(vtable+0x2c, so the concrete class is in STRATO3.DLL, not NikonScan4.ds) and
-sized from the notification: 354 x 556, 16-bit, three channels.  Dimensions and
-data do not match anything nkscan can read:
-
-- metering prescan (the real nkscan prescan path, FORK PATCHED to dump its
-  planes: `NKSCAN_PRESCAN_DUMP=<dir>`; /home/dylan back-up
-  autoexpose_rs_pre_prescan_dump_1702.rs): 281 x 425 at 285 dpi, 14 bit, two
-  passes, ScanKind(IMAGE).  Correlation against the live reference dump:
-  |ncc| <= 0.11 (raw, after inlut, log), both orientations.
-- the 285/500 dpi plain scans and the 4000 dpi scan/downsample tests of the
-  15:40 note: also null (|ncc| <= 0.62 at best, noise floor).
-- scanner data types 80h/8Ch/8Dh: nkscan reads 8Ch (white balance exposure)
-  and 8Dh (setup, per colour) already; it never reads 80h (histogram).  None of
-  the three carries a 354 x 556 image - the only raster data type is 00h Image.
-
-**Resolved 2027-01-01 00:25** (roc-re/ROC.md, "opcode 6 vs the reference:
-CONFIRMED"): the reference is not made by the host.  DRAGCore **opcode 6**
-inside `DRAGNKL1.dll` builds the statistics buffer from the scan rows (inlut,
-4x/8x downsample, 6-px edge fix, 5x5 median) and `FUN_10016e20` unmixes it
-into the 3 x 556 x 352 VST image `FUN_10016230` consumes - so a port needs no
-Nikon Scan.  Digital ROC is now the full chain ported stage for stage into
-Perf4000 (`perf4000/roc.py` + `perf4000/roc_models.py`); the earlier
-approximate implementation is gone.  The paragraphs above are kept as the
-record of what was believed on 2026-12-29.
+Harness note for both stages: the DRAGProcess path in the probes only ever
+ran the measure program (opcodes 0x00..0x06) - the mode word is not the
+program id and `GetDRAGProcessInstructions` accepts ids 0..8 only.  Row-level
+stages are exercised by calling the functions directly (probe84/probe104 did
+it for the coring; probe107 does it for this unmix).  The VST LUT the unmix
+reads is the same `ctx+0x2940/44/48` table the coring uses, so the LUT setup
+must be the one the GEM work used.
 
 ## 10. Reproducing this
 

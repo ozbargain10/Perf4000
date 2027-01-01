@@ -61,7 +61,7 @@ def main():
                   % (c, d.mean(), p.mean(), m, np.abs(d - p).max()))
 
     # 14-bit output depth: same coring, same strengths, different sample range.
-    for level in (1, 3):
+    for level in (1, 3, 4):
         strength = LEVEL_STRENGTH[level]
         fin = os.path.join(TESTDATA, "live_gem%d_14bit_in.bin" % level)
         fout = os.path.join(TESTDATA, "live_gem%d_14bit_out.bin" % level)
