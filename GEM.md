@@ -1404,6 +1404,15 @@ record on the autofocus-drifted family, not an acceptance test.
   a spectral-shape difference, not a scale factor.
   So the coring formula is right but what reaches it may not be the same
   spectrum - not yet proven either way.
+  **Tested 19:27 AEDT: the DLL's own noise-table LUT (`VST_NOISE_TABLE`) at
+  GEM 4** - band ratios on the three g0 crops (median 200x200 blocks, green):
+  f9^2 = 1.06 gives 0.80/0.52/0.27, 0.84/0.51/0.28, 0.78/0.47/0.24; f9^2 = 1.90
+  gives 0.56/0.26/0.12, 0.66/0.30/0.15, 0.52/0.24/0.10.  The shipped clip-band
+  VST LUT gives 0.23/0.09/0.04, 0.44/0.15/0.08, 0.33/0.12/0.06; Nikon g4 is
+  0.25/0.13/0.15, 0.44/0.18/0.16, 0.31/0.15/0.16.  So the noise-table LUT moves
+  the top band the right way (0.05 -> 0.12-0.15 against Nikon's 0.16) but
+  leaves the coarse bands far less filtered (0.5-0.8 against 0.25-0.44) - no
+  single f9^2 fits both ends, as recorded earlier.
   **And the window is not the DLL's.**  The note above records the DLL's
   analysis-side window as W(i,j) = sqrt(0.125 (1+cos pi x_i)(1+cos pi x_j)),
   x = (i-7.5)/8, sum(W^2) = 32, peak 0.7003; the port's `_window()` is the
