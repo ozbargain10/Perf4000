@@ -1426,18 +1426,24 @@ record on the autofocus-drifted family, not an acceptance test.
   0.104 / 0.063; Nikon g4 is 0.443 / 0.175 / 0.164.  The window moves the
   numbers by <10 % - the gap is unchanged.
 
-  **Bit-depth dependence of the port's VST (2027-01-01 20:50 AEDT).**  Port
-GEM 4 on the 14-bit `raw_16b.tif` over-filters by ~10x against Nikon's
-GEM 4 on the 14-bit pair (band ratios 0.018 / 0.138 / 0.015 coarse band vs
-Nikon 0.16 / 0.27 / 0.20, per-crop aligned).  Controlled test on the same
-pixels: `raw>>8` as uint8 gives 0.385 / 0.049 (coarse / fine) where the same
-8-bit data x257 as uint16 gives 0.183 / 0.019 - identical sigma_density
-(0.0378 / 0.0532 / 0.0642) but a different measured `floor` (0.327 vs
-0.247).  The cause is `_vst_lut`: LUT[v] integrates 1/(sigma_d*v*ln10)^2 over
-integer value units, so 8-bit and 16-bit samples of the same brightness are
-not the same point on the curve.  The port therefore cannot be judged
-against the DLL on 16-bit frames until the LUT is normalised to a
-bit-depth-independent axis (or built the DLL's way from the noise table).
+  **Bit-depth dependence of the port's VST - found and fixed (2027-01-01
+  20:50 AEDT, perf4000 0.4.32).**  Port GEM 4 on the 14-bit `raw_16b.tif`
+  over-filtered by ~10x against the 8-bit calibration (band ratios
+  0.018 / 0.138 / 0.015 vs 0.385 / 0.092 / 0.049), because `_vst_lut`
+  integrates 1/(sigma_d*v*ln10)^2 over integer value steps: the same scene
+  at 16 bits lands 257x lower (LUT16[v] ~ LUT8[v/257]/257) while the coring's
+  thresholds are absolute.  The LUT is now scaled by white/255 above 8 bits.
+  After the fix the 16-bit path equals the 8-bit one (0.405/0.154/0.082,
+  0.401/0.098/0.051, 0.245/0.110/0.045 on the three crops) and sits close to
+  Nikon's 14-bit GEM 4 in the middle and fine bands (Nikon 0.272/0.088/0.057
+  at crop 1400,1600) while the **coarse band is still cut less than Nikon's**
+  (0.40 vs 0.27) - and Nikon's own 14-bit coarse band (0.27) is much lower
+  than its 8-bit one (0.44) on the same crop, which is a new open question:
+  Nikon's GEM may itself depend on the scan bit depth (or the 14-bit pair is
+  noisier).  The remaining scale question stays open: the DLL's inlut is
+  ~16x smaller than the 8-bit-normalised port LUT (dll/port = 15.937 at
+  16-bit), i.e. the coring thresholds in the port were fitted on the 8-bit
+  scale, not the DLL's.
 
 **The DLL's own input LUT, dumped at last (2027-01-01 20:07 AEDT,
   `attachdbg23` on FUN_100183a0).**  `gem-re/vmserve/dbg23_inlut.bin`

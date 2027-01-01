@@ -172,7 +172,17 @@ def _vst_lut(edges: np.ndarray, curve: np.ndarray, white: float,
         if sv_med > 0:
             sv = np.clip(sv, VST_SIGMA_MIN * sv_med, VST_SIGMA_MAX * sv_med)
     f = np.where(sv > 1e-9, 1.0 / (sv ** 2), 0.0)
-    return np.concatenate([[0.0], np.cumsum(f)]).astype(np.float32)
+    lut = np.concatenate([[0.0], np.cumsum(f)])
+    # Bit-depth normalisation.  The LUT is a sum over integer value steps, so
+    # the same scene at 16 bits lands 257x lower than at 8 bits
+    # (LUT16[v] ~ LUT8[v/257] / 257), and the coring's thresholds are absolute:
+    # at 16 bits GEM 4 was cutting every band ~10x harder than the 8-bit
+    # calibration (measured 2027-01-01 on the 14-bit scan: band ratios
+    # 0.018/0.138/0.015 where the 8-bit path gives 0.385/0.092/0.049).
+    # Bring 16-bit back to the 8-bit-calibrated units; 8-bit is unchanged.
+    if white > 255.0:
+        lut *= white / 255.0
+    return lut.astype(np.float32)
 
 
 def _smooth_reference(d: np.ndarray, factor: int = 4) -> np.ndarray:

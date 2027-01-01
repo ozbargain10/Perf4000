@@ -1009,6 +1009,34 @@ def test_gem_level_zero_is_identity_and_levels_reduce_grain():
     assert residual[1] < residual[0], residual
 
 
+def test_gem_reduces_the_same_at_8_and_16_bit():
+    # The VST LUT is a sum over integer value steps, so without bit-depth
+    # normalisation the same pixels reduce ~10x harder at 16 bits than at 8
+    # (measured 2027-01-01 on the 14-bit scan).  The two depths must agree.
+    from perf4000 import gem
+
+    rng = np.random.default_rng(11)
+    base = np.clip(rng.normal(120, 40, (256, 256, 3)), 30, 225).astype(np.uint8)
+    c16 = (base.astype(np.uint16) * 257).astype(np.uint16)
+    fr = np.sqrt(np.fft.fftfreq(256)[:, None] ** 2
+                 + np.fft.fftfreq(256)[None, :] ** 2)
+    m = (fr >= 0.1) & (fr < 0.3)
+
+    def band_ratio(out, ref):
+        a = ref[:, :, 1].astype(np.float32)
+        a -= a.mean()
+        b = out[:, :, 1].astype(np.float32)
+        b -= b.mean()
+        pa = (np.abs(np.fft.fft2(a)) ** 2)[m].mean()
+        pb = (np.abs(np.fft.fft2(b)) ** 2)[m].mean()
+        return float(pb / pa)
+
+    o8, _ = gem.reduce_rgb(base, 4.0)
+    o16, _ = gem.reduce_rgb(c16, 4.0)
+    r8, r16 = band_ratio(o8, base), band_ratio(o16, c16)
+    assert abs(r16 - r8) / max(r8, 1e-9) < 0.15, (r8, r16)
+
+
 def _with_temp_lock(fn):
     import os, tempfile
     from perf4000 import session

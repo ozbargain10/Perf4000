@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.32 - 2027-01-01 20:52 AEDT
+
+- fixed: **GEM was not bit-depth invariant.**  The VST input LUT is a sum over integer value steps, so the same pixels at 16 bits landed 257x lower than at 8 bits, and the coring's thresholds are absolute: on the 14-bit scan GEM 4 was cutting the coarse band 0.018 where the 8-bit path gives 0.385.  The LUT is now scaled to the 8-bit-calibrated units when white > 255 (8-bit unchanged).  Test: `test_gem_reduces_the_same_at_8_and_16_bit`.
+
 ## 0.4.31 - 2027-01-01 16:50 AEDT
 
 - WB tooltip and README wording corrected: it describes scanner metering (per-channel metering puts an orange-masked base at one level), not a colour correction, and points a haze cast on a clear-base film at the editor.
