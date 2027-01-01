@@ -1478,7 +1478,17 @@ record on the autofocus-drifted family, not an acceptance test.
   the saved TIFF (nmax 7143) while the DLL's stat for that scan read nmax 24373
   and pmin 5950 - the frame the DLL measured is not the file.  The remaining
   unknown is that frame (the pre-curve data), not the model: dump it at
-  FUN_10017140 entry in the VM and compare against raw_16b.
+  FUN_10017140 entry in the VM and compare against raw_16b.  First attempt
+  (2027-01-02 00:30 AEDT, `attachdbg25` BP_DRAG at DRAGCore 0x1000e4f0):
+  param_1 is an array of 16 ROW pointers per channel (row stride 0x16F6 =
+  5878 B = 2939 samples); hits 2 and 3 are the same row +0x20/+0x40, so the
+  512 B dumps are 256-sample row strips, not 16x16 tiles.  The strip (mean
+  64004, 13.7% at 65535) matches neither raw_16b nor g4b in any channel or
+  orientation (256-sample correlation 0.43; 16x16 shape search 0.62..0.79),
+  and raw row 0 is all 65535 where the DLL strip is not - the in-scan frame is
+  not the saved TIFF, confirmed directly.  dbg25 ctx: lmax 65062.9, lmin
+  5900.4, nmax 25027.1 (per-run, unlike dbg23's 54937/819/24373).  Next:
+  dump all 48 row pointers for a real 16x16 block, and a longer strip.
 
 **The DLL's own input LUT, dumped at last (2027-01-01 20:07 AEDT,
   `attachdbg23` on FUN_100183a0).**  `gem-re/vmserve/dbg23_inlut.bin`
