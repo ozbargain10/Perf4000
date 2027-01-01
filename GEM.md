@@ -1365,6 +1365,18 @@ record on the autofocus-drifted family, not an acceptance test.
   post-coring stage in Nikon Scan, or the DLL's own s->residue map at the very
   bottom.  Not done.
 
+  **Checked again 2027-01-01 17:05 AEDT (open-question sweep).**  The live
+  coring oracle at GEM 4 still passes (`tests/test_gem_live_reference`):
+  strength 0.05, dll mean gain 0.096 / 0.108 / 0.114 against the port's
+  0.091 / 0.101 / 0.106, mean abs diff 0.008-0.013, so the coring is not the
+  gap.  Per-bin: the residual sits in the near-DC bins (rows 6-8, columns
+  4-7; e.g. (7,6) dll 0.362 against the port's 0.188) and the high-frequency
+  bins agree to ~0.01.  On the ladder Nikon's finest band is flat from
+  GEM 3 to GEM 4 (0.157 -> 0.154) while its coarse bands halve (0.516 ->
+  0.248); the port reduces both, i.e. the coring's uniform strength cannot
+  produce a band that stops improving between two levels, so the missing
+  piece is level-dependent and after the coring.  Still open.
+
 - Magnitude limit of the verified coring: against probe103 (FUN_100136a0 on
   real Hermitian inputs) the port matches to 0.005-0.020 mean abs gain at
   block magnitudes 0.2-1.0, but diverges at magnitude 3.2 (0.059-0.118).  g0's
