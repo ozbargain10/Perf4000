@@ -532,17 +532,20 @@ def saved_frame_count(text, files=None):
     return len(saved_frame_files(text) if files is None else files)
 
 
-def collapsible_frame(title, content, tip=None):
+def collapsible_frame(title, content, tip=None, expanded=True):
     """A titled frame whose content folds away when its title is clicked.
 
     Returns (frame, toggle). The title is a flat toggle button showing a
-    small triangle: DOWN while the content is shown (the default), RIGHT
-    when it is hidden.
+    small triangle: DOWN while the content is shown, RIGHT when it is hidden.
+    `expanded` False starts it folded away.
     """
     frame = Gtk.Frame()
     btn = Gtk.ToggleButton()
     btn.set_relief(Gtk.ReliefStyle.NONE)
-    btn.set_active(True)
+    btn.set_active(bool(expanded))
+    # the window's show_all() must not force the hidden content back on
+    content.set_no_show_all(True)
+    content.show_all()
 
     def sync(*_):
         on = btn.get_active()
@@ -1700,7 +1703,8 @@ class NKFilmWindow(Gtk.Window):
             "Per-frame values: each frame's offset and exposure.  Measure "
             "sets them from the low-dpi pass; tick Edit per frame to change "
             "one by hand before the scan.  The settings column is the default "
-            "for every frame.")
+            "for every frame.",
+            expanded=False)
         pane.pack_start(self.offsets_frame, False, False, 0)
 
         # log
@@ -1714,7 +1718,8 @@ class NKFilmWindow(Gtk.Window):
         self.log_frame, self.log_toggle = collapsible_frame(
             "Log", sw2,
             f"Click to hide or show the log.  What the app is doing, and every "
-            f"error.  Also written to {_lf.LOG_PATH}")
+            f"error.  Also written to {_lf.LOG_PATH}",
+            expanded=False)
         pane.pack_start(self.log_frame, False, False, 0)
 
         body.pack_start(pane, True, True, 0)

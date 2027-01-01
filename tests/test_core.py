@@ -2910,17 +2910,19 @@ def test_gui_sidebar_scales_and_panels_collapse():
         assert sa.x + sa.width == ba.x + ba.width
         assert side_kid.get_allocation().width <= win.SIDEBAR_MAX
         assert pane_kid.get_allocation().width > ba.width - win.SIDEBAR_MAX - 40
-        # both panels start expanded and fold on a click
-        assert win.offsets_toggle.get_active() and win.log_toggle.get_active()
+        # both panels start folded and open on a click
+        assert not win.offsets_toggle.get_active() and not win.log_toggle.get_active()
         offsets_body = win.offsets_frame.get_child()
         log_body = win.log_frame.get_child()
-        assert offsets_body.get_visible() and log_body.get_visible()
-        win.offsets_toggle.set_active(False)
-        win.log_toggle.set_active(False)
         assert not offsets_body.get_visible() and not log_body.get_visible()
         assert "\u25b8" in win.offsets_toggle.get_label()
         win.offsets_toggle.set_active(True)
         assert offsets_body.get_visible() and not log_body.get_visible()
+        win.log_toggle.set_active(True)
+        assert offsets_body.get_visible() and log_body.get_visible()
+        win.offsets_toggle.set_active(False)
+        win.log_toggle.set_active(False)
+        assert not offsets_body.get_visible() and not log_body.get_visible()
     finally:
         os.environ["XDG_CONFIG_HOME"] = old_xdg
 

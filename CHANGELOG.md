@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.23 - 2027-01-01 13:15 AEDT
+- Per-frame control and Log frames start collapsed (click the title to open); the
+  frame content no longer reappears when the window is shown.
+
 ## 0.4.22 - 2027-01-01
 
 - **Process saved TIFFs without the scanner.**  `perf4000 process FILE [FILE...]`

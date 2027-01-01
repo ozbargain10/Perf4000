@@ -177,8 +177,8 @@ Preview strip, Measure, Full auto, Scan strip**.
 - **Frame list.** Click a row to light and centre its box on the strip. Each row shows
   the margins, the clip reading after Measure (`clip 2.1%`), and the grey sidecar
   summary of a scanned frame (`cleaned 0.7 % - GEM 1 - ROC off`).
-- **Per-frame control.** The section under the strip list holds the Exposure and Offset
-  columns; the **Edit per frame** tick unlocks them (off by default: the list is then a
+- **Per-frame control.** The section under the strip list (folded by default, click its
+  title to open) holds the Exposure and Offset columns; the **Edit per frame** tick unlocks them (off by default: the list is then a
   read-only report of what Measure set). `auto` in From = set by Measure, `drag` = box
   moved on the strip, `manual` = typed here, `not set` = never measured. **↺** restores
   one frame's offset to the measured value; **Reset all to measured** does every frame.
@@ -260,7 +260,9 @@ is loaded, so a preset cannot resurrect dust on a negpy run.
 ### Per-frame control
 
 The section under the strip picture is the per-frame settings for the loaded strip.
-The right-hand column is the default for every frame; this list can override per frame.
+It is folded away at startup - click its title to open it; the Log frame beneath it
+opens the same way. The right-hand column is the default for every frame; this list
+can override per frame.
 
 - **Edit per frame** (off by default). Unticked the list is a read-only report of what
   Measure set; ticked, the Exposure dropdown, the Offset spin and the ↺ button become
