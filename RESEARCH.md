@@ -896,7 +896,7 @@ GUI restarted on the CRD display.
 ## Why --clean rebuilds 61% of a frame on the LS-4000: the gate, not the profile, 2026-12-27 20:30 AEDT
 
 Traced the `nkscan --clean` mask on frame 1 of the new strip (raw_1.tif + raw_1_IR.tif
-in ~/AIWorkspace/gem-ice-demo2/scan) by porting dust.rs calibrate + gate + decide to
+in ~/AIWorkspace/gem-ice-demo2/scan - deleted in the 2027-01-01 cleanup) by porting dust.rs calibrate + gate + decide to
 Python (diag_clean2.py next to those files).
 
 - Reproduction: calibrate gives c 0.1100, ir_ref 61378; gate g = (D(ir) - c D(red))/(1-c) - theta;
