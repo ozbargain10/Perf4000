@@ -1445,6 +1445,20 @@ record on the autofocus-drifted family, not an acceptance test.
   16-bit), i.e. the coring thresholds in the port were fitted on the 8-bit
   scale, not the DLL's.
 
+  **Feeding the DLL's own 14-bit inlut to the port (2027-01-01 20:52 AEDT).**
+  With `dbg23_inlut.bin` (built by the DLL from this frame at 14-bit)
+  substituted for the port's VST LUT, port GEM 4 matches Nikon's GEM 4
+  much better: band ratios 0.165/0.072/0.033 vs Nikon 0.163/0.073/0.045
+  at crop 600,600 and 0.180/0.065/0.026 vs 0.196/0.087/0.054 at
+  2200,2400 (port's own LUT: 0.405 and 0.245).  Crop 1400,1600 stays off
+  (0.385 vs 0.272).  So the remaining difference is the **input transform**
+  (per-frame noise table -> inlut), not the coring.  The port's own
+  noise table does not match the DLL's on this frame (ch0 59->24 vs
+  159->51; ch1 29->77 vs 22->120; ch2 34->72 vs 8->148), and the port's
+  `dllmeasure.stat` on the same frame has correlation ~0 with the dumped
+  `dbg23_stat.bin` (port 7445 nonzero cells vs DLL 785) - `records`/`stat`
+  diverges from the DLL and is the next thing to chase.
+
 **The DLL's own input LUT, dumped at last (2027-01-01 20:07 AEDT,
   `attachdbg23` on FUN_100183a0).**  `gem-re/vmserve/dbg23_inlut.bin`
   (3 x 65536 f32, ctx+0x2940) and `dbg23_noise.bin` (3 x 256 f32, the noise
